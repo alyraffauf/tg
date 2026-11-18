@@ -13,6 +13,7 @@ func newAuthStatusCommand(service *app.Service) *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show the active account",
+		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			result, err := service.AuthStatus(cmd.Context())
 			if err != nil {
