@@ -5,9 +5,9 @@ Go nil slices and maps can appear as JSON null. Omitted scalar fields use
 their Go zero values. Unknown fields are ignored for forward compatibility.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, RootModel, WithJsonSchema
 from pydantic.alias_generators import to_camel
 
 
@@ -65,30 +65,21 @@ class PipelineWorkflow(TGOutput):
     finished_at: str = ""
 
 
-class PipelineTrigger(TGOutput):
-    """Pipeline trigger fields. Keep unknown fields from the spindle."""
-
-    model_config = ConfigDict(extra="allow")
-
-    trigger_type: str = Field(default="", alias="$type")
-    ref: str = ""
-    old_sha: str = ""
-    new_sha: str = ""
-    sha: str = ""
-    pull: str = ""
-    source_branch: str = ""
-    target_branch: str = ""
-    source_repo: str = ""
-    source_sha: str = ""
-
-
 class Pipeline(TGOutput):
     id: str
     commit: str
     created_at: str = ""
     repo: str = ""
     source_repo: str = ""
-    trigger: PipelineTrigger | None
+    trigger: (
+        dict[
+            str,
+            Annotated[JsonValue, WithJsonSchema({"description": "Spindle JSON value"})],
+        ]
+        | None
+    ) = Field(
+        description="Trigger metadata supplied by the spindle",
+    )
     workflows: list[PipelineWorkflow] | None
 
 

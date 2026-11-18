@@ -688,3 +688,22 @@ async def test_record_manual_merge_updates_status(
         "--",
         "key",
     ]
+
+
+async def test_pipeline_preserves_trigger_object(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    trigger = {"ref": None, "source_branch": "main", "details": {"attempt": 2}}
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "id": "p",
+                "commit": "c",
+                "workflows": [],
+                "trigger": trigger,
+            }
+        )
+    )
+    result = await client.call_tool("pipeline_status", {"repo": "alice.example/repo"})
+    assert result.structured_content is not None
+    assert result.structured_content["trigger"] == trigger
