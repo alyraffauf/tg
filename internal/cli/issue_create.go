@@ -72,6 +72,7 @@ line, leave the second line blank, and write the body below it.`,
 	}
 	command.Flags().StringVarP(&bodyText, "body", "b", "", "Issue body")
 	command.Flags().StringVarP(&bodyFile, "body-file", "F", "", "Read issue body from file")
+	command.MarkFlagsMutuallyExclusive("body", "body-file")
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	return command
 }

@@ -100,6 +100,7 @@ leave the second line blank, and write the body below it.`,
 	command.Flags().StringVarP(&title, "title", "t", "", "Pull request title")
 	command.Flags().StringVarP(&bodyText, "body", "b", "", "Pull request body")
 	command.Flags().StringVarP(&bodyFile, "body-file", "F", "", "Read pull request body from file")
+	command.MarkFlagsMutuallyExclusive("body", "body-file")
 	command.Flags().StringVarP(&base, "base", "B", "", "Local or remote-tracking ref selecting the target branch; uses its published tip (required for forks)")
 	command.Flags().StringVarP(&head, "head", "H", "", "Source branch (default: current branch)")
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")

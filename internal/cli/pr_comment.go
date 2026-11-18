@@ -62,6 +62,7 @@ func newPRCommentCommand(service pullCommentService) *cobra.Command {
 	}
 	command.Flags().StringVarP(&bodyText, "body", "b", "", "Comment body")
 	command.Flags().StringVarP(&bodyFile, "body-file", "F", "", "Read comment body from file")
+	command.MarkFlagsMutuallyExclusive("body", "body-file")
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	return command
 }
