@@ -75,7 +75,7 @@ type RecordKey = Annotated[
     ),
 ]
 type Account = Annotated[str, Field(description="Account handle or DID", min_length=1)]
-type ResultLimit = Annotated[int, Field(gt=0)]
+type ResultLimit = Annotated[int, Field(gt=0, le=2**63 - 1)]
 type SortOrder = Literal["asc", "desc"]
 type RecordTitle = Annotated[
     str, Field(description="Issue or pull request title", pattern=r"\S")

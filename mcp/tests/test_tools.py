@@ -688,3 +688,14 @@ async def test_record_manual_merge_updates_status(
         "--",
         "key",
     ]
+
+
+async def test_issue_limit_exceeding_cli_int64_is_rejected(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(stdout='{"items":[]}')
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "list_issues", {"repo": "alice.example/repo", "limit": 2**63}
+        )
+    assert not fake_tg.requests
