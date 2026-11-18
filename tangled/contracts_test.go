@@ -140,3 +140,23 @@ func TestFormatPatchPreservesMirrorLagError(t *testing.T) {
 		t.Fatalf("err=%v", err)
 	}
 }
+
+func TestIssueLimitSkipsPullBeforeCounting(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("cursor") == "" {
+			fmt.Fprint(w, `{"items":[{"uri":"pull","value":{"$type":"org.tangled.track.ticket","targetBranch":"main"}}],"cursor":"next"}`)
+			return
+		}
+		fmt.Fprint(w, `{"items":[{"uri":"issue","value":{"$type":"org.tangled.track.ticket"}}]}`)
+	}))
+	defer server.Close()
+	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
+	result, err := client.ListIssues(t.Context(), "did:plc:repo", ListOpts{MaxItems: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 1 || result.Items[0].URI != "issue" || len(result.Warnings) != 1 || result.Warnings[0].URI != "pull" {
+		t.Fatalf("unexpected listing: %+v", result)
+	}
+}
