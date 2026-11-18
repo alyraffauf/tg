@@ -101,3 +101,10 @@ func TestRenderAuthMessages(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthStatusRejectsOperand(t *testing.T) {
+	cmd := newAuthStatusCommand(nil)
+	if err := cmd.ValidateArgs([]string{"someone.test"}); err == nil {
+		t.Fatal("auth status accepted an account argument")
+	}
+}

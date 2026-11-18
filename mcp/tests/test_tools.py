@@ -699,3 +699,22 @@ async def test_issue_limit_exceeding_cli_int64_is_rejected(
             "list_issues", {"repo": "alice.example/repo", "limit": 2**63}
         )
     assert not fake_tg.requests
+
+
+async def test_pipeline_preserves_trigger_object(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    trigger = {"ref": None, "source_branch": "main", "details": {"attempt": 2}}
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "id": "p",
+                "commit": "c",
+                "workflows": [],
+                "trigger": trigger,
+            }
+        )
+    )
+    result = await client.call_tool("pipeline_status", {"repo": "alice.example/repo"})
+    assert result.structured_content is not None
+    assert result.structured_content["trigger"] == trigger

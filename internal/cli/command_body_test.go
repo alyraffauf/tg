@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -36,5 +37,14 @@ func TestCommandBody(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestExplicitEmptyBodyConflictsWithFile(t *testing.T) {
+	cmd := newIssueCreateCommand(nil)
+	cmd.SetArgs([]string{"title", "--body=", "--body-file=missing.md"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "[body body-file]") {
+		t.Fatalf("expected mutually exclusive body sources, got %v", err)
 	}
 }

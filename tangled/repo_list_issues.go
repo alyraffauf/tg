@@ -49,6 +49,10 @@ func (t *Tangled) listTickets(ctx context.Context, repo string, opts ListOpts, p
 				warnings = append(warnings, RecordWarning{URI: item.URI, Error: "invalid ticket record"})
 				continue
 			}
+			if (ticket.TargetBranch != "") != pulls {
+				warnings = append(warnings, RecordWarning{URI: item.URI, Error: "ticket is not the requested resource kind"})
+				continue
+			}
 			if opts.Author != "" && item.Author != opts.Author {
 				continue
 			}
