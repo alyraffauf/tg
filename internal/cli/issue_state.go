@@ -12,6 +12,10 @@ func newIssueCloseCommand(service *app.Service) *cobra.Command {
 	return newIssueStateCommand(service, "close", "closed")
 }
 
+func newIssueCompleteCommand(service *app.Service) *cobra.Command {
+	return newIssueStateCommand(service, "complete", "completed")
+}
+
 func newIssueReopenCommand(service *app.Service) *cobra.Command {
 	return newIssueStateCommand(service, "reopen", "open")
 }

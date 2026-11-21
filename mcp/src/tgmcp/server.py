@@ -246,10 +246,29 @@ async def close_issue(
 
 
 @mcp.tool(annotations=WRITE)
+async def complete_issue(
+    repo: RepoTarget, rkey: RecordKey, expected_cid: str | None = None
+) -> StateResult:
+    """Mark an issue completed."""
+    return await runner.run_json(
+        [
+            "issue",
+            "complete",
+            "--repo",
+            repo,
+            *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
+            "--",
+            rkey,
+        ],
+        StateResult,
+    )
+
+
+@mcp.tool(annotations=WRITE)
 async def reopen_issue(
     repo: RepoTarget, rkey: RecordKey, expected_cid: str | None = None
 ) -> StateResult:
-    """Reopen a closed issue."""
+    """Reopen a closed or completed issue."""
     return await runner.run_json(
         [
             "issue",

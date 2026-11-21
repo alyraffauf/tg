@@ -493,7 +493,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 47
+    assert len(tools) == 48
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -718,3 +718,45 @@ async def test_pipeline_preserves_trigger_object(
     result = await client.call_tool("pipeline_status", {"repo": "alice.example/repo"})
     assert result.structured_content is not None
     assert result.structured_content["trigger"] == trigger
+
+
+async def test_complete_issue_preserves_cid_guard_and_receipt(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "key",
+                "state": "completed",
+                "uri": "at://example",
+                "cid": "cid",
+                "warnings": ["attestation pending"],
+            }
+        )
+    )
+    result = await client.call_tool(
+        "complete_issue",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "expected_cid": "expected",
+        },
+    )
+    assert not result.is_error
+    assert result.structured_content == {
+        "rkey": "key",
+        "state": "completed",
+        "uri": "at://example",
+        "cid": "cid",
+        "warnings": ["attestation pending"],
+    }
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "complete",
+        "--repo",
+        "alice.example/repo",
+        "--expected-cid=expected",
+        "--",
+        "key",
+    ]
