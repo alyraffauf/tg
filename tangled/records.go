@@ -3,6 +3,7 @@ package tangled
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/alyraffauf/tg/atproto"
 )
 
 const (
@@ -21,8 +22,14 @@ const (
 )
 
 type Markdown struct {
-	Type string `json:"$type"`
-	Text string `json:"text"`
+	Type  string       `json:"$type"`
+	Text  string       `json:"text"`
+	Blobs []ImageEmbed `json:"blobs,omitempty"`
+}
+
+type ImageEmbed struct {
+	Type  string        `json:"$type"`
+	Image *atproto.Blob `json:"image"`
 }
 
 type Ticket struct {

@@ -226,7 +226,7 @@ type testIssueCreateService struct {
 	body        string
 }
 
-func (service *testIssueCreateService) CreateIssue(_ context.Context, _ app.Target, title, body string) (*app.CreatedRecordResult, error) {
+func (service *testIssueCreateService) CreateIssue(_ context.Context, _ app.Target, title, body string, _ ...string) (*app.CreatedRecordResult, error) {
 	service.title = title
 	service.body = body
 	if service.createError != nil {

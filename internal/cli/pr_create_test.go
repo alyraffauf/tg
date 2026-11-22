@@ -123,3 +123,23 @@ func (service *testPullCreateService) CreatePull(_ context.Context, input app.Cr
 func (*testPullCreateService) TargetFromCWD(context.Context) (app.Target, error) {
 	return app.Target{Handle: "alice.example", Repo: "project"}, nil
 }
+
+func TestPullCreateResolvesImagesFromBodyFileDirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "body.md")
+	body := "Before ![screen](screen.png) after"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	service := &testPullCreateService{}
+	command := newPRCreateCommand(service)
+	command.SetArgs([]string{"--title", "Title", "--body-file", path, "--repo", "alice.example/project"})
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+	if err := command.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if service.input.Body != body || service.input.ImageDir != dir {
+		t.Fatalf("input = %+v", service.input)
+	}
+}

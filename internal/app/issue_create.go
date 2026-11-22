@@ -8,7 +8,7 @@ import (
 	"github.com/alyraffauf/tg/tangled"
 )
 
-func (s *Service) CreateIssue(ctx context.Context, t Target, title, body string) (*CreatedRecordResult, error) {
+func (s *Service) CreateIssue(ctx context.Context, t Target, title, body string, imageDirs ...string) (*CreatedRecordResult, error) {
 	if strings.TrimSpace(title) == "" {
 		return nil, fmt.Errorf("title must not be empty")
 	}
@@ -16,7 +16,16 @@ func (s *Service) CreateIssue(ctx context.Context, t Target, title, body string)
 	if err != nil {
 		return nil, err
 	}
-	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.createRecord", map[string]any{"collection": tangled.IssueCollection, "record": ticketRecord(title, body, "")})
+	imageDir := ""
+	if len(imageDirs) > 0 {
+		imageDir = imageDirs[0]
+	}
+	record := ticketRecord(title, body, "")
+	record.Body, err = s.uploadMarkdownImages(ctx, repo, record.Body, imageDir)
+	if err != nil {
+		return nil, err
+	}
+	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.createRecord", map[string]any{"collection": tangled.IssueCollection, "record": record})
 
 	if err != nil {
 		return nil, err

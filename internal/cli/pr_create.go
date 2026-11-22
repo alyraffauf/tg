@@ -29,7 +29,11 @@ The base selects the target branch by name. tg uses its published tip; fetch
 the target remote first so that commit is available locally.
 
 Without title or body flags, tg opens $EDITOR. Write the title on the first line,
-leave the second line blank, and write the body below it.`,
+leave the second line blank, and write the body below it.
+
+Local Markdown images are uploaded automatically (maximum 1,000,000 bytes each).
+Image paths are relative to the body file, or the current directory when using
+--body or the editor. Remote image URLs are left unchanged.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -71,13 +75,14 @@ leave the second line blank, and write the body below it.`,
 				body = draft.Body
 			}
 			result, err := service.CreatePull(ctx, app.CreatePullInput{
-				RepoDir: repoDir,
-				Title:   title,
-				Body:    body,
-				Base:    base,
-				Head:    head,
-				Target:  target,
-				Source:  source,
+				RepoDir:  repoDir,
+				ImageDir: bodyImageDir(bodyFile),
+				Title:    title,
+				Body:     body,
+				Base:     base,
+				Head:     head,
+				Target:   target,
+				Source:   source,
 			})
 			// A failed submission can leave a ticket behind; report it before the error.
 			if result != nil {

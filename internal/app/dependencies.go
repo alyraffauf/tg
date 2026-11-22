@@ -73,6 +73,7 @@ type gitClient interface {
 }
 
 type knotClient interface {
+	UploadBlob(context.Context, []byte, string) (*atproto.Blob, error)
 	DescribeKnot(context.Context) (*knot.Description, error)
 	GetImportStatus(context.Context, string) (*knot.ImportStatus, error)
 	Procedure(context.Context, string, any, any) error

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 func commandBody(body, bodyFile string) (string, error) {
@@ -17,4 +18,11 @@ func commandBody(body, bodyFile string) (string, error) {
 		return "", fmt.Errorf("read body file: %w", err)
 	}
 	return string(data), nil
+}
+
+func bodyImageDir(bodyFile string) string {
+	if bodyFile == "" {
+		return ""
+	}
+	return filepath.Dir(bodyFile)
 }

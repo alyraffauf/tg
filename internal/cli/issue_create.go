@@ -10,7 +10,7 @@ import (
 )
 
 type issueCreateService interface {
-	CreateIssue(context.Context, app.Target, string, string) (*app.CreatedRecordResult, error)
+	CreateIssue(context.Context, app.Target, string, string, ...string) (*app.CreatedRecordResult, error)
 	TargetFromCWD(context.Context) (app.Target, error)
 }
 
@@ -23,7 +23,11 @@ func newIssueCreateCommand(service issueCreateService) *cobra.Command {
 		Long: `Create an issue.
 
 Without a title or body flag, tg opens $EDITOR. Write the title on the first
-line, leave the second line blank, and write the body below it.`,
+line, leave the second line blank, and write the body below it.
+
+Local Markdown images are uploaded automatically (maximum 1,000,000 bytes each).
+Image paths are relative to the body file, or the current directory when using
+--body or the editor. Remote image URLs are left unchanged.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -61,7 +65,7 @@ line, leave the second line blank, and write the body below it.`,
 			if err != nil {
 				return err
 			}
-			result, err := service.CreateIssue(ctx, target, args[0], body)
+			result, err := service.CreateIssue(ctx, target, args[0], body, bodyImageDir(bodyFile))
 			if err != nil {
 				return err
 			}

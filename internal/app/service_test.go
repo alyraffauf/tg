@@ -294,6 +294,8 @@ func (f *testKnotFactory) NewPublic(host string) knotClient {
 }
 
 type testKnot struct {
+	uploadCalls           int
+	uploadErr             error
 	importStatus          *knot.ImportStatus
 	importErr             error
 	importCalls           int
@@ -585,4 +587,12 @@ func (k *testKnot) GetImportStatus(context.Context, string) (*knot.ImportStatus,
 		return &knot.ImportStatus{Status: "present"}, k.importErr
 	}
 	return k.importStatus, k.importErr
+}
+
+func (k *testKnot) UploadBlob(_ context.Context, data []byte, mimeType string) (*atproto.Blob, error) {
+	k.uploadCalls++
+	if k.uploadErr != nil {
+		return nil, k.uploadErr
+	}
+	return &atproto.Blob{Type: "blob", Ref: map[string]string{"$link": testCID}, MimeType: mimeType, Size: int64(len(data))}, nil
 }
