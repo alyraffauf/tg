@@ -14,12 +14,12 @@ func (s *Service) ListPipelines(ctx context.Context, target Target) ([]Pipeline,
 	return listPipelinePages(ctx, client, repoDID)
 }
 
-func listPipelinePages(ctx context.Context, client pipelineClient, repoDID string) ([]Pipeline, error) {
+func listPipelinePages(ctx context.Context, client pipelineClient, repoDID string, triggers ...string) ([]Pipeline, error) {
 	var pipelines []Pipeline
 	cursor := ""
 	seenCursors := make(map[string]bool)
 	for page := 0; page < maxPipelinePages; page++ {
-		response, err := client.QueryPipelines(ctx, repoDID, cursor)
+		response, err := client.QueryPipelines(ctx, repoDID, cursor, triggers...)
 		if err != nil {
 			return nil, err
 		}

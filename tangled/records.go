@@ -33,6 +33,7 @@ type ImageEmbed struct {
 }
 
 type Ticket struct {
+	Assignees    []string  `json:"assignees,omitempty"`
 	Type         string    `json:"$type"`
 	Title        Markdown  `json:"title"`
 	Body         *Markdown `json:"body,omitempty"`

@@ -81,6 +81,7 @@ func (t *Tangled) GetTicket(ctx context.Context, uri string) (*ListItem, error) 
 		Title         Markdown     `json:"title"`
 		Body          *Markdown    `json:"body"`
 		State         string       `json:"state"`
+		Assignees     []string     `json:"assignees,omitempty"`
 		TargetBranch  string       `json:"targetBranch"`
 		TangledLabels []LabelToken `json:"tangledLabels"`
 		CreatedAt     string       `json:"createdAt"`
@@ -88,7 +89,7 @@ func (t *Tangled) GetTicket(ctx context.Context, uri string) (*ListItem, error) 
 	if err := t.Client.Get(ctx, syntax.NSID("org.tangled.track.getTicketView"), map[string]any{"uri": uri}, &value); err != nil {
 		return nil, err
 	}
-	ticket := Ticket{Type: IssueCollection, Title: value.Title, Body: value.Body, State: value.State, TargetBranch: value.TargetBranch, TangledLabels: value.TangledLabels, CreatedAt: value.CreatedAt}
+	ticket := Ticket{Assignees: value.Assignees, Type: IssueCollection, Title: value.Title, Body: value.Body, State: value.State, TargetBranch: value.TargetBranch, TangledLabels: value.TangledLabels, CreatedAt: value.CreatedAt}
 	data, err := json.Marshal(ticket)
 	if err != nil {
 		return nil, err

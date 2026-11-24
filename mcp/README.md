@@ -42,3 +42,19 @@ Enter `nix develop` from the repository root, then `cd mcp` and run `uv sync`.
 - `nix fmt` formats the code from the repository root.
 - `uv run pytest` runs local tests with a fake `tg`, without an account or network.
 - `uv run fastmcp dev inspector` opens MCP Inspector.
+
+## Watch pull requests
+
+`watch_pull_request(repo, rkey, cursor?, timeout_seconds=20, max_events=100,
+max_bytes=1048576)` returns a bounded batch of PR activity. Pass the returned
+cursor to the next call on the same host. Raise `max_bytes` up to 16 MiB to
+recover an oversized event. Events cover ticket revisions, comments
+on the ticket and all known patch rounds, new rounds, and observed CI changes.
+
+The first call establishes a snapshot. Reusing a cursor replays retained event IDs.
+The local journal saves events and source checkpoints together, so an interrupted
+response with a known cursor does not skip pending events. Sessions expire after
+seven days and fail explicitly at storage limits. `errors` and `coverage` report
+source outages, partial scans, and unsupported history. Collection runs only during
+calls; short-lived undiscovered comments and intermediate CI transitions can be
+missed. Use `pipeline_logs` separately for build output.

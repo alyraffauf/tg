@@ -414,3 +414,34 @@ class PipelineRetryResult(TGOutput):
     pipeline: str
     original_pipeline: str
     workflows: list[str] = Field(default_factory=list)
+
+
+class PullWatchEvent(TGOutput):
+    version: int
+    id: str
+    type: str
+    pr: str
+    source: str
+    observed_at: str
+    occurred_at: str = ""
+    actor: str = ""
+    data: Annotated[
+        JsonValue,
+        WithJsonSchema({"description": "PR activity payload selected by event type"}),
+    ]
+    cursor: str
+
+
+class PullWatchError(TGOutput):
+    source: str
+    code: str
+    message: str
+    event_id: str = ""
+
+
+class PullWatchResult(TGOutput):
+    events: list[PullWatchEvent]
+    cursor: str
+    stop_reason: str
+    errors: list[PullWatchError]
+    coverage: dict[str, str]

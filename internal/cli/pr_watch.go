@@ -1,0 +1,95 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/alyraffauf/tg/internal/app"
+	"github.com/spf13/cobra"
+)
+
+type pullWatchService interface {
+	TargetFromCWD(context.Context) (app.Target, error)
+	WatchPullBatch(context.Context, app.PullWatchInput) (*app.PullWatchResult, error)
+}
+
+func newPRWatchCommand(service pullWatchService) *cobra.Command {
+	var repository, cursor string
+	var interval, timeout time.Duration
+	var batch bool
+	var maxEvents, maxBytes int
+	command := &cobra.Command{
+		Use: "watch <record-key>", Short: "Watch pull request activity",
+		Long: `Watch pull request records, discussion, patch rounds, and Spindle workflow changes.
+
+JSON output is one event per line. Each event includes a continuation cursor.
+Use --batch for one bounded JSON result containing events and a cursor, suitable
+for MCP callers. Resume with --cursor on the same host and state directory.
+
+The initial snapshot discovers current items. Knot history recovers subsequent
+versions of known records. CI reports observed transitions, not every transient
+state. Comments erased before discovery may be missed. Logs are available
+separately through pipeline logs. Collection runs only while this command runs.
+
+Sessions expire after seven days and retain at most 16 MiB each, with 32 sessions
+per state directory. Errors and source coverage appear in structured output.
+An oversized event leaves the cursor unchanged; increase --max-bytes to retry.
+
+Without --repo, tg uses the origin remote in the current directory.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			target, err := resolveTargetFlag(cmd.Context(), repository, service)
+			if err != nil {
+				return err
+			}
+			input := app.PullWatchInput{Target: target, Rkey: args[0], Cursor: cursor, Timeout: timeout, Interval: interval, MaxEvents: maxEvents, MaxBytes: maxBytes}
+			if batch {
+				result, err := service.WatchPullBatch(cmd.Context(), input)
+				if err != nil {
+					return err
+				}
+				return output(cmd, result, func(result *app.PullWatchResult) {
+					for _, event := range result.Events {
+						fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", event.ObservedAt, event.Type, event.Source)
+					}
+					fmt.Fprintf(cmd.OutOrStdout(), "Cursor: %s\n", result.Cursor)
+				})
+			}
+			jsonOutput, _ := cmd.Flags().GetBool("json")
+			encoder := json.NewEncoder(cmd.OutOrStdout())
+			for {
+				result, err := service.WatchPullBatch(cmd.Context(), input)
+				if err != nil {
+					return err
+				}
+				for _, event := range result.Events {
+					if jsonOutput {
+						if err := encoder.Encode(event); err != nil {
+							return err
+						}
+					} else {
+						if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s %s\n", event.ObservedAt, event.Type, event.Source, event.Data); err != nil {
+							return err
+						}
+					}
+				}
+				for _, failure := range result.Errors {
+					if failure.Code == "event_too_large" {
+						return fmt.Errorf("event_too_large: %s (%s); resume with --cursor %s", failure.Message, failure.EventID, result.Cursor)
+					}
+				}
+				input.Cursor = result.Cursor
+			}
+		},
+	}
+	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
+	command.Flags().StringVar(&cursor, "cursor", "", "Resume a retained watch session")
+	command.Flags().BoolVar(&batch, "batch", false, "Return one bounded result instead of streaming")
+	command.Flags().DurationVar(&interval, "interval", 5*time.Second, "Minimum time between observations")
+	command.Flags().DurationVar(&timeout, "timeout", 20*time.Second, "Maximum collection time per batch (up to 1m)")
+	command.Flags().IntVar(&maxEvents, "max-events", 100, "Maximum events per batch (up to 10000)")
+	command.Flags().IntVar(&maxBytes, "max-bytes", 1<<20, "Maximum encoded event bytes per batch (up to 16777216)")
+	return command
+}

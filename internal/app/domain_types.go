@@ -1,5 +1,10 @@
 package app
 
+import (
+	"encoding/json"
+	"time"
+)
+
 // Author is the owner or creator of a record, resolved from a DID.
 type Author struct {
 	DID    string `json:"did"`
@@ -398,3 +403,44 @@ func (r *PRCreateResult) MutationWarnings() []string { return r.Warnings }
 func (r *ViewResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *RepoItem) MutationWarnings() []string { return r.Warnings }
+
+// PullWatchEvent is one journal entry. Order is observation order across sources,
+// not a claim of a globally ordered upstream history.
+type PullWatchEvent struct {
+	Version    int             `json:"version"`
+	ID         string          `json:"id"`
+	Type       string          `json:"type"`
+	PR         string          `json:"pr"`
+	Source     string          `json:"source"`
+	ObservedAt string          `json:"observedAt"`
+	OccurredAt string          `json:"occurredAt,omitempty"`
+	Actor      string          `json:"actor,omitempty"`
+	Data       json.RawMessage `json:"data"`
+	// Cursor resumes after this event, on the same machine and state directory.
+	Cursor string `json:"cursor"`
+}
+
+type PullWatchError struct {
+	Source  string `json:"source"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	EventID string `json:"eventId,omitempty"`
+}
+
+type PullWatchResult struct {
+	Events     []PullWatchEvent  `json:"events"`
+	Cursor     string            `json:"cursor"`
+	StopReason string            `json:"stopReason"`
+	Errors     []PullWatchError  `json:"errors"`
+	Coverage   map[string]string `json:"coverage"`
+}
+
+type PullWatchInput struct {
+	Target    Target
+	Rkey      string
+	Cursor    string
+	Timeout   time.Duration
+	Interval  time.Duration
+	MaxEvents int
+	MaxBytes  int
+}

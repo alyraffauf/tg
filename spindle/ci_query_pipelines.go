@@ -5,8 +5,11 @@ import (
 	"fmt"
 )
 
-func (c *Client) QueryPipelines(ctx context.Context, repoDID, cursor string) (*QueryPipelinesOutput, error) {
+func (c *Client) QueryPipelines(ctx context.Context, repoDID, cursor string, triggers ...string) (*QueryPipelinesOutput, error) {
 	params := map[string]any{"repo": repoDID, "limit": 250}
+	if len(triggers) > 0 {
+		params["triggers"] = triggers
+	}
 	if cursor != "" {
 		params["cursor"] = cursor
 	}

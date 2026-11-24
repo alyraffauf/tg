@@ -596,3 +596,17 @@ func (k *testKnot) UploadBlob(_ context.Context, data []byte, mimeType string) (
 	}
 	return &atproto.Blob{Type: "blob", Ref: map[string]string{"$link": testCID}, MimeType: mimeType, Size: int64(len(data))}, nil
 }
+
+func (a testAppview) ListComments(context.Context, string) ([]tangled.CommentView, error) {
+	return []tangled.CommentView{}, nil
+}
+func (k *testKnot) ListRecordVersions(context.Context, string, string) (*knot.RecordVersions, error) {
+	return nil, fmt.Errorf("history not configured")
+}
+func (k *testKnot) GetRecordVersion(context.Context, string, string) (json.RawMessage, error) {
+	return nil, fmt.Errorf("history not configured")
+}
+
+func (a testAppview) ListCommentsPage(context.Context, string, string) (*tangled.CommentPage, error) {
+	return &tangled.CommentPage{}, nil
+}

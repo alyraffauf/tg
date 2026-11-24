@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -23,6 +24,8 @@ type identityResolver interface {
 }
 
 type appviewClient interface {
+	ListCommentsPage(context.Context, string, string) (*tangled.CommentPage, error)
+	ListComments(context.Context, string) ([]tangled.CommentView, error)
 	GetTicket(context.Context, string) (*tangled.ListItem, error)
 	AwaitRecord(context.Context, string, string) error
 	ListPatches(context.Context, string) ([]tangled.Patch, error)
@@ -73,6 +76,8 @@ type gitClient interface {
 }
 
 type knotClient interface {
+	ListRecordVersions(context.Context, string, string) (*knot.RecordVersions, error)
+	GetRecordVersion(context.Context, string, string) (json.RawMessage, error)
 	UploadBlob(context.Context, []byte, string) (*atproto.Blob, error)
 	DescribeKnot(context.Context) (*knot.Description, error)
 	GetImportStatus(context.Context, string) (*knot.ImportStatus, error)
@@ -90,7 +95,7 @@ type knotClientFactory interface {
 }
 
 type pipelineClient interface {
-	QueryPipelines(context.Context, string, string) (*spindle.QueryPipelinesOutput, error)
+	QueryPipelines(context.Context, string, string, ...string) (*spindle.QueryPipelinesOutput, error)
 	QueryLatestPipeline(context.Context, string) (*spindle.QueryPipelinesOutput, error)
 	GetPipeline(context.Context, string, ...string) (*spindle.Pipeline, error)
 	CancelPipeline(context.Context, spindle.CancelPipelineInput) error

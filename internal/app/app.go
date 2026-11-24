@@ -18,6 +18,9 @@ import (
 )
 
 type Service struct {
+	watchNow             func() time.Time
+	watchDirectory       string
+	watchScope           string
 	fosterKnot           string
 	attestationDirectory string
 	resolver             identityResolver
@@ -50,7 +53,8 @@ func NewWithStreams(appviewHost string, stdout, stderr io.Writer) *Service {
 	resolver := &atproto.Resolver{Directory: identity.DefaultDirectory()}
 	auth := atproto.NewAuthManagerWithClient(httpClient)
 	return &Service{
-		resolver: resolver,
+		watchScope: appviewHost,
+		resolver:   resolver,
 		appview: &tangled.Tangled{
 			Client: &atclient.APIClient{Client: httpClient, Host: appviewHost},
 			Logger: slog.Default(),

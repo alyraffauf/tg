@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alyraffauf/tg/spindle"
+	"github.com/alyraffauf/tg/tangled"
 )
 
 const maxPipelinePages = 100
@@ -43,6 +44,10 @@ func (s *Service) pipelineTarget(ctx context.Context, target Target) (string, st
 	if err != nil {
 		return "", "", err
 	}
+	return s.pipelineRepoTarget(ctx, target, repo)
+}
+
+func (s *Service) pipelineRepoTarget(ctx context.Context, target Target, repo *tangled.Repo) (string, string, error) {
 	spindleHost := stringValue(repo.Value.Spindle)
 	if strings.HasPrefix(spindleHost, "did:") {
 		ident, err := s.resolver.ResolveDID(ctx, spindleHost)

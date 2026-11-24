@@ -28,6 +28,7 @@ from tgmcp.models import (
     PRCheckoutResult,
     PRCreateResult,
     PullDiffResult,
+    PullWatchResult,
     RepoCloneResult,
     RepoCreateResult,
     RepoDefaultBranchResult,
@@ -918,3 +919,39 @@ async def retry_pipeline(
         ],
         PipelineRetryResult,
     )
+
+
+@mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": False})
+async def watch_pull_request(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    cursor: NonEmptyText | None = None,
+    timeout_seconds: Annotated[float, Field(ge=1e-9, le=60, allow_inf_nan=False)] = 20,
+    max_events: Annotated[int, Field(ge=1, le=10000)] = 100,
+    max_bytes: Annotated[int, Field(ge=1, le=16777216)] = 1048576,
+) -> PullWatchResult:
+    """Collect PR activity in a bounded, resumable batch.
+
+    Omit cursor to start a snapshot. Continue with the returned cursor on this host.
+    Events cover known record revisions, comments on all rounds, and observed CI
+    transitions. Collection only runs during calls; transient CI states and comments
+    erased before discovery can be missed. Logs are separate. Reusing a cursor
+    replays retained event IDs. Sessions expire after seven days or fail explicitly
+    at capacity. Source errors preserve checkpoints. event_too_large does not
+    advance past the event. max_bytes bounds encoded events, not result metadata.
+    """
+    # Leave time for Go to commit the journal and serialize before the runner kills it.
+    deadline = min(timeout_seconds, runner.config.timeout_seconds * 0.6)
+    deadline_ns = max(1, int(deadline * 1_000_000_000))
+    arguments = [
+        "pr",
+        "watch",
+        "--batch",
+        *optional_flags(repo=repo, cursor=cursor),
+        f"--timeout={deadline_ns}ns",
+        f"--max-events={max_events}",
+        f"--max-bytes={max_bytes}",
+        "--",
+        rkey,
+    ]
+    return await runner.run_json(arguments, PullWatchResult)

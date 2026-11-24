@@ -493,7 +493,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 48
+    assert len(tools) == 49
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -760,3 +760,91 @@ async def test_complete_issue_preserves_cid_guard_and_receipt(
         "--",
         "key",
     ]
+
+
+async def test_watch_pull_request_preserves_cursor_events_and_limits(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    event = {
+        "version": 1,
+        "id": "session:1",
+        "type": "ticket.updated",
+        "pr": "at://repo/ticket/99",
+        "source": "knot",
+        "observedAt": "2026-11-24T00:00:00Z",
+        "actor": "did:plc:editor",
+        "data": {"changeId": "change", "value": {"state": "closed"}},
+        "cursor": "next",
+    }
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "events": [event],
+                "cursor": "next",
+                "stopReason": "event_limit",
+                "errors": [],
+                "coverage": {"spindle": "unconfigured"},
+            }
+        )
+    )
+    result = await client.call_tool(
+        "watch_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "99",
+            "cursor": "previous",
+            "timeout_seconds": 1,
+            "max_events": 1,
+            "max_bytes": 10000,
+        },
+    )
+    assert result.structured_content is not None
+    assert result.structured_content["events"][0]["data"] == event["data"]
+    assert result.structured_content["cursor"] == "next"
+    assert result.structured_content["stopReason"] == "event_limit"
+    arguments = fake_tg.requests[0]["arguments"]
+    assert arguments == [
+        "--json",
+        "pr",
+        "watch",
+        "--batch",
+        "--repo=alice.example/repo",
+        "--cursor=previous",
+        "--timeout=1000000000ns",
+        "--max-events=1",
+        "--max-bytes=10000",
+        "--",
+        "99",
+    ]
+
+
+@pytest.mark.parametrize("seconds,nanoseconds", [(0.00001, 10000), (1e-9, 1)])
+async def test_watch_timeout_uses_go_nanoseconds_and_supports_large_batches(
+    client: Client, fake_tg: FakeTG, seconds: float, nanoseconds: int
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "events": [],
+                "cursor": "retained",
+                "stopReason": "timeout",
+                "errors": [],
+                "coverage": {},
+            }
+        )
+    )
+    result = await client.call_tool(
+        "watch_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "99",
+            "cursor": "retained",
+            "timeout_seconds": seconds,
+            "max_bytes": 16777216,
+        },
+    )
+    assert result.structured_content is not None
+    assert result.structured_content["cursor"] == "retained"
+    arguments = fake_tg.requests[0]["arguments"]
+    assert f"--timeout={nanoseconds}ns" in arguments
+    assert "--max-bytes=16777216" in arguments
