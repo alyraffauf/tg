@@ -33,8 +33,8 @@ type SSHKeyListResult struct {
 	Warnings []RecordWarning `json:"warnings,omitempty"`
 }
 
-// Item is a listing entry for an issue or a pull request. SourceBranch and
-// TargetBranch are only populated (and only emitted as JSON) for pulls.
+// Item is a listing entry for an issue or a pull request. Branch and patch
+// round fields are only populated for pulls.
 type Item struct {
 	Rkey         string `json:"rkey"`
 	URI          string `json:"uri"`
@@ -46,6 +46,8 @@ type Item struct {
 	CommentCount int64  `json:"commentCount"`
 	SourceBranch string `json:"sourceBranch,omitempty"`
 	TargetBranch string `json:"targetBranch,omitempty"`
+	Head         string `json:"head,omitempty"`
+	RoundCount   int    `json:"roundCount,omitempty"`
 	// Labels is always present in JSON; an unlabeled item has [].
 	Labels []Label `json:"labels"`
 }
@@ -150,8 +152,8 @@ type StringViewResult struct {
 	CreatedAt   string `json:"createdAt"`
 }
 
-// ViewResult is a single issue or pull request. SourceBranch and
-// TargetBranch are only populated (and only emitted as JSON) for pulls.
+// ViewResult is a single issue or pull request. Branch and patch round fields
+// are only populated for pulls.
 type ViewResult struct {
 	CID          string `json:"cid,omitempty"`
 	URI          string `json:"uri,omitempty"`
@@ -163,6 +165,10 @@ type ViewResult struct {
 	CreatedAt    string `json:"createdAt"`
 	SourceBranch string `json:"sourceBranch,omitempty"`
 	TargetBranch string `json:"targetBranch,omitempty"`
+	Base         string `json:"base,omitempty"`
+	Head         string `json:"head,omitempty"`
+	RoundCID     string `json:"roundCid,omitempty"`
+	RoundCount   int    `json:"roundCount,omitempty"`
 	// Labels is always present in JSON; an unlabeled ticket has [].
 	Labels   []Label  `json:"labels"`
 	Warnings []string `json:"warnings,omitempty"`

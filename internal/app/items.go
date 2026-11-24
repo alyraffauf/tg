@@ -42,12 +42,21 @@ func (s *Service) buildItems(ctx context.Context, items []tangled.ListItem, pull
 		}
 
 		sourceBranch := ""
+		var head string
+		var roundCount int
 		if pull {
 			patches, err := s.appview.ListPatches(ctx, listItem.URI)
 			if err != nil {
 				warnings = append(warnings, RecordWarning{URI: listItem.URI, Error: fmt.Sprintf("read patch source: %v", err)})
-			} else if len(patches) > 0 && patches[len(patches)-1].Value.Source != nil {
-				sourceBranch = patches[len(patches)-1].Value.Source.Branch
+			} else {
+				roundCount = len(patches)
+				if roundCount > 0 {
+					latest := patches[roundCount-1]
+					head = latest.Value.Head.OID
+					if latest.Value.Source != nil {
+						sourceBranch = latest.Value.Source.Branch
+					}
+				}
 			}
 		}
 
@@ -71,6 +80,8 @@ func (s *Service) buildItems(ctx context.Context, items []tangled.ListItem, pull
 			UpdatedAt:    updated,
 			CommentCount: listItem.CommentCount,
 			SourceBranch: sourceBranch,
+			Head:         head,
+			RoundCount:   roundCount,
 			TargetBranch: ticket.TargetBranch,
 			Labels:       labels,
 		})

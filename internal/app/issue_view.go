@@ -20,6 +20,8 @@ func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bo
 	}
 	state := ticket.State
 	sourceBranch := ""
+	var base, head, roundCID string
+	var roundCount int
 	if pull {
 		if state == "completed" {
 			state = "merged"
@@ -28,8 +30,13 @@ func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bo
 		if err != nil {
 			return nil, err
 		}
-		if len(patches) > 0 && patches[len(patches)-1].Value.Source != nil {
-			sourceBranch = patches[len(patches)-1].Value.Source.Branch
+		roundCount = len(patches)
+		if roundCount > 0 {
+			latest := patches[roundCount-1]
+			base, head, roundCID = latest.Value.Base.OID, latest.Value.Head.OID, latest.CID
+			if latest.Value.Source != nil {
+				sourceBranch = latest.Value.Source.Branch
+			}
 		}
 	}
 	body := ""
@@ -37,7 +44,7 @@ func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bo
 		body = ticket.Body.Text
 	}
 	labels, warnings := s.ticketLabels(ctx, stringValue(repo.Value.RepoDid), ticket.TangledLabels)
-	return &ViewResult{URI: item.URI, CID: item.CID, Rkey: rkey, Title: ticket.Title.Text, Body: body, State: state, Author: s.resolveAuthor(ctx, item.Author), CreatedAt: ticket.CreatedAt, TargetBranch: ticket.TargetBranch, SourceBranch: sourceBranch, Labels: labels, Warnings: warnings}, nil
+	return &ViewResult{URI: item.URI, CID: item.CID, Rkey: rkey, Title: ticket.Title.Text, Body: body, State: state, Author: s.resolveAuthor(ctx, item.Author), CreatedAt: ticket.CreatedAt, TargetBranch: ticket.TargetBranch, SourceBranch: sourceBranch, Base: base, Head: head, RoundCID: roundCID, RoundCount: roundCount, Labels: labels, Warnings: warnings}, nil
 }
 
 // ticketLabels names a ticket's applied labels. Definitions are only read when

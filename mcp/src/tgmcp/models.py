@@ -53,6 +53,8 @@ class Item(TGOutput):
     comment_count: int
     source_branch: str = ""
     target_branch: str = ""
+    head: str = ""
+    round_count: int = 0
     labels: list[Label] = Field(default_factory=list)
 
 
@@ -145,6 +147,10 @@ class ViewResult(TGOutput):
     created_at: str
     source_branch: str = ""
     target_branch: str = ""
+    base: str = ""
+    head: str = ""
+    round_cid: str = ""
+    round_count: int = 0
     labels: list[Label] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 

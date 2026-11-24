@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
 )
@@ -33,6 +34,11 @@ Without --repo, tg uses the origin remote in the current directory.`,
 					{"Created", localTimestamp(view.CreatedAt)},
 					{"Branch", view.SourceBranch + " → " + view.TargetBranch},
 				}
+				round := fmt.Sprintf("%d", view.RoundCount)
+				if view.Head != "" {
+					round += fmt.Sprintf(" (head %.7s)", view.Head)
+				}
+				fields = append(fields, detailField{"Round", round})
 				if labels := labelNames(view.Labels); labels != "" {
 					fields = append(fields, detailField{"Labels", labels})
 				}

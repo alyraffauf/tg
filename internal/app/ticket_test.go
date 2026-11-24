@@ -212,3 +212,44 @@ func TestMergeRejectsStaleOrClosedAuthoritativeTicket(t *testing.T) {
 		})
 	}
 }
+
+func TestPullReadsLatestPatchRound(t *testing.T) {
+	first := tangled.Patch{CID: "first-round"}
+	first.Value.Base.OID = "old-base"
+	first.Value.Head.OID = "old-head"
+	latest := tangled.Patch{CID: "latest-round"}
+	latest.Value.Base.OID = "latest-base"
+	latest.Value.Head.OID = "latest-head"
+	for _, test := range []struct {
+		name            string
+		patches         []tangled.Patch
+		base, head, cid string
+		count           int
+	}{
+		{name: "no rounds", patches: []tangled.Patch{}},
+		{name: "latest round without source", patches: []tangled.Patch{first, latest}, base: "latest-base", head: "latest-head", cid: "latest-round", count: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service, _, _ := migrationService(t)
+			item := ticketList(true).Items[0]
+			appview := service.appview.(testAppview)
+			appview.ticket = &item
+			appview.patches = test.patches
+			service.appview = appview
+			result, err := service.ViewPull(context.Background(), migrationTarget(), extractRKey(item.URI))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Base != test.base || result.Head != test.head || result.RoundCID != test.cid || result.RoundCount != test.count {
+				t.Fatalf("view=%+v", result)
+			}
+			items, warnings := service.buildItems(context.Background(), []tangled.ListItem{item}, true, labelCatalog{})
+			if len(warnings) != 0 || len(items) != 1 {
+				t.Fatalf("items=%+v warnings=%+v", items, warnings)
+			}
+			if items[0].Head != test.head || items[0].RoundCount != test.count {
+				t.Fatalf("item=%+v", items[0])
+			}
+		})
+	}
+}
