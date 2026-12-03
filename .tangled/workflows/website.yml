@@ -13,13 +13,13 @@ environment:
 
 dependencies:
   nixpkgs:
-    - nodejs
     - coreutils
     - curl
     - glibc
   nixpkgs/nixpkgs-unstable:
     - go
     - bun
+    - nodejs
 
 steps:
   - name: "Build tg binary"

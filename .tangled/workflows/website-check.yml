@@ -8,11 +8,10 @@ environment:
   CGO_ENABLED: "0"
 
 dependencies:
-  nixpkgs:
-    - nodejs
   nixpkgs/nixpkgs-unstable:
     - go
     - bun
+    - nodejs
 
 steps:
   - name: "Build tg binary"
