@@ -7,7 +7,7 @@ import (
 
 // ListPipelines returns every pipeline configured for a repository.
 func (s *Service) ListPipelines(ctx context.Context, target Target) ([]Pipeline, error) {
-	client, repoDID, err := s.pipelineClient(ctx, target)
+	client, repoDID, err := s.pipelineReadClient(ctx, target, "org.tangled.ci.queryPipelines")
 	if err != nil {
 		return nil, err
 	}

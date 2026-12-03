@@ -32,11 +32,15 @@ const (
 var DefaultScopes = []string{
 	"atproto", "blob:text/plain", "blob:image/*", "blob:video/*",
 	"repo:org.tangled.repo.declaration", "repo:org.tangled.graph.attestation", "repo:org.tangled.key.sshKey", "repo:org.tangled.snippet.string",
-	"rpc:com.atproto.repo.createRecord?aud=*", "rpc:com.atproto.repo.putRecord?aud=*", "rpc:com.atproto.repo.deleteRecord?aud=*", "rpc:com.atproto.repo.uploadBlob?aud=*",
-	"rpc:org.tangled.repo.createRepo?aud=*", "rpc:org.tangled.repo.deleteRepo?aud=*", "rpc:org.tangled.repo.mintToken?aud=*",
-	"rpc:org.tangled.review.submitPatch?aud=*", "rpc:org.tangled.git.receivePack?aud=*", "rpc:org.tangled.git.setDefaultBranch?aud=*",
+	"rpc:com.atproto.repo.createRecord?aud=*", "rpc:com.atproto.repo.getRecord?aud=*", "rpc:com.atproto.repo.putRecord?aud=*", "rpc:com.atproto.repo.deleteRecord?aud=*", "rpc:com.atproto.repo.uploadBlob?aud=*",
+	"rpc:com.atproto.sync.getBlocks?aud=*",
+	"rpc:com.bad-example.pocket.getRecord?aud=did:web:tangled.org%23tangled_pocket", "rpc:com.bad-example.pocket.putRecord?aud=did:web:tangled.org%23tangled_pocket", "rpc:com.bad-example.pocket.deleteRecord?aud=did:web:tangled.org%23tangled_pocket",
+	"rpc:org.tangled.temp.viewer.createToken?aud=*",
+	"rpc:org.tangled.repo.createRepo?aud=*", "rpc:org.tangled.repo.deleteRepo?aud=*", "rpc:org.tangled.repo.getImportStatus?aud=*", "rpc:org.tangled.repo.listRecordVersions?aud=*", "rpc:org.tangled.repo.mintLink?aud=*", "rpc:org.tangled.repo.mintToken?aud=*",
+	"rpc:org.tangled.space.refreshLease?aud=*",
+	"rpc:org.tangled.review.submitPatch?aud=*", "rpc:org.tangled.git.receivePack?aud=*", "rpc:org.tangled.git.uploadPack?aud=*", "rpc:org.tangled.git.setDefaultBranch?aud=*",
 	"rpc:org.tangled.event.notifyEvent?aud=*", "rpc:org.tangled.ci.cancelPipeline?aud=*",
-	"rpc:org.tangled.ci.approvePipeline?aud=*", "rpc:org.tangled.ci.retryPipeline?aud=*",
+	"rpc:org.tangled.ci.approvePipeline?aud=*", "rpc:org.tangled.ci.retryPipeline?aud=*", "rpc:org.tangled.ci.declareRepo?aud=*",
 }
 
 type AuthManager struct {
@@ -343,6 +347,38 @@ func (m *AuthManager) OAuthSessionHasScope(ctx context.Context, scope string) (h
 		return false, false, err
 	}
 	return hasOAuthScopes(session.Data.Scopes, []string{scope}), true, nil
+}
+
+// PeekViewerAuthReady reports the active account DID when it can safely mint
+// an optional viewer token without triggering a destructive OAuth scope reset.
+// It returns an empty DID when unauthenticated or when an older OAuth session
+// lacks DefaultScopes, leaving the saved session intact.
+func (m *AuthManager) PeekViewerAuthReady(ctx context.Context) (string, error) {
+	account, source, err := m.activeAccount()
+	if errors.Is(err, ErrNotAuthenticated) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if account.Method != AuthMethodOAuth {
+		return account.DID, nil
+	}
+	did, err := syntax.ParseDID(account.DID)
+	if err != nil {
+		return "", err
+	}
+	data, err := m.oauthStore(source).GetSession(ctx, did, "")
+	if errors.Is(err, keyring.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !hasOAuthScopes(data.Scopes, DefaultScopes) {
+		return "", nil
+	}
+	return account.DID, nil
 }
 
 // APIClient returns an API client and the account DID for the active session,

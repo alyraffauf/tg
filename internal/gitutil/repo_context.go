@@ -21,11 +21,11 @@ const HostedGitHost = "tangled.org"
 const defaultRemote = "origin"
 
 // knotRemoteURL builds an SSH URL for a repository on knotHost. Tangled's
-// default Knot and callers without a selected Knot use the hosted proxy.
-// repoPath may be a handle/repo pair or a repository DID.
-func knotRemoteURL(knotHost string, sshPort int, repoPath string) string {
+// default Knot and callers without a selected Knot use the hosted proxy unless
+// direct is true. repoPath may be a handle/repo pair or a repository DID.
+func knotRemoteURL(knotHost string, sshPort int, repoPath string, direct bool) string {
 	gitHost := knotHost
-	if gitHost == "" || gitHost == knot.DefaultKnot {
+	if gitHost == "" || (!direct && gitHost == knot.DefaultKnot) {
 		gitHost = HostedGitHost
 	}
 	if sshPort != 22 {
@@ -39,6 +39,7 @@ type repositoryDIDRemote struct {
 	KnotHost string
 	SSHPort  int
 	RepoDID  string
+	Direct   bool
 }
 
 func repositoryDIDRemoteURL(remote repositoryDIDRemote) (string, error) {
@@ -47,10 +48,10 @@ func repositoryDIDRemoteURL(remote repositoryDIDRemote) (string, error) {
 	}
 	switch remote.Protocol {
 	case "ssh":
-		return knotRemoteURL(remote.KnotHost, remote.SSHPort, remote.RepoDID), nil
+		return knotRemoteURL(remote.KnotHost, remote.SSHPort, remote.RepoDID, remote.Direct), nil
 	case "https":
 		host := remote.KnotHost
-		if host == "" || host == knot.DefaultKnot {
+		if host == "" || (!remote.Direct && host == knot.DefaultKnot) {
 			host = HostedGitHost
 		}
 		return "https://" + host + "/" + remote.RepoDID, nil

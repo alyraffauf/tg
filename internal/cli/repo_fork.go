@@ -9,11 +9,12 @@ import (
 )
 
 type repoForkService interface {
-	ForkRepoOnKnot(ctx context.Context, source app.Target, name, knotHost string) (*app.RepoForkResult, error)
+	ForkRepoWithOptions(ctx context.Context, in app.ForkRepoInput) (*app.RepoForkResult, error)
 }
 
 func newRepoForkCommand(service repoForkService) *cobra.Command {
 	var knotHost string
+	var private bool
 	command := &cobra.Command{
 		Use:   "fork <handle/repo> [name]",
 		Short: "Fork a repository",
@@ -28,7 +29,9 @@ func newRepoForkCommand(service repoForkService) *cobra.Command {
 			if len(args) == 2 {
 				name = args[1]
 			}
-			result, err := service.ForkRepoOnKnot(ctx, source, name, knotHost)
+			result, err := service.ForkRepoWithOptions(ctx, app.ForkRepoInput{
+				Source: source, Name: name, KnotHost: knotHost, Private: private,
+			})
 			// A failed fork can leave a repository behind; report it before the error.
 			if result != nil {
 				if outputErr := output(cmd, result, func(fork *app.RepoForkResult) { renderRepoFork(cmd, source, fork) }); outputErr != nil {
@@ -39,13 +42,23 @@ func newRepoForkCommand(service repoForkService) *cobra.Command {
 		},
 	}
 	command.Flags().StringVar(&knotHost, "knot", "", "Knot host (default: source repository's Knot)")
+	command.Flags().BoolVar(&private, "private", false, "Make the fork private. Forks of private repositories are always private.")
 	return command
 }
 
 func renderRepoFork(cmd *cobra.Command, source app.Target, fork *app.RepoForkResult) {
-	fmt.Fprintf(cmd.OutOrStdout(), "Forked %s as %s/%s\n", source, fork.Handle, fork.Name)
 	if !fork.Declared && fork.RepoDID != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Repository %s has no confirmed owner declaration; inspect it before retrying\n", fork.RepoDID)
+		if fork.Private {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Could not confirm setup for private repository %s/%s. Check repository DID %s before retrying.\n", fork.Handle, fork.Name, fork.RepoDID)
+		} else {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Repository %s has no confirmed owner declaration; inspect it before retrying\n", fork.RepoDID)
+		}
+		return
+	}
+	if fork.Private {
+		fmt.Fprintf(cmd.OutOrStdout(), "Forked %s as private repository %s/%s\n", source, fork.Handle, fork.Name)
+	} else {
+		fmt.Fprintf(cmd.OutOrStdout(), "Forked %s as %s/%s\n", source, fork.Handle, fork.Name)
 	}
 	if fork.ImportStatus != "" {
 		fmt.Fprintf(cmd.OutOrStdout(), "Import: %s\n", fork.ImportStatus)

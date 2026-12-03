@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/alyraffauf/tg/spindle"
 )
@@ -10,18 +9,29 @@ import (
 // PipelineLogs streams log events from a pipeline. A non-empty workflows list
 // filters to the named workflows.
 func (s *Service) PipelineLogs(ctx context.Context, target Target, pipelineID string, workflows []string, onEvent func(PipelineLogEvent) error) error {
-	spindleHost, repoDID, err := s.pipelineTarget(ctx, target)
+	repo, err := s.resolveRepo(ctx, target)
 	if err != nil {
 		return err
 	}
-	client, err := s.spindle.New(spindleHost)
+	spindleHost, repoDID, err := s.pipelineRepoTarget(ctx, target, repo)
 	if err != nil {
-		return fmt.Errorf("connect to pipeline spindle: %w", err)
+		return err
+	}
+	client, err := s.pipelineReadClientForRepo(ctx, repo, spindleHost, repoDID, "org.tangled.ci.getPipeline")
+	if err != nil {
+		return err
 	}
 	if _, err := fetchOwnedPipeline(ctx, client, target, repoDID, pipelineID); err != nil {
 		return err
 	}
-	return client.SubscribePipelineLogs(ctx, pipelineID, workflows, func(event spindle.PipelineLogEvent) error {
+	logClient := client
+	if repo.IsPrivate() {
+		logClient, err = s.pipelineReadClientForRepo(ctx, repo, spindleHost, repoDID, "org.tangled.ci.subscribePipelineLogs")
+		if err != nil {
+			return err
+		}
+	}
+	return logClient.SubscribePipelineLogs(ctx, pipelineID, workflows, func(event spindle.PipelineLogEvent) error {
 		return onEvent(PipelineLogEvent{
 			Type:    event.Type,
 			Control: convertControl(event.Control),

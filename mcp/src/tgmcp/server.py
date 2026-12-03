@@ -564,6 +564,7 @@ async def create_repo(
     name: RecordKey,
     description: str = "",
     knot: NonEmptyText | None = None,
+    private: bool = False,
     clone: bool = False,
     working_directory: AbsolutePath | None = None,
     push_path: AbsolutePath | None = None,
@@ -573,6 +574,7 @@ async def create_repo(
 ) -> RepoCreateResult:
     """Create a repository under the tg account.
 
+    private creates a private repository on a Knot that supports private repositories.
     clone creates a checkout inside working_directory.
     push_path uploads an existing local repository.
     Check cloned, pushed, and warnings for the setup result.
@@ -593,6 +595,8 @@ async def create_repo(
             contribution_policy=contribution_policy,
         ),
     ]
+    if private:
+        arguments.append("--private")
     if clone:
         arguments.append("--clone")
     return await runner.run_json(
@@ -614,13 +618,20 @@ async def edit_repo(
     description: str | None = None,
     website: str | None = None,
     spindle: str | None = None,
+    visibility: Literal["public", "private"] | None = None,
     add_labels: list[NonEmptyText] | None = None,
     remove_labels: list[NonEmptyText] | None = None,
     contribution_policy: Literal["anyone", "members", "collaborators"] | None = None,
 ) -> RepoEditResult:
-    """Change repository metadata or topics.
+    """Change repository metadata, visibility, or topics.
 
-    Null leaves a field unchanged. An empty string clears it.
+    Omit or pass null to leave a field unchanged. Pass an empty string to clear
+    description, website, or spindle.
+    Omit visibility to keep the current visibility. Set it to public to publish
+    a private repository. Use private only for a repository that is already
+    private. Publishing a private repository is permanent. By default,
+    publishing lets anyone contribute. Set contribution_policy to choose a
+    different policy.
     Here add_labels and remove_labels change repository topics. They do not
     change the labels applied to issues or pull requests.
     """
@@ -628,6 +639,7 @@ async def edit_repo(
         description=description,
         website=website,
         spindle=spindle,
+        visibility=visibility,
         contribution_policy=contribution_policy,
     )
     flags += list_flag("add-label", add_labels) + list_flag(
@@ -640,14 +652,22 @@ async def edit_repo(
 
 @mcp.tool(annotations=WRITE)
 async def fork_repo(
-    repo: RepoTarget, name: RecordKey | None = None, knot: NonEmptyText | None = None
+    repo: RepoTarget,
+    name: RecordKey | None = None,
+    knot: NonEmptyText | None = None,
+    private: bool = False,
 ) -> RepoForkResult:
     """Fork a repository under the tg account.
 
-    If the fork fails after its repository exists, the error includes the
-    partial result. declared false means the fork has no owner declaration.
+    Set private to make the fork private. Forks of private repositories are
+    always private. If the fork fails after its repository exists, the error
+    includes the partial result. declared=false means tg could not confirm the
+    owner declaration.
     """
-    arguments = ["repo", "fork", *optional_flags(knot=knot), "--", repo]
+    arguments = ["repo", "fork", *optional_flags(knot=knot)]
+    if private:
+        arguments.append("--private")
+    arguments.extend(["--", repo])
     if name is not None:
         arguments.append(name)
     return await runner.run_json(arguments, RepoForkResult)

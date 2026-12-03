@@ -13,16 +13,43 @@ import (
 
 const maxPipelinePages = 100
 
-func (s *Service) pipelineClient(ctx context.Context, target Target) (pipelineClient, string, error) {
-	spindleHost, repoDID, err := s.pipelineTarget(ctx, target)
+func (s *Service) pipelineReadClient(ctx context.Context, target Target, method string) (pipelineClient, string, error) {
+	repo, err := s.resolveRepo(ctx, target)
 	if err != nil {
 		return nil, "", err
 	}
-	client, err := s.spindle.New(spindleHost)
+	spindleHost, repoDID, err := s.pipelineRepoTarget(ctx, target, repo)
 	if err != nil {
-		return nil, "", fmt.Errorf("connect to pipeline spindle: %w", err)
+		return nil, "", err
+	}
+	client, err := s.pipelineReadClientForRepo(ctx, repo, spindleHost, repoDID, method)
+	if err != nil {
+		return nil, "", err
 	}
 	return client, repoDID, nil
+}
+
+func (s *Service) pipelineReadClientForRepo(ctx context.Context, repo *tangled.Repo, spindleHost, repoDID, method string) (pipelineClient, error) {
+	if !repo.IsPrivate() {
+		client, err := s.spindle.New(spindleHost)
+		if err != nil {
+			return nil, fmt.Errorf("connect to pipeline spindle: %w", err)
+		}
+		return client, nil
+	}
+	pds, _, err := s.authenticatedPDS(ctx)
+	if err != nil {
+		return nil, err
+	}
+	token, err := s.spindleTokenForRepo(ctx, repo, pds, spindleHost, repoDID, method)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s.spindle.NewWithToken(spindleHost, token)
+	if err != nil {
+		return nil, fmt.Errorf("connect to pipeline spindle: %w", err)
+	}
+	return client, nil
 }
 
 func fetchOwnedPipeline(ctx context.Context, client pipelineClient, target Target, repoDID, pipelineID string) (*spindle.Pipeline, error) {
@@ -98,8 +125,13 @@ func (s *Service) spindleToken(ctx context.Context, target Target, pds pdsClient
 	if err != nil {
 		return "", err
 	}
+	return s.spindleTokenForRepo(ctx, repo, pds, host, repoDID, method)
+}
+
+func (s *Service) spindleTokenForRepo(ctx context.Context, repo *tangled.Repo, pds pdsClient, host, repoDID, method string) (string, error) {
 	audience := stringValue(repo.Value.Spindle)
 	if !strings.HasPrefix(audience, "did:") {
+		var err error
 		audience, err = spindle.ServiceDID(host)
 		if err != nil {
 			return "", err
@@ -124,6 +156,9 @@ func (s *Service) spindleToken(ctx context.Context, target Target, pds pdsClient
 			return "", fmt.Errorf("knot returned an empty repository token")
 		}
 		return out.Token, nil
+	}
+	if repo.IsPrivate() {
+		return "", fmt.Errorf("knot %q does not support repository token minting required for private spindle access", repo.Value.Knot)
 	}
 	return pds.GetServiceAuth(ctx, audience, method)
 }

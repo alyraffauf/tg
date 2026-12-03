@@ -93,6 +93,7 @@ class RepoItem(TGOutput):
     description: str = ""
     created_at: str
     repo_did: str = ""
+    private: bool = False
     stars: int = 0
     pipeline: Pipeline | None = None
     labels: list[Label] = Field(default_factory=list)
@@ -212,6 +213,7 @@ class MergePullResult(TGOutput):
 class RepoCreateResult(TGOutput):
     repo_did: str = ""
     declared: bool = False
+    private: bool = False
     handle: str
     name: str
     uri: str
@@ -255,6 +257,7 @@ class RepoForkResult(TGOutput):
         default=False,
         description="Whether the owner declaration for the fork was written",
     )
+    private: bool = False
     import_status: str = ""
     import_reason: str = ""
     warnings: list[str] = Field(default_factory=list)
@@ -391,6 +394,10 @@ class AttestationEntry(TGOutput):
     rkey: str
     subject: AttestationSubject
     change: str = ""
+    private: bool = Field(
+        default=False,
+        description="True when the attestation belongs to a private repository. Retries write it to Pocket.",
+    )
     created_at: str
 
 

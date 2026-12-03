@@ -45,6 +45,11 @@
               "org.tangled.repo.defs#sourceExternal"
             ]
           },
+          "visibility": {
+            "type": "string",
+            "knownValues": ["public", "private"],
+            "description": "Absent means public. Private repos must set private. Setting public publishes the repo and cannot be undone."
+          },
           "contributionPolicy": {
             "type": "string",
             "knownValues": ["anyone", "members", "collaborators"],

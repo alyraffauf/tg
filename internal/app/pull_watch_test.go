@@ -214,14 +214,14 @@ func TestWatchCommentsIncludeOldRoundsAndDoNotInferDeletions(t *testing.T) {
 func TestWatchAuthoritativeRemovalAndMissingCheckpoint(t *testing.T) {
 	session := &watchSession{ID: "session", PR: "pr", Records: map[string]watchRecord{"uri": {Kind: "comment", Value: json.RawMessage(`{"body":"old"}`), ChangeID: "one", HistoryReady: true, HistoryAttempted: true}}}
 	history := &watchHistory{pages: map[string]*knot.RecordVersions{"uri": {URI: "uri", Versions: []knot.RecordVersion{{ChangeID: "removed"}, {ChangeID: "one", CID: "old"}}}}}
-	if err := session.recordHistory(context.Background(), history, "uri"); err != nil {
+	if err := session.recordHistory(context.Background(), history.ListRecordVersions, history.GetRecordVersion, "uri"); err != nil {
 		t.Fatal(err)
 	}
 	if len(session.Events) != 1 || session.Events[0].Type != "comment.deleted" {
 		t.Fatalf("events=%+v", session.Events)
 	}
 	history.pages["uri"] = &knot.RecordVersions{URI: "uri", Versions: []knot.RecordVersion{{ChangeID: "unknown", CID: "other"}}}
-	if err := session.recordHistory(context.Background(), history, "uri"); err == nil {
+	if err := session.recordHistory(context.Background(), history.ListRecordVersions, history.GetRecordVersion, "uri"); err == nil {
 		t.Fatal("accepted missing checkpoint")
 	}
 	if session.Records["uri"].ChangeID != "removed" {
@@ -439,7 +439,7 @@ func TestWatchHistoryResumesScanAfterDeadlineAndSerialization(t *testing.T) {
 		uri:           {URI: uri, Versions: []knot.RecordVersion{{ChangeID: "three", CID: "three"}}, Cursor: "older"},
 		uri + "older": {URI: uri, Versions: []knot.RecordVersion{{ChangeID: "two", CID: "two"}, {ChangeID: "one", CID: "one"}}},
 	}, values: map[string]json.RawMessage{"two": json.RawMessage(`{"title":"B"}`), "three": json.RawMessage(`{"title":"A"}`)}}}
-	if err := session.recordHistory(context.Background(), history, uri); !errors.Is(err, context.DeadlineExceeded) {
+	if err := session.recordHistory(context.Background(), history.ListRecordVersions, history.GetRecordVersion, uri); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("first scan: %v", err)
 	}
 	if len(session.Events) != 0 || session.Records[uri].ChangeID != "one" {
@@ -453,7 +453,7 @@ func TestWatchHistoryResumesScanAfterDeadlineAndSerialization(t *testing.T) {
 	if err := json.Unmarshal(raw, &restored); err != nil {
 		t.Fatal(err)
 	}
-	if err := restored.recordHistory(context.Background(), history, uri); err != nil {
+	if err := restored.recordHistory(context.Background(), history.ListRecordVersions, history.GetRecordVersion, uri); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(history.cursors, []string{"", "older", "older"}) {

@@ -12,6 +12,7 @@ type PushNewRepoParams struct {
 	SSHPort    int    // Knot SSH port
 	RepoDID    string // stable repository DID, when available
 	RemoteName string // git remote to add and push to
+	Direct     bool   // bypass tangled.org proxy even on the default Knot (required for private repos)
 }
 
 // PushNewRepo adds a remote at Dir and pushes the current branch.
@@ -25,6 +26,7 @@ func (c *Client) PushNewRepo(ctx context.Context, params PushNewRepoParams) erro
 		KnotHost: params.KnotHost,
 		SSHPort:  params.SSHPort,
 		RepoDID:  params.RepoDID,
+		Direct:   params.Direct,
 	})
 	if err != nil {
 		return err

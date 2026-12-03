@@ -28,7 +28,11 @@ func (s *Service) MergePull(ctx context.Context, t Target, rkey string) (*MergeP
 	if item.State != "open" {
 		return nil, fmt.Errorf("only an open pull request can be merged")
 	}
-	found, err := s.knot.NewPublic(repo.Value.Knot).GetRecord(ctx, did, tangled.IssueCollection, rkey)
+	reader, err := s.knotReader(ctx, repo, "com.atproto.repo.getRecord")
+	if err != nil {
+		return nil, err
+	}
+	found, err := reader.GetRecord(ctx, did, tangled.IssueCollection, rkey)
 	if err != nil {
 		return nil, err
 	}

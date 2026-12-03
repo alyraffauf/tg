@@ -42,7 +42,11 @@ func renderRepoList(writer io.Writer, items []app.RepoItem) {
 func repoRows(items []app.RepoItem, includeStars bool) [][]string {
 	rows := make([][]string, 0, len(items))
 	for _, repo := range items {
-		row := []string{repo.Name, repo.Knot, repo.Description}
+		name := repo.Name
+		if repo.Private {
+			name += " [private]"
+		}
+		row := []string{name, repo.Knot, repo.Description}
 		if includeStars {
 			row = append(row, fmt.Sprint(repo.Stars))
 		} else {

@@ -24,15 +24,16 @@ protocol = "ssh"
 ```
 
 `knot` selects where `tg repo create` provisions a repository. If you select a
-Knot explicitly, new repository DID remotes connect to that Knot. `ssh-port`
-sets the port for direct SSH clone and push remotes. Automatically selected
-Knots use the `tangled.org` proxy on SSH port 22.
+Knot explicitly, or if the repository is private, new repository DID remotes
+connect directly to that Knot. `ssh-port` sets the port for direct SSH clone and
+push remotes. Public repositories on automatically selected Knots use the
+`tangled.org` proxy on SSH port 22.
 
 `protocol` selects the URL used by `tg repo clone` and `tg repo create --clone`.
 Set it to `ssh` (the default) or `https`. If the repository record contains a
-repository DID, `tg` uses the DID in the remote. An explicitly selected Knot
-uses a direct remote. HTTPS clones that fall back to `handle/repo` use the
-repository's recorded Knot.
+repository DID, `tg` uses the DID in the remote. An explicitly selected Knot or
+a private repository uses a direct remote. Public HTTPS clones that fall back to
+`handle/repo` use the repository's recorded Knot.
 
 Override the config file location with `--config /path/to/config.toml`.
 

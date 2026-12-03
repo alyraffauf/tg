@@ -66,6 +66,7 @@ type RepoItem struct {
 	Description string    `json:"description,omitempty"`
 	CreatedAt   string    `json:"createdAt"`
 	RepoDid     string    `json:"repoDid,omitempty"`
+	Private     bool      `json:"private,omitempty"`
 	Stars       int64     `json:"stars,omitempty"`
 	Pipeline    *Pipeline `json:"pipeline,omitempty"`
 	// Labels lists the repository's label definitions. ViewRepo always sets
@@ -226,6 +227,7 @@ type AccessTokenResult struct {
 type RepoCreateResult struct {
 	RepoDID       string   `json:"repoDid"`
 	Declared      bool     `json:"declared"`
+	Private       bool     `json:"private,omitempty"`
 	Handle        string   `json:"handle"`
 	Name          string   `json:"name"`
 	URI           string   `json:"uri"`
@@ -270,6 +272,7 @@ type RepoDefaultBranchResult struct {
 type RepoForkResult struct {
 	RepoDID      string   `json:"repoDid"`
 	Declared     bool     `json:"declared"`
+	Private      bool     `json:"private,omitempty"`
 	ImportStatus string   `json:"importStatus,omitempty"`
 	ImportReason string   `json:"importReason,omitempty"`
 	Warnings     []string `json:"warnings,omitempty"`

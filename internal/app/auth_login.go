@@ -8,7 +8,10 @@ import (
 // LoginWithPassword authenticates an account with an app password. When
 // useInsecureFileStore is true, the session is stored in plaintext instead of the keyring.
 func (s *Service) LoginWithPassword(ctx context.Context, identifier, password string, useInsecureFileStore bool) error {
-	return s.auth.LoginWithPassword(ctx, identifier, password, useInsecureFileStore)
+	s.clearViewerTokenCache()
+	err := s.auth.LoginWithPassword(ctx, identifier, password, useInsecureFileStore)
+	s.clearViewerTokenCache()
+	return err
 }
 
 // StartLogin starts an OAuth login flow.
@@ -18,7 +21,10 @@ func (s *Service) StartLogin(ctx context.Context, identifier string, useInsecure
 
 // FinishLogin completes an OAuth login flow from callback query parameters.
 func (s *Service) FinishLogin(ctx context.Context, query url.Values) error {
-	return s.auth.FinishLogin(ctx, query)
+	s.clearViewerTokenCache()
+	err := s.auth.FinishLogin(ctx, query)
+	s.clearViewerTokenCache()
+	return err
 }
 
 // CancelLogin discards a pending OAuth login flow.

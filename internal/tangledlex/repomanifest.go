@@ -30,6 +30,8 @@ type RepoManifest struct {
 	Spindle *string              `json:"spindle,omitempty" cborgen:"spindle,omitempty"`
 	// topics: Topics related to the repo
 	Topics []string `json:"topics,omitempty" cborgen:"topics,omitempty"`
+	// visibility: Absent means public. Private repos must set private. Setting public publishes the repo and cannot be undone.
+	Visibility *string `json:"visibility,omitempty" cborgen:"visibility,omitempty"`
 	// website: Any URI related to the repo
 	Website *string `json:"website,omitempty" cborgen:"website,omitempty"`
 }

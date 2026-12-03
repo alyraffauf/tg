@@ -43,6 +43,8 @@ type watchRecord struct {
 
 type watchSession struct {
 	Repository     tangled.RepoMetadata   `json:"repository"`
+	Private        bool                   `json:"private,omitempty"`
+	ViewerDID      string                 `json:"viewerDid,omitempty"`
 	PipelineNext   int                    `json:"pipelineNext"`
 	Version        int                    `json:"version"`
 	ID             string                 `json:"id"`

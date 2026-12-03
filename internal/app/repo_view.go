@@ -37,6 +37,7 @@ func (s *Service) ViewRepo(ctx context.Context, t Target) (*RepoItem, error) {
 		Description: stringValue(tangledRepo.Value.Description),
 		CreatedAt:   tangledRepo.Value.CreatedAt,
 		RepoDid:     repoDID,
+		Private:     tangledRepo.IsPrivate(),
 	}, nil
 }
 

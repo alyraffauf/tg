@@ -183,3 +183,22 @@ func TestOAuthScopeValidationLeavesAppPasswordSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPeekViewerAuthReadyDoesNotDeleteOutdatedOAuthSession(t *testing.T) {
+	ctx := context.Background()
+	store := testKeyringStore(newFakeKeyring())
+	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	did := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+	session := fullyPopulatedSession(t, did)
+	session.Scopes = []string{"atproto", "repo:org.tangled.repo.declaration"}
+	if err := store.SaveSession(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	readyDID, err := manager.PeekViewerAuthReady(ctx)
+	if err != nil || readyDID != "" {
+		t.Fatalf("PeekViewerAuthReady() = (%q, %v), want (\"\", nil)", readyDID, err)
+	}
+	if _, err := store.GetSession(ctx, did, ""); err != nil {
+		t.Fatalf("outdated OAuth session was deleted by non-mutating peek: %v", err)
+	}
+}

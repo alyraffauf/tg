@@ -6,12 +6,26 @@ import (
 	"strings"
 
 	"github.com/alyraffauf/tg/internal/gitutil"
+	"github.com/alyraffauf/tg/tangled"
+	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 // GitPushToken returns credentials for the hosted Git proxy or the current
 // repository's recorded Knot.
 func (s *Service) GitPushToken(ctx context.Context, requestedHost string) (*GitCredentialResult, error) {
-	_, repo, err := s.repoFromCWD(ctx)
+	return s.GitCredential(ctx, requestedHost, "")
+}
+
+// GitCredential returns HTTPS Git credentials for requestedHost. When CWD is
+// not inside a Tangled repository and requestedPath identifies a repository
+// (from Git's credential.useHttpPath), it resolves the repository by path.
+func (s *Service) GitCredential(ctx context.Context, requestedHost, requestedPath string) (*GitCredentialResult, error) {
+	requestedHost = strings.TrimSpace(requestedHost)
+	requestedAuthority, err := knotAuthorityFromHost(requestedHost)
+	if err != nil {
+		return &GitCredentialResult{}, nil
+	}
+	repo, err := s.resolveCredentialRepo(ctx, requestedAuthority, strings.TrimSpace(requestedPath))
 	if err != nil {
 		return nil, err
 	}
@@ -21,11 +35,6 @@ func (s *Service) GitPushToken(ctx context.Context, requestedHost string) (*GitC
 	host, err := knotAuthorityFromHost(repo.Value.Knot)
 	if err != nil {
 		return nil, err
-	}
-	requestedHost = strings.TrimSpace(requestedHost)
-	requestedAuthority, err := knotAuthorityFromHost(requestedHost)
-	if err != nil {
-		return &GitCredentialResult{}, nil
 	}
 	if requestedAuthority != gitutil.HostedGitHost && requestedAuthority != host {
 		return &GitCredentialResult{}, nil
@@ -50,4 +59,35 @@ func (s *Service) GitPushToken(ctx context.Context, requestedHost string) (*GitC
 		Handle:               s.resolveAuthor(ctx, did).Handle,
 		MatchesRequestedHost: true,
 	}, nil
+}
+
+func (s *Service) resolveCredentialRepo(ctx context.Context, requestedAuthority, requestedPath string) (*tangled.Repo, error) {
+	trimmed := strings.Trim(strings.TrimPrefix(requestedPath, "/"), "/")
+	if trimmed != "" {
+		if !strings.Contains(trimmed, "/") {
+			candidate := strings.TrimSuffix(trimmed, ".git")
+			if _, err := syntax.ParseDID(candidate); err == nil {
+				remoteHost := ""
+				if requestedAuthority != gitutil.HostedGitHost {
+					remoteHost = requestedAuthority
+				}
+				_, resolved, err := s.resolveRepoDID(ctx, candidate, remoteHost)
+				if err != nil {
+					return nil, err
+				}
+				return resolved, nil
+			}
+		} else {
+			parts := strings.SplitN(trimmed, "/", 2)
+			if len(parts) == 2 && parts[0] != "" && parts[1] != "" && !strings.Contains(parts[1], "/") {
+				target := Target{Handle: parts[0], Repo: strings.TrimSuffix(parts[1], ".git")}
+				return s.resolveRepo(ctx, target)
+			}
+		}
+	}
+	_, repo, err := s.repoFromCWD(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return repo, nil
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/tangled"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
@@ -57,16 +58,32 @@ func (s *Service) WatchPullBatch(ctx context.Context, input PullWatchInput) (*Pu
 	if extractRKey(session.PR) != input.Rkey {
 		return nil, fmt.Errorf("cursor_mismatch")
 	}
-	if sequence < len(session.Events) {
-		return session.batch(sequence, input), nil
-	}
 	if repo != nil {
 		session.Repository = repo.Value
+		session.Private = repo.IsPrivate()
+		if session.Private {
+			viewerDID, err := s.sessions.CurrentDID(ctx)
+			if err != nil {
+				return nil, err
+			}
+			session.ViewerDID = viewerDID
+		}
 	} else {
 		repo = &tangled.Repo{Value: session.Repository}
+		if session.Private {
+			repo.Manifest.Visibility = "private"
+		}
 	}
 	if stringValue(repo.Value.RepoDid) == "" {
 		return nil, fmt.Errorf("cursor_mismatch: repository metadata missing; start a new session")
+	}
+	if session.Private && input.Cursor != "" {
+		if err := s.verifyPrivateWatchAccess(ctx, session, stringValue(repo.Value.RepoDid)); err != nil {
+			return nil, err
+		}
+	}
+	if sequence < len(session.Events) {
+		return session.batch(sequence, input), nil
 	}
 	for {
 		if delay := session.NextPollAt.Sub(s.watchTime()); delay > 0 {
@@ -282,10 +299,10 @@ func (s *Service) observePull(ctx context.Context, target Target, repo *tangled.
 	}
 	session.sourceStatus("comments", commentStatus, commentErr)
 	historyHost := repo.Value.Knot
-	if s.fosterKnot != "" {
+	if s.fosterKnot != "" && !repo.IsPrivate() {
 		historyHost = s.fosterKnot
 	}
-	client := s.knot.NewPublic(historyHost)
+	repoDID := stringValue(repo.Value.RepoDid)
 	uris := make([]string, 0, len(session.Records))
 	for uri := range session.Records {
 		uris = append(uris, uri)
@@ -293,6 +310,11 @@ func (s *Service) observePull(ctx context.Context, target Target, repo *tangled.
 	slices.Sort(uris)
 	historyCtx, cancelHistory := watchSourceContext(ctx)
 	historyComplete := true
+	versionsClient, historyErr := s.knotReaderForHost(historyCtx, historyHost, repoDID, repo.IsPrivate(), "org.tangled.repo.listRecordVersions")
+	blocksClient := versionsClient
+	if historyErr == nil && repo.IsPrivate() {
+		blocksClient, historyErr = s.knotReaderForHost(historyCtx, historyHost, repoDID, true, "com.atproto.sync.getBlocks")
+	}
 	for offset := 0; offset < len(uris); offset++ {
 		index := (session.HistoryNext + offset) % len(uris)
 		uri := uris[index]
@@ -301,11 +323,15 @@ func (s *Service) observePull(ctx context.Context, target Target, repo *tangled.
 			historyComplete = false
 			break
 		}
-		if extractDID(uri) != stringValue(repo.Value.RepoDid) {
+		if extractDID(uri) != repoDID {
 			session.sourceStatus("history:"+uri, "unsupported", nil)
 			continue
 		}
-		err := session.recordHistory(historyCtx, client, uri)
+		if historyErr != nil {
+			session.sourceStatus("history:"+uri, "record_versions", historyErr)
+			continue
+		}
+		err := session.recordHistory(historyCtx, versionsClient.ListRecordVersions, blocksClient.GetRecordVersion, uri)
 		if historyCtx.Err() != nil {
 			session.HistoryNext = index
 			historyComplete = false
@@ -340,7 +366,26 @@ func (session *watchSession) observeRecord(kind, uri string, value any) {
 	session.Records[uri] = record
 }
 
-func (session *watchSession) recordHistory(ctx context.Context, client knotClient, uri string) error {
+func (s *Service) verifyPrivateWatchAccess(ctx context.Context, session *watchSession, repoDID string) error {
+	viewerDID, err := s.sessions.CurrentDID(ctx)
+	if err != nil {
+		return fmt.Errorf("cursor_mismatch: sign in to resume a private watch session: %w", err)
+	}
+	if session.ViewerDID != "" && viewerDID != session.ViewerDID {
+		return fmt.Errorf("cursor_mismatch: private watch session belongs to another account")
+	}
+	if _, err := s.appview.GetRepoByDID(ctx, repoDID); err != nil {
+		return fmt.Errorf("private repository access check failed: %w", err)
+	}
+	return nil
+}
+
+func (session *watchSession) recordHistory(
+	ctx context.Context,
+	listVersions func(context.Context, string, string) (*knot.RecordVersions, error),
+	getVersion func(context.Context, string, string) (json.RawMessage, error),
+	uri string,
+) error {
 	record := session.Records[uri]
 	defer func() { session.Records[uri] = record }()
 	if record.Scan == nil {
@@ -356,7 +401,7 @@ func (session *watchSession) recordHistory(ctx context.Context, client knotClien
 		if scan.Pages >= 100 {
 			return fmt.Errorf("history exceeds 100 pages")
 		}
-		result, err := client.ListRecordVersions(ctx, uri, scan.Cursor)
+		result, err := listVersions(ctx, uri, scan.Cursor)
 		if err != nil {
 			return err
 		}
@@ -401,7 +446,7 @@ func (session *watchSession) recordHistory(ctx context.Context, client knotClien
 		version := scan.Versions[0]
 		value := json.RawMessage("null")
 		if version.CID != "" {
-			raw, err := client.GetRecordVersion(ctx, uri, version.CID)
+			raw, err := getVersion(ctx, uri, version.CID)
 			if err != nil {
 				return err
 			}
@@ -463,11 +508,13 @@ func (s *Service) observePullPipelines(ctx context.Context, target Target, repo 
 		session.sourceStatus("spindle", "degraded", err)
 		return
 	}
-	client, err := s.spindle.New(host)
+	queryClient, err := s.pipelineReadClientForRepo(ctx, repo, host, repoDID, "org.tangled.ci.queryPipelines")
 	if err != nil {
 		session.sourceStatus("spindle", "degraded", err)
 		return
 	}
+	getClient := queryClient
+	getClientResolved := !repo.IsPrivate()
 	// Full paginated discovery also refreshes old rounds and terminal runs. An
 	// incomplete scan is retried; absence never means deletion.
 	ids := make([]string, 0, len(session.Pipelines))
@@ -490,13 +537,26 @@ func (s *Service) observePullPipelines(ctx context.Context, target Target, repo 
 		for _, workflow := range previous.Workflows {
 			if workflow.Status != "success" && workflow.Status != "failed" && workflow.Status != "cancelled" && workflow.Status != "skipped" {
 				active = true
+				break
 			}
 		}
 		if !active {
 			continue
 		}
+		if !getClientResolved {
+			getClientResolved = true
+			if client, err := s.pipelineReadClientForRepo(refreshCtx, repo, host, repoDID, "org.tangled.ci.getPipeline"); err != nil {
+				refreshErr = errors.Join(refreshErr, err)
+				getClient = nil
+			} else {
+				getClient = client
+			}
+		}
+		if getClient == nil {
+			continue
+		}
 		requestCtx, cancelRequest := context.WithTimeout(refreshCtx, time.Second)
-		found, err := fetchOwnedPipeline(requestCtx, client, target, repoDID, id)
+		found, err := fetchOwnedPipeline(requestCtx, getClient, target, repoDID, id)
 		cancelRequest()
 		if err != nil {
 			refreshErr = errors.Join(refreshErr, err)
@@ -506,7 +566,7 @@ func (s *Service) observePullPipelines(ctx context.Context, target Target, repo 
 	}
 	cancelRefresh()
 	// Always inspect the newest page, then continue any older discovery scan.
-	page, err := client.QueryPipelines(ctx, repoDID, "", "org.tangled.event.pullRequest")
+	page, err := queryClient.QueryPipelines(ctx, repoDID, "", "org.tangled.event.pullRequest")
 	if err != nil {
 		session.sourceStatus("spindle", "degraded", errors.Join(refreshErr, err))
 		return
@@ -534,7 +594,7 @@ func (s *Service) observePullPipelines(ctx context.Context, target Target, repo 
 			return
 		}
 		seen[cursor] = true
-		next, err := client.QueryPipelines(ctx, repoDID, cursor, "org.tangled.event.pullRequest")
+		next, err := queryClient.QueryPipelines(ctx, repoDID, cursor, "org.tangled.event.pullRequest")
 		if err != nil {
 			session.sourceStatus("spindle", "degraded", errors.Join(refreshErr, err))
 			return

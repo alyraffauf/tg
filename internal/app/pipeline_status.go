@@ -12,19 +12,19 @@ func (s *Service) PipelineStatus(ctx context.Context, target Target) (*PipelineS
 	if err != nil {
 		return nil, err
 	}
-	spindleHost := stringValue(repo.Value.Spindle)
-	repoDID := stringValue(repo.Value.RepoDid)
-	if spindleHost == "" {
-		return nil, fmt.Errorf("pipelines are not configured for repository %q", target.String())
-	}
-	if repoDID == "" {
-		return nil, fmt.Errorf("repository %q has no repository DID", target.String())
-	}
-	defaultBranch, err := s.knot.NewPublic(repo.Value.Knot).GetDefaultBranch(ctx, repoDID)
+	spindleHost, repoDID, err := s.pipelineRepoTarget(ctx, target, repo)
 	if err != nil {
 		return nil, err
 	}
-	client, _, err := s.pipelineClient(ctx, target)
+	reader, err := s.knotReader(ctx, repo, "com.atproto.repo.getRecord")
+	if err != nil {
+		return nil, err
+	}
+	defaultBranch, err := reader.GetDefaultBranch(ctx, repoDID)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s.pipelineReadClientForRepo(ctx, repo, spindleHost, repoDID, "org.tangled.ci.queryPipelines")
 	if err != nil {
 		return nil, err
 	}

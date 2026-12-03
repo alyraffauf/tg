@@ -45,7 +45,15 @@
           "description": "Largest language on the default branch, by bytes."
         },
         "viewer": { "type": "ref", "ref": "#viewerState" },
-        "isStarred": { "type": "boolean" }
+        "isStarred": { "type": "boolean" },
+        "private": {
+          "type": "boolean",
+          "description": "True for a private repo. Only the owner and collaborators can see the repo."
+        },
+        "syncing": {
+          "type": "boolean",
+          "description": "True while a private repo is still syncing and may be incomplete. Only the owner and collaborators see it."
+        }
       }
     },
     "language": {

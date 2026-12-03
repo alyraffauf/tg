@@ -9,6 +9,9 @@ description: OAuth and app-password login, multiple accounts, and keyring token 
 tg auth login alice.example.com
 ```
 
+If `tg` signs you out after an upgrade because OAuth permissions changed, run
+`tg auth login <handle>` again.
+
 For headless use, pass an atproto app password as the second argument:
 
 ```bash

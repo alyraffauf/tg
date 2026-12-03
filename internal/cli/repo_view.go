@@ -36,6 +36,9 @@ func newRepoViewCommand(service *app.Service) *cobra.Command {
 					{"Knot", item.Knot},
 					{"Created", localTimestamp(item.CreatedAt)},
 				}
+				if item.Private {
+					fields = append(fields, detailField{"Visibility", "private"})
+				}
 				if labels := labelNames(item.Labels); labels != "" {
 					fields = append(fields, detailField{"Labels", labels})
 				}

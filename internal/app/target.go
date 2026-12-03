@@ -245,11 +245,15 @@ func (s *Service) resolveRepo(ctx context.Context, t Target) (*tangled.Repo, err
 
 func (s *Service) verifyRepositoryClaim(ctx context.Context, repo *tangled.Repo) error {
 	did := stringValue(repo.Value.RepoDid)
+	name := stringValue(repo.Value.Name)
+	if repo.IsPrivate() {
+		return s.verifyPrivateRepositoryClaim(ctx, repo, did, name)
+	}
 	pds, owner, err := s.publicPDS(ctx, repo.OwnerDID)
 	if err != nil {
 		return err
 	}
-	claim, err := pds.GetRecord(ctx, owner, tangled.DeclarationCollection, strings.ToLower(stringValue(repo.Value.Name)))
+	claim, err := pds.GetRecord(ctx, owner, tangled.DeclarationCollection, strings.ToLower(name))
 	if err != nil {
 		return fmt.Errorf("verify repository declaration: %w", err)
 	}
@@ -265,6 +269,51 @@ func (s *Service) verifyRepositoryClaim(ctx context.Context, repo *tangled.Repo)
 	}
 	if declaration.Repo != did {
 		return errors.New("owner declaration does not point back to repository DID")
+	}
+	return nil
+}
+
+func (s *Service) verifyPrivateRepositoryClaim(ctx context.Context, repo *tangled.Repo, did, name string) error {
+	pds, actor, err := s.authenticatedPDS(ctx)
+	if err != nil {
+		return err
+	}
+	if actor == repo.OwnerDID {
+		claim, err := s.getPocketRecord(ctx, pds, tangled.DeclarationCollection, strings.ToLower(name))
+		if err != nil {
+			return fmt.Errorf("verify private repository declaration: %w", err)
+		}
+		var declaration struct {
+			Repo string `json:"repo"`
+		}
+		if err := json.Unmarshal(claim.Value, &declaration); err != nil {
+			return err
+		}
+		if declaration.Repo != did {
+			return errors.New("owner declaration does not point back to repository DID")
+		}
+		return nil
+	}
+	// Collaborators cannot read the owner's Pocket. Verify the manifest on the
+	// repository's Knot.
+	client, err := s.knotReader(ctx, repo, "com.atproto.repo.getRecord")
+	if err != nil {
+		return err
+	}
+	found, err := client.GetRecord(ctx, did, tangled.RepoCollection, "self")
+	if err != nil {
+		return fmt.Errorf("verify private repository manifest: %w", err)
+	}
+	data, err := json.Marshal(found.Value)
+	if err != nil {
+		return err
+	}
+	var manifest tangled.Manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return err
+	}
+	if manifest.Declaration.Owner != repo.OwnerDID || !strings.EqualFold(manifest.Declaration.Name, name) {
+		return errors.New("private repository manifest does not match claimed owner or name")
 	}
 	return nil
 }

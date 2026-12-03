@@ -848,3 +848,84 @@ async def test_watch_timeout_uses_go_nanoseconds_and_supports_large_batches(
     arguments = fake_tg.requests[0]["arguments"]
     assert f"--timeout={nanoseconds}ns" in arguments
     assert "--max-bytes=16777216" in arguments
+
+
+async def test_private_repo_create_edit_and_fork(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repoDid": "did:plc:priv",
+                "declared": True,
+                "private": True,
+                "handle": "alice.example",
+                "name": "secret",
+                "uri": "at://did:plc:priv/org.tangled.repo.manifest/self",
+                "knot": "knot.priv.example",
+                "cloned": False,
+                "pushed": False,
+            }
+        )
+    )
+    created = await client.call_tool(
+        "create_repo",
+        {"name": "secret", "knot": "knot.priv.example", "private": True},
+    )
+    assert created.structured_content is not None
+    assert created.structured_content["private"] is True
+    create_args = fake_tg.requests[0]["arguments"]
+    assert create_args[:3] == ["--json", "repo", "create"]
+    assert "--knot=knot.priv.example" in create_args
+    assert "--private" in create_args
+    assert create_args[-2:] == ["--", "secret"]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "uri": "at://did:plc:priv/org.tangled.repo.manifest/self",
+                "description": "",
+            }
+        )
+    )
+    await client.call_tool(
+        "edit_repo", {"repo": "alice.example/secret", "visibility": "public"}
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "repo",
+        "edit",
+        "--visibility=public",
+        "--",
+        "alice.example/secret",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repoDid": "did:plc:fork",
+                "declared": True,
+                "private": True,
+                "importStatus": "present",
+                "handle": "alice.example",
+                "name": "secret-fork",
+                "uri": "at://did:plc:fork/org.tangled.repo.manifest/self",
+                "knot": "knot.priv.example",
+            }
+        )
+    )
+    forked = await client.call_tool(
+        "fork_repo",
+        {"repo": "alice.example/secret", "name": "secret-fork", "private": True},
+    )
+    assert forked.structured_content is not None
+    assert forked.structured_content["private"] is True
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "repo",
+        "fork",
+        "--private",
+        "--",
+        "alice.example/secret",
+        "secret-fork",
+    ]

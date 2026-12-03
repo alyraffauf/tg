@@ -319,6 +319,33 @@ type testKnot struct {
 	createInput           knot.CreateRepoInput
 	createCalls           int
 	createErr             error
+	refreshLeaseCalls     int
+	refreshLeaseRepos     []string
+	refreshLeaseErr       error
+	mintLinkURL           string
+	mintLinkErr           error
+	mintLinkCalls         int
+}
+
+func (k *testKnot) RefreshLease(_ context.Context, repoDID string) ([]knot.SpaceLease, error) {
+	k.refreshLeaseCalls++
+	k.refreshLeaseRepos = append(k.refreshLeaseRepos, repoDID)
+	if k.refreshLeaseErr != nil {
+		return nil, k.refreshLeaseErr
+	}
+	return []knot.SpaceLease{{Indexer: "did:web:api.tangled.org", ExpiresAt: "2026-12-10T00:00:00Z"}}, nil
+}
+
+func (k *testKnot) MintLink(_ context.Context, repoDID, method string, _ map[string]any) (*knot.MintedLink, error) {
+	k.mintLinkCalls++
+	if k.mintLinkErr != nil {
+		return nil, k.mintLinkErr
+	}
+	linkURL := k.mintLinkURL
+	if linkURL == "" {
+		linkURL = "https://user:secret@knot.example/" + repoDID
+	}
+	return &knot.MintedLink{URL: linkURL, ExpiresAt: "2026-12-03T19:00:00Z"}, nil
 }
 
 func (k *testKnot) CreateRepo(_ context.Context, input knot.CreateRepoInput) (string, error) {
@@ -393,6 +420,14 @@ type testAppview struct {
 	formatHook       func(string, string, string)
 	formatErr        error
 	patches          []tangled.Patch
+	viewerToken      *tangled.ViewerToken
+	viewerTokenErr   error
+	pocket           map[string]json.RawMessage
+	pocketGetErr     error
+	pocketPutErr     error
+	pocketDeleteErr  error
+	pocketPutHook    func(collection, rkey string, record any)
+	pocketDeleteHook func(collection, rkey string)
 	ref              string
 	refs             map[string]map[string]string
 	refErr           error
@@ -482,6 +517,52 @@ func (a testAppview) Search(context.Context, string, int64) (*tangled.SearchResu
 	return a.search, nil
 }
 func (a testAppview) CountStars(context.Context, string) (int64, error) { return a.stars, nil }
+func (a testAppview) CreateViewerToken(context.Context, string) (*tangled.ViewerToken, error) {
+	if a.viewerTokenErr != nil {
+		return nil, a.viewerTokenErr
+	}
+	if a.viewerToken != nil {
+		return a.viewerToken, nil
+	}
+	return &tangled.ViewerToken{Token: "viewer-token", ExpiresAt: "2099-01-01T00:00:00Z"}, nil
+}
+func (a testAppview) GetPocketRecord(_ context.Context, _, collection, rkey string) (*tangled.PocketRecord, error) {
+	if a.pocketGetErr != nil {
+		return nil, a.pocketGetErr
+	}
+	if raw, ok := a.pocket[collection+"/"+rkey]; ok {
+		return &tangled.PocketRecord{Value: raw}, nil
+	}
+	return nil, &atclient.APIError{StatusCode: 400, Name: "RecordNotFound", Message: "could not find that record"}
+}
+func (a testAppview) PutPocketRecord(_ context.Context, _, collection, rkey string, record any) error {
+	if a.pocketPutHook != nil {
+		a.pocketPutHook(collection, rkey, record)
+	}
+	if a.pocketPutErr != nil {
+		return a.pocketPutErr
+	}
+	if a.pocket != nil {
+		raw, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		a.pocket[collection+"/"+rkey] = raw
+	}
+	return nil
+}
+func (a testAppview) DeletePocketRecord(_ context.Context, _, collection, rkey string) error {
+	if a.pocketDeleteHook != nil {
+		a.pocketDeleteHook(collection, rkey)
+	}
+	if a.pocketDeleteErr != nil {
+		return a.pocketDeleteErr
+	}
+	if a.pocket != nil {
+		delete(a.pocket, collection+"/"+rkey)
+	}
+	return nil
+}
 
 const testCID = "bafybeigdyrzt5m6b5nkn55vsgzzfw5cfs2tidw6zqugycdkyybf2z7kz4q"
 

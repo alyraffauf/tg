@@ -18,7 +18,11 @@ The destination defaults to the repository name. Pass a directory to choose a
 different destination.
 
 When you pass only a repository name, tg uses your account as the owner. This
-form requires login. A handle/repo or repository DID does not.`,
+form requires login.
+
+You can clone a public repository by handle/repo or repository DID without
+signing in. For a private repository, sign in with an account that has access.
+tg connects directly to the repository's Knot.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

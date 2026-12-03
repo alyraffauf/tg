@@ -18,7 +18,7 @@ type testRepoForkService struct {
 	err    error
 }
 
-func (service testRepoForkService) ForkRepoOnKnot(context.Context, app.Target, string, string) (*app.RepoForkResult, error) {
+func (service testRepoForkService) ForkRepoWithOptions(context.Context, app.ForkRepoInput) (*app.RepoForkResult, error) {
 	return service.result, service.err
 }
 

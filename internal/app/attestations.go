@@ -30,6 +30,7 @@ type AttestationEntry struct {
 		CID string `json:"cid"`
 	} `json:"subject"`
 	Change    string `json:"change,omitempty"`
+	Private   bool   `json:"private,omitempty"`
 	CreatedAt string `json:"createdAt"`
 }
 type AttestationListResult struct {
@@ -58,7 +59,7 @@ func (s *Service) attestationDir(actor string) (string, error) {
 	digest := sha256.Sum256([]byte(actor))
 	return filepath.Join(root, hex.EncodeToString(digest[:])), nil
 }
-func (s *Service) queueAttestation(ctx context.Context, pds pdsClient, actor string, receipt knot.Receipt) error {
+func (s *Service) queueAttestation(ctx context.Context, pds pdsClient, actor string, receipt knot.Receipt, private bool) error {
 	dir, err := s.attestationDir(actor)
 	if err != nil {
 		return err
@@ -70,7 +71,7 @@ func (s *Service) queueAttestation(ctx context.Context, pds pdsClient, actor str
 	if _, err := rand.Read(clock[:]); err != nil {
 		return err
 	}
-	entry := AttestationEntry{Rkey: string(syntax.NewTIDNow(uint(clock[0])<<2 | uint(clock[1]&3))), Change: receipt.Change, CreatedAt: nowString()}
+	entry := AttestationEntry{Rkey: string(syntax.NewTIDNow(uint(clock[0])<<2 | uint(clock[1]&3))), Change: receipt.Change, Private: private, CreatedAt: nowString()}
 	entry.Subject.URI = receipt.URI
 	entry.Subject.CID = receipt.CID
 	data, err := json.Marshal(entry)
@@ -105,15 +106,22 @@ func (s *Service) queueAttestation(ctx context.Context, pds pdsClient, actor str
 	if err := fsutil.SyncDir(dir); err != nil {
 		return err
 	}
-	return attestEntry(ctx, pds, actor, entry, path)
+	return s.attestEntry(ctx, pds, actor, entry, path)
 }
-func attestEntry(ctx context.Context, pds pdsClient, actor string, entry AttestationEntry, path string) error {
+func (s *Service) attestEntry(ctx context.Context, pds pdsClient, actor string, entry AttestationEntry, path string) error {
 	record := map[string]any{"$type": tangled.AttestationCollection, "subject": entry.Subject, "createdAt": entry.CreatedAt}
 	if entry.Change != "" {
 		record["change"] = entry.Change
 	}
-	if _, _, err := pds.PutRecord(ctx, atproto.PutRecordInput{Repo: actor, Collection: tangled.AttestationCollection, Rkey: entry.Rkey, Record: record}); err != nil {
-		return err
+	if entry.Private {
+		// Private repository attestations must stay in Pocket and never touch the public PDS.
+		if err := s.putPocketRecord(ctx, pds, tangled.AttestationCollection, entry.Rkey, record); err != nil {
+			return err
+		}
+	} else {
+		if _, _, err := pds.PutRecord(ctx, atproto.PutRecordInput{Repo: actor, Collection: tangled.AttestationCollection, Rkey: entry.Rkey, Record: record}); err != nil {
+			return err
+		}
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -204,7 +212,7 @@ func (s *Service) RetryPendingAttestations(ctx context.Context) (*AttestationRet
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
-		if err := attestEntry(ctx, pds, actor, entry, filepath.Join(dir, entry.Rkey+".json")); err != nil {
+		if err := s.attestEntry(ctx, pds, actor, entry, filepath.Join(dir, entry.Rkey+".json")); err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %v", entry.Subject.URI, err))
 		} else {
 			result.Pending--

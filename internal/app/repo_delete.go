@@ -20,9 +20,39 @@ func (s *Service) DeleteRepo(ctx context.Context, t Target) (*RepoDeleteResult, 
 	}
 	repo, err := s.requireOwnedRepo(ctx, t, actor)
 	if err != nil {
+		if recovered, recoverErr := s.recoverPrivateDelete(ctx, pds, t, actor); recoverErr == nil && recovered != nil {
+			return recovered, nil
+		}
 		return nil, err
 	}
 	key := strings.ToLower(stringValue(repo.Value.Name))
+	repoDID := stringValue(repo.Value.RepoDid)
+	if repo.IsPrivate() {
+		found, err := s.getPocketRecord(ctx, pds, tangled.DeclarationCollection, key)
+		if err != nil {
+			return nil, err
+		}
+		var declaration struct {
+			Repo string `json:"repo"`
+		}
+		if err := json.Unmarshal(found.Value, &declaration); err != nil {
+			return nil, err
+		}
+		if declaration.Repo != repoDID {
+			return nil, fmt.Errorf("repository declaration changed while preparing deletion; inspect it before retrying")
+		}
+		token, err := pds.GetServiceAuth(ctx, repoDID, "org.tangled.repo.deleteRepo")
+		if err != nil {
+			return nil, err
+		}
+		if err := s.knot.New(repo.Value.Knot, token).DeleteRepo(ctx, knot.DeleteRepoInput{Repo: repoDID}); err != nil && !isRecordNotFound(err) {
+			return nil, fmt.Errorf("repository deletion was not confirmed: %w; inspect the repository before retrying", err)
+		}
+		if err := s.deletePocketRecord(ctx, pds, tangled.DeclarationCollection, key); err != nil {
+			return nil, fmt.Errorf("deleted repository %s from Knot %q. Could not remove its declaration from Pocket: %w", repoDID, repo.Value.Knot, err)
+		}
+		return &RepoDeleteResult{URI: repo.URI}, nil
+	}
 	found, err := pds.GetRecord(ctx, actor, tangled.DeclarationCollection, key)
 	if err != nil {
 		return nil, err
@@ -66,4 +96,51 @@ func isRecordNotFound(err error) bool {
 		return false
 	}
 	return (e.Name == "RecordNotFound" && (e.StatusCode == 400 || e.StatusCode == 404)) || (e.Name == "NotFound" && e.StatusCode == 404)
+}
+
+// recoverPrivateDelete finishes deleting a private repository whose Knot delete
+// already succeeded (so Bobbin can no longer resolve it) but whose Pocket
+// declaration remained behind.
+func (s *Service) recoverPrivateDelete(ctx context.Context, pds pdsClient, t Target, actor string) (*RepoDeleteResult, error) {
+	if t.Repo == "" {
+		return nil, fmt.Errorf("repository name required")
+	}
+	ownerDID, err := s.targetOwnerDID(ctx, t)
+	if err != nil || ownerDID != actor {
+		return nil, fmt.Errorf("not owner")
+	}
+	key := strings.ToLower(t.Repo)
+	found, err := s.getPocketRecord(ctx, pds, tangled.DeclarationCollection, key)
+	if err != nil {
+		return nil, err
+	}
+	var declaration struct {
+		Repo string `json:"repo"`
+	}
+	if err := json.Unmarshal(found.Value, &declaration); err != nil || declaration.Repo == "" {
+		return nil, fmt.Errorf("invalid private declaration")
+	}
+	ident, err := s.resolver.ResolveDID(ctx, declaration.Repo)
+	if err != nil {
+		return nil, err
+	}
+	recordURL, err := repositoryKnotServiceURL(ident)
+	if err != nil {
+		return nil, err
+	}
+	endpoint, err := parseKnotServiceEndpoint(recordURL)
+	if err != nil {
+		return nil, err
+	}
+	token, err := pds.GetServiceAuth(ctx, declaration.Repo, "org.tangled.repo.deleteRepo")
+	if err != nil {
+		return nil, err
+	}
+	if err := s.knot.New(endpoint.Authority, token).DeleteRepo(ctx, knot.DeleteRepoInput{Repo: declaration.Repo}); err != nil && !isRecordNotFound(err) {
+		return nil, err
+	}
+	if err := s.deletePocketRecord(ctx, pds, tangled.DeclarationCollection, key); err != nil {
+		return nil, err
+	}
+	return &RepoDeleteResult{URI: "at://" + declaration.Repo + "/" + tangled.RepoCollection + "/self"}, nil
 }

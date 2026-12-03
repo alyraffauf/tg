@@ -33,6 +33,11 @@ type Repo struct {
 	Manifest       Manifest     `json:"manifest"`
 }
 
+// IsPrivate reports whether the repository manifest marks it private.
+func (r *Repo) IsPrivate() bool {
+	return r != nil && r.Manifest.Visibility == "private"
+}
+
 func (r *Repo) UnmarshalJSON(data []byte) error {
 	var wire struct {
 		URI           string   `json:"uri"`

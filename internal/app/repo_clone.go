@@ -58,6 +58,7 @@ type resolvedCloneRepoInput struct {
 	Repo        string
 	RepoDID     string
 	Destination string
+	Private     bool
 	Warnings    []string
 }
 
@@ -68,12 +69,18 @@ func (s *Service) resolveCloneRepo(ctx context.Context, in CloneRepoInput) (reso
 	}
 	var warnings []string
 	if in.RepoDID != "" {
-		target, _, err := s.resolveRepoDID(ctx, in.RepoDID, in.KnotHost)
+		target, repo, err := s.resolveRepoDID(ctx, in.RepoDID, in.KnotHost)
 		if err != nil {
 			return resolvedCloneRepoInput{}, err
 		}
 		resolved.Handle = target.Handle
 		resolved.Repo = target.Repo
+		if repo.IsPrivate() {
+			resolved.Private = true
+			if resolved.KnotHost == "" {
+				resolved.KnotHost = repo.Value.Knot
+			}
+		}
 	} else {
 		repo, err := s.resolveRepo(ctx, Target{Handle: in.Handle, Repo: in.Repo})
 		if err != nil {
@@ -83,6 +90,23 @@ func (s *Service) resolveCloneRepo(ctx context.Context, in CloneRepoInput) (reso
 			warnings = append(warnings, fmt.Sprintf("could not resolve repository DID. Using handle-based remote: %v", err))
 		} else {
 			resolved.RepoDID = stringValue(repo.Value.RepoDid)
+			if repo.IsPrivate() {
+				resolved.Private = true
+				verifiedAuthority, err := knotAuthorityFromHost(repo.Value.Knot)
+				if err != nil {
+					return resolvedCloneRepoInput{}, fmt.Errorf("verify private repository Knot: %w", err)
+				}
+				if resolved.KnotHost != "" {
+					requestedAuthority, err := knotAuthorityFromHost(resolved.KnotHost)
+					if err != nil {
+						return resolvedCloneRepoInput{}, fmt.Errorf("invalid Knot host %q: %w", resolved.KnotHost, err)
+					}
+					if requestedAuthority != verifiedAuthority {
+						return resolvedCloneRepoInput{}, fmt.Errorf("Knot host %q does not match repository's verified Knot %q", resolved.KnotHost, verifiedAuthority)
+					}
+				}
+				resolved.KnotHost = verifiedAuthority
+			}
 			if resolved.RepoDID == "" {
 				warnings = append(warnings, "repository record has no repository DID. Using handle-based remote")
 			} else if _, err := syntax.ParseDID(resolved.RepoDID); err != nil {
@@ -126,14 +150,31 @@ func (s *Service) cloneResolvedRepo(ctx context.Context, in resolvedCloneRepoInp
 			return nil, fmt.Errorf("invalid repository DID %q: %w", in.RepoDID, err)
 		}
 	}
+	authToken := ""
+	if in.Private && in.Protocol == "https" {
+		pds, _, err := s.authenticatedPDS(ctx)
+		if err != nil {
+			return nil, err
+		}
+		audience := in.RepoDID
+		if audience == "" {
+			audience = serviceDID(in.KnotHost)
+		}
+		authToken, err = pds.GetServiceAuth(ctx, audience, "org.tangled.git.uploadPack")
+		if err != nil {
+			return nil, wrapPrivateAuthError("could not authorize HTTPS clone of private repository", err)
+		}
+	}
 	if err := s.git.CloneRepo(ctx, gitutil.CloneRepoParams{
-		KnotHost: in.KnotHost,
-		SSHPort:  in.SSHPort,
-		Protocol: in.Protocol,
-		Handle:   in.Handle,
-		Repo:     in.Repo,
-		RepoDID:  in.RepoDID,
-		RepoDir:  in.Destination,
+		KnotHost:  in.KnotHost,
+		SSHPort:   in.SSHPort,
+		Protocol:  in.Protocol,
+		Handle:    in.Handle,
+		Repo:      in.Repo,
+		RepoDID:   in.RepoDID,
+		RepoDir:   in.Destination,
+		Direct:    in.Private,
+		AuthToken: authToken,
 	}); err != nil {
 		return nil, err
 	}

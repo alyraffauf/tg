@@ -73,16 +73,16 @@ func (s *Service) socialProcedure(ctx context.Context, repo *tangled.Repo, metho
 	if _, err := syntax.ParseCID(receipt.CID); err != nil {
 		return nil, nil, fmt.Errorf("knot accepted %s but returned an invalid CID; inspect before retrying", method)
 	}
-	warnings := s.finishWrite(ctx, pds, actor, receipt)
+	warnings := s.finishWrite(ctx, pds, actor, repo.IsPrivate(), receipt)
 	return &receipt, warnings, nil
 }
-func (s *Service) finishWrite(ctx context.Context, pds pdsClient, actor string, receipt knot.Receipt) []string {
+func (s *Service) finishWrite(ctx context.Context, pds pdsClient, actor string, private bool, receipt knot.Receipt) []string {
 	// The mutation has succeeded. Bound follow-up work so callers receive its
 	// receipt even when the PDS or indexer is unavailable.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var warnings []string
-	if err := s.queueAttestation(ctx, pds, actor, receipt); err != nil {
+	if err := s.queueAttestation(ctx, pds, actor, receipt, private); err != nil {
 		warnings = append(warnings, fmt.Sprintf("saved %s (%s), but attestation is pending: %v", receipt.URI, receipt.CID, err))
 	}
 	if err := s.appview.AwaitRecord(ctx, receipt.URI, receipt.CID); err != nil {
@@ -121,7 +121,11 @@ func (s *Service) editTicket(ctx context.Context, input ticketEditInput) (*Updat
 	if !native {
 		return nil, fmt.Errorf("this operation requires a knot with social writes; legacy PDS ingestion is not verified")
 	}
-	found, err := s.knot.NewPublic(repo.Value.Knot).GetRecord(ctx, stringValue(repo.Value.RepoDid), tangled.IssueCollection, rkey)
+	reader, err := s.knotReader(ctx, repo, "com.atproto.repo.getRecord")
+	if err != nil {
+		return nil, err
+	}
+	found, err := reader.GetRecord(ctx, stringValue(repo.Value.RepoDid), tangled.IssueCollection, rkey)
 	if err != nil {
 		return nil, err
 	}

@@ -90,6 +90,7 @@ type Manifest struct {
 	Website            *string  `json:"website,omitempty"`
 	Spindle            *string  `json:"spindle,omitempty"`
 	Topics             []string `json:"topics,omitempty"`
+	Visibility         string   `json:"visibility,omitempty"`
 	ContributionPolicy string   `json:"contributionPolicy,omitempty"`
 	CreatedAt          string   `json:"createdAt"`
 }

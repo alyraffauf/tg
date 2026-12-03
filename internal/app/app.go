@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/alyraffauf/tg/atproto"
@@ -23,6 +24,9 @@ type Service struct {
 	watchScope           string
 	fosterKnot           string
 	attestationDirectory string
+	appviewHost          string
+	viewerMu             sync.Mutex
+	viewerCache          viewerTokenCache
 	resolver             identityResolver
 	appview              appviewClient
 	sessions             sessionProvider
@@ -52,20 +56,26 @@ func NewWithStreams(appviewHost string, stdout, stderr io.Writer) *Service {
 	httpClient := &http.Client{Timeout: defaultHTTPTimeout}
 	resolver := &atproto.Resolver{Directory: identity.DefaultDirectory()}
 	auth := atproto.NewAuthManagerWithClient(httpClient)
-	return &Service{
-		watchScope: appviewHost,
-		resolver:   resolver,
-		appview: &tangled.Tangled{
-			Client: &atclient.APIClient{Client: httpClient, Host: appviewHost},
-			Logger: slog.Default(),
-		},
-		sessions:   productionSessions{auth: auth, resolver: resolver, httpClient: httpClient},
-		auth:       auth,
-		git:        gitutil.NewClient(stdout, stderr),
-		knot:       productionKnotFactory{httpClient: httpClient},
-		spindle:    productionSpindleFactory{httpClient: httpClient},
-		httpClient: httpClient,
+	service := &Service{
+		watchScope:  appviewHost,
+		appviewHost: appviewHost,
+		resolver:    resolver,
+		sessions:    productionSessions{auth: auth, resolver: resolver, httpClient: httpClient},
+		auth:        auth,
+		git:         gitutil.NewClient(stdout, stderr),
+		knot:        productionKnotFactory{httpClient: httpClient},
+		spindle:     productionSpindleFactory{httpClient: httpClient},
+		httpClient:  httpClient,
 	}
+	service.appview = &tangled.Tangled{
+		Client: &atclient.APIClient{
+			Client: tangled.NewViewerHTTPClient(httpClient),
+			Host:   appviewHost,
+			Auth:   tangled.ViewerAuth{Token: service.viewerToken},
+		},
+		Logger: slog.Default(),
+	}
+	return service
 }
 
 // SetOAuthCallbackURL configures the loopback redirect URI used for the next
@@ -78,6 +88,7 @@ func (s *Service) SetOAuthCallbackURL(callbackURL string) {
 // SetAccount selects the account used by subsequent service operations.
 func (s *Service) SetAccount(selector string) {
 	s.auth.SetAccount(selector)
+	s.clearViewerTokenCache()
 }
 
 // SetFosterKnot configures an explicit read-only migration host.

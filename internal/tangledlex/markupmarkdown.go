@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 
+	comatproto "github.com/bluesky-social/indigo/api/atproto"
 	lexutil "github.com/bluesky-social/indigo/lex/util"
 	cbg "github.com/whyrusleeping/cbor-gen"
 )
@@ -25,6 +26,8 @@ type MarkupMarkdown struct {
 	LexiconTypeID string `json:"$type" cborgen:"$type,const=org.tangled.markup.markdown"`
 	// blobs: list of blobs referenced in markdown
 	Blobs []*MarkupMarkdown_Blobs_Elem `json:"blobs,omitempty" cborgen:"blobs,omitempty"`
+	// mentions: Mentions in the markdown text, resolved when the text was written. An `@label` or `#label` in the text is a mention only if an entry here has that label.
+	Mentions []*MarkupMarkdown_Mentions_Elem `json:"mentions,omitempty" cborgen:"mentions,omitempty"`
 	// text: Final post-processed markdown content that will be rendered
 	Text string `json:"text" cborgen:"text"`
 }
@@ -104,4 +107,94 @@ type MarkupMarkdown_Inline struct {
 	LexiconTypeID string `json:"$type" cborgen:"$type,const=org.tangled.markup.markdown#inline"`
 	// text: Final post-processed markdown content that will be rendered
 	Text string `json:"text" cborgen:"text"`
+}
+
+// MarkupMarkdown_MentionRecord is a "mentionRecord" in the org.tangled.markup.markdown schema.
+//
+// A mention of a record, such as an issue or pull request, written as `#label` in the text.
+type MarkupMarkdown_MentionRecord struct {
+	LexiconTypeID string `json:"$type" cborgen:"$type,const=org.tangled.markup.markdown#mentionRecord"`
+	// label: The label as written in the text, without the leading `#`. For example `4626` or `issue/4626`.
+	Label string `json:"label" cborgen:"label"`
+	// record: The record the label resolved to when the text was written.
+	Record *comatproto.RepoStrongRef `json:"record" cborgen:"record"`
+}
+
+// MarkupMarkdown_MentionUser is a "mentionUser" in the org.tangled.markup.markdown schema.
+//
+// A mention of an account, written as `@handle` in the text.
+type MarkupMarkdown_MentionUser struct {
+	LexiconTypeID string `json:"$type" cborgen:"$type,const=org.tangled.markup.markdown#mentionUser"`
+	// did: The account the handle resolved to when the text was written.
+	Did string `json:"did" cborgen:"did"`
+	// handle: The handle as written in the text, without the leading `@`.
+	Handle string `json:"handle" cborgen:"handle"`
+}
+
+type MarkupMarkdown_Mentions_Elem struct {
+	MarkupMarkdown_MentionUser   *MarkupMarkdown_MentionUser
+	MarkupMarkdown_MentionRecord *MarkupMarkdown_MentionRecord
+}
+
+func (t *MarkupMarkdown_Mentions_Elem) MarshalJSON() ([]byte, error) {
+	if t.MarkupMarkdown_MentionUser != nil {
+		t.MarkupMarkdown_MentionUser.LexiconTypeID = "org.tangled.markup.markdown#mentionUser"
+		return json.Marshal(t.MarkupMarkdown_MentionUser)
+	}
+	if t.MarkupMarkdown_MentionRecord != nil {
+		t.MarkupMarkdown_MentionRecord.LexiconTypeID = "org.tangled.markup.markdown#mentionRecord"
+		return json.Marshal(t.MarkupMarkdown_MentionRecord)
+	}
+	return nil, fmt.Errorf("can not marshal empty union as JSON")
+}
+
+func (t *MarkupMarkdown_Mentions_Elem) UnmarshalJSON(b []byte) error {
+	typ, err := lexutil.TypeExtract(b)
+	if err != nil {
+		return err
+	}
+
+	switch typ {
+	case "org.tangled.markup.markdown#mentionUser":
+		t.MarkupMarkdown_MentionUser = new(MarkupMarkdown_MentionUser)
+		return json.Unmarshal(b, t.MarkupMarkdown_MentionUser)
+	case "org.tangled.markup.markdown#mentionRecord":
+		t.MarkupMarkdown_MentionRecord = new(MarkupMarkdown_MentionRecord)
+		return json.Unmarshal(b, t.MarkupMarkdown_MentionRecord)
+	default:
+		return nil
+	}
+}
+
+func (t *MarkupMarkdown_Mentions_Elem) MarshalCBOR(w io.Writer) error {
+
+	if t == nil {
+		_, err := w.Write(cbg.CborNull)
+		return err
+	}
+	if t.MarkupMarkdown_MentionUser != nil {
+		return t.MarkupMarkdown_MentionUser.MarshalCBOR(w)
+	}
+	if t.MarkupMarkdown_MentionRecord != nil {
+		return t.MarkupMarkdown_MentionRecord.MarshalCBOR(w)
+	}
+	return fmt.Errorf("can not marshal empty union as CBOR")
+}
+
+func (t *MarkupMarkdown_Mentions_Elem) UnmarshalCBOR(r io.Reader) error {
+	typ, b, err := lexutil.CborTypeExtractReader(r)
+	if err != nil {
+		return err
+	}
+
+	switch typ {
+	case "org.tangled.markup.markdown#mentionUser":
+		t.MarkupMarkdown_MentionUser = new(MarkupMarkdown_MentionUser)
+		return t.MarkupMarkdown_MentionUser.UnmarshalCBOR(bytes.NewReader(b))
+	case "org.tangled.markup.markdown#mentionRecord":
+		t.MarkupMarkdown_MentionRecord = new(MarkupMarkdown_MentionRecord)
+		return t.MarkupMarkdown_MentionRecord.UnmarshalCBOR(bytes.NewReader(b))
+	default:
+		return nil
+	}
 }

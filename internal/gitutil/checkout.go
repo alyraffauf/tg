@@ -14,6 +14,8 @@ type CheckoutPatchParams struct {
 	TargetBranch string
 	Patch        []byte
 	Force        bool
+	AuthHost     string // verified Knot host for ephemeral HTTPS fetch auth
+	AuthToken    string // ephemeral Bearer token for HTTPS fetch; never persisted
 }
 
 // CheckoutPatch creates a branch at the current target branch and applies a
@@ -31,8 +33,14 @@ func (c *Client) CheckoutPatch(ctx context.Context, params CheckoutPatchParams) 
 
 	targetRef := "refs/remotes/origin/" + params.TargetBranch
 	refspec := "+refs/heads/" + params.TargetBranch + ":" + targetRef
-	if err := c.gitCommand(ctx, params.RepoDir, "fetch", "origin", refspec); err != nil {
-		return fmt.Errorf("fetch target branch %q: %w", params.TargetBranch, err)
+	var fetchErr error
+	if params.AuthToken != "" && params.AuthHost != "" {
+		fetchErr = c.runInWithEnv(params.RepoDir, ctx, httpsBearerEnv(params.AuthHost, params.AuthToken), "git", "fetch", "origin", refspec)
+	} else {
+		fetchErr = c.gitCommand(ctx, params.RepoDir, "fetch", "origin", refspec)
+	}
+	if fetchErr != nil {
+		return fmt.Errorf("fetch target branch %q: %w", params.TargetBranch, fetchErr)
 	}
 
 	switchFlag := "-c"

@@ -60,12 +60,32 @@ func (s *Service) CheckoutPull(ctx context.Context, in CheckoutPullInput) (*PRCh
 	if branch == "" {
 		branch = "pr-" + in.Rkey
 	}
+	authHost := ""
+	authToken := ""
+	if targetRecord.IsPrivate() {
+		pds, _, err := s.authenticatedPDS(ctx)
+		if err != nil {
+			return nil, err
+		}
+		host, err := knotAuthorityFromHost(targetRecord.Value.Knot)
+		if err != nil {
+			return nil, fmt.Errorf("verify private repository Knot: %w", err)
+		}
+		token, err := pds.GetServiceAuth(ctx, targetRepoDID, "org.tangled.git.uploadPack")
+		if err != nil {
+			return nil, wrapPrivateAuthError("could not authorize HTTPS fetch of private repository", err)
+		}
+		authHost = host
+		authToken = token
+	}
 	if err := s.git.CheckoutPatch(ctx, gitutil.CheckoutPatchParams{
 		RepoDir:      in.RepoDir,
 		Branch:       branch,
 		TargetBranch: patch.TargetBranch,
 		Patch:        patch.Patch,
 		Force:        in.Force,
+		AuthHost:     authHost,
+		AuthToken:    authToken,
 	}); err != nil {
 		return nil, err
 	}

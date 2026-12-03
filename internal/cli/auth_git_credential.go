@@ -48,7 +48,7 @@ func gitCredentialGet(cmd *cobra.Command, service *app.Service) error {
 	if !isHTTPSCredentialRequest(credentialAttributes) {
 		return nil
 	}
-	credentials, err := service.GitPushToken(cmd.Context(), credentialAttributes["host"])
+	credentials, err := service.GitCredential(cmd.Context(), credentialAttributes["host"], credentialAttributes["path"])
 	if err != nil {
 		return err
 	}

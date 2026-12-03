@@ -9,13 +9,17 @@ import (
 
 // CancelPipeline cancels every workflow in a pipeline, or only the selected workflows.
 func (s *Service) CancelPipeline(ctx context.Context, target Target, pipelineID string, workflows []string) (*PipelineCancelResult, error) {
-	spindleHost, repoDID, err := s.pipelineTarget(ctx, target)
+	repo, err := s.resolveRepo(ctx, target)
 	if err != nil {
 		return nil, err
 	}
-	client, err := s.spindle.New(spindleHost)
+	spindleHost, repoDID, err := s.pipelineRepoTarget(ctx, target, repo)
 	if err != nil {
-		return nil, fmt.Errorf("connect to pipeline spindle: %w", err)
+		return nil, err
+	}
+	client, err := s.pipelineReadClientForRepo(ctx, repo, spindleHost, repoDID, "org.tangled.ci.getPipeline")
+	if err != nil {
+		return nil, err
 	}
 	pipeline, err := fetchOwnedPipeline(ctx, client, target, repoDID, pipelineID)
 	if err != nil {

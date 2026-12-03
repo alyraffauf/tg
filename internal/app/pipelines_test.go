@@ -247,6 +247,13 @@ type testPipelineClient struct {
 	logEvents      []spindle.PipelineLogEvent
 	cancelCalls    int
 	subscribeCalls int
+	declaredRepos  []string
+	declareErr     error
+}
+
+func (c *testPipelineClient) DeclareRepo(_ context.Context, repoDID string) error {
+	c.declaredRepos = append(c.declaredRepos, repoDID)
+	return c.declareErr
 }
 
 func (c *testPipelineClient) QueryLatestPipeline(_ context.Context, _ string) (*spindle.QueryPipelinesOutput, error) {

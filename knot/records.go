@@ -4,10 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+)
+
+const (
+	CapabilityPrivateRepos  = "knot-private-repos"
+	CapabilityLink          = "knot-link"
+	CapabilitySocialWrites  = "knot-social-writes"
+	CapabilityRepoTokenMint = "knot-repo-token-mint"
 )
 
 type Description struct {
@@ -15,6 +23,12 @@ type Description struct {
 	Capabilities []string `json:"capabilities"`
 	Legacy       bool     `json:"-"`
 }
+
+// HasCapability reports whether a non-legacy knot advertises cap.
+func (d *Description) HasCapability(cap string) bool {
+	return d != nil && !d.Legacy && slices.Contains(d.Capabilities, cap)
+}
+
 type Receipt struct {
 	URI    string `json:"uri"`
 	CID    string `json:"cid"`

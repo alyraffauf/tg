@@ -3,6 +3,7 @@ package spindle
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -37,8 +38,12 @@ func (c *Client) SubscribePipelineLogs(ctx context.Context, pipelineID string, w
 	}
 	u.RawQuery = query.Encode()
 
+	var headers http.Header
+	if token, ok := c.Auth.(bearerAuth); ok && token != "" {
+		headers = http.Header{"Authorization": []string{"Bearer " + string(token)}}
+	}
 	dialer := websocket.Dialer{HandshakeTimeout: 30 * time.Second}
-	conn, _, err := dialer.DialContext(ctx, u.String(), nil)
+	conn, _, err := dialer.DialContext(ctx, u.String(), headers)
 	if err != nil {
 		return fmt.Errorf("connect pipeline log subscription: %w", err)
 	}

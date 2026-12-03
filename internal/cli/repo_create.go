@@ -11,7 +11,7 @@ import (
 
 func newRepoCreateCommand(createRepo func(context.Context, app.CreateRepoInput) (*app.RepoCreateResult, error), defaultKnot, defaultSSHPort, defaultProtocol string) *cobra.Command {
 	var description, knotHost, pushPath, remote, sshPort, policy string
-	var clone bool
+	var clone, private bool
 
 	command := &cobra.Command{
 		Use:   "create <name>",
@@ -19,6 +19,9 @@ func newRepoCreateCommand(createRepo func(context.Context, app.CreateRepoInput) 
 		Long: `Create a repository on Tangled.
 
 By default, tg uses ` + app.DefaultKnot + `. Use --knot to choose a Knot.
+
+Use --private to create a private repository on a Knot that supports private
+repositories.
 
 Use --clone to clone the new repository. Use --push=<path> to push an existing
 local repository and set its current branch as the default branch.
@@ -33,7 +36,7 @@ Run "tg auth login" first.`,
 			}
 			result, err := createRepo(ctx, app.CreateRepoInput{
 				ContributionPolicy: policy, KnotHost: knotHost, SSHPort: parsedSSHPort, Name: args[0], Description: description,
-				Clone: clone, CloneProtocol: defaultProtocol, PushPath: pushPath, RemoteName: remote,
+				Private: private, Clone: clone, CloneProtocol: defaultProtocol, PushPath: pushPath, RemoteName: remote,
 			})
 			if result != nil {
 				if outputErr := output(cmd, result, func(repo *app.RepoCreateResult) { renderRepoCreate(cmd, repo) }); outputErr != nil {
@@ -46,6 +49,7 @@ Run "tg auth login" first.`,
 	command.Flags().StringVar(&policy, "contribution-policy", "", "Who may contribute: anyone, members or collaborators (default: knot policy)")
 	command.Flags().StringVar(&description, "description", "", "Repository description")
 	command.Flags().StringVar(&knotHost, "knot", defaultKnot, "Knot host")
+	command.Flags().BoolVar(&private, "private", false, "Create a private repository")
 	command.Flags().StringVar(&sshPort, "ssh-port", defaultSSHPort, "SSH port for an explicitly selected Knot")
 	command.Flags().BoolVar(&clone, "clone", false, "Clone the new repository")
 	command.Flags().StringVar(&pushPath, "push", "", "Push the repository at this path, such as .")
@@ -66,9 +70,18 @@ func parseRepoCreateSSHPort(sshPort, knotHost, cloneProtocol string, clone bool,
 }
 
 func renderRepoCreate(cmd *cobra.Command, repo *app.RepoCreateResult) {
-	fmt.Fprintf(cmd.OutOrStdout(), "Created repository %s/%s\n", repo.Handle, repo.Name)
 	if !repo.Declared && repo.RepoDID != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Repository %s has no confirmed owner declaration; inspect it before retrying\n", repo.RepoDID)
+		if repo.Private {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Could not confirm setup for private repository %s/%s. Check repository DID %s before retrying.\n", repo.Handle, repo.Name, repo.RepoDID)
+		} else {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Repository %s has no confirmed owner declaration; inspect it before retrying\n", repo.RepoDID)
+		}
+		return
+	}
+	if repo.Private {
+		fmt.Fprintf(cmd.OutOrStdout(), "Created private repository %s/%s\n", repo.Handle, repo.Name)
+	} else {
+		fmt.Fprintf(cmd.OutOrStdout(), "Created repository %s/%s\n", repo.Handle, repo.Name)
 	}
 	if repo.Cloned {
 		fmt.Fprintf(cmd.OutOrStdout(), "Cloned into %s\n", repo.Name)

@@ -41,6 +41,10 @@ type appviewClient interface {
 	ListLabelDefinitions(context.Context, string) (*tangled.LabelDefinitionList, error)
 	Search(context.Context, string, int64) (*tangled.SearchResult, error)
 	CountStars(context.Context, string) (int64, error)
+	CreateViewerToken(context.Context, string) (*tangled.ViewerToken, error)
+	GetPocketRecord(context.Context, string, string, string) (*tangled.PocketRecord, error)
+	PutPocketRecord(context.Context, string, string, string, any) error
+	DeletePocketRecord(context.Context, string, string, string) error
 }
 
 type pdsClient interface {
@@ -87,6 +91,8 @@ type knotClient interface {
 	DeleteRepo(context.Context, knot.DeleteRepoInput) error
 	SetDefaultBranch(context.Context, knot.SetDefaultBranchInput) error
 	GetDefaultBranch(context.Context, string) (*knot.DefaultBranch, error)
+	RefreshLease(context.Context, string) ([]knot.SpaceLease, error)
+	MintLink(context.Context, string, string, map[string]any) (*knot.MintedLink, error)
 }
 
 type knotClientFactory interface {
@@ -102,6 +108,7 @@ type pipelineClient interface {
 	TriggerPipeline(context.Context, spindle.TriggerPipelineInput) (*spindle.TriggerPipelineOutput, error)
 	ApprovePipeline(context.Context, spindle.ApprovePipelineInput) error
 	RetryPipeline(context.Context, spindle.RetryPipelineInput) (*spindle.RetryPipelineOutput, error)
+	DeclareRepo(context.Context, string) error
 	SubscribePipelineLogs(context.Context, string, []string, func(spindle.PipelineLogEvent) error, ...string) error
 }
 
@@ -158,6 +165,10 @@ func (s productionSessions) APIClient(ctx context.Context) (*atclient.APIClient,
 
 func (s productionSessions) OAuthSessionHasScope(ctx context.Context, scope string) (hasScope, isOAuth bool, err error) {
 	return s.auth.OAuthSessionHasScope(ctx, scope)
+}
+
+func (s productionSessions) PeekViewerAuthReady(ctx context.Context) (string, error) {
+	return s.auth.PeekViewerAuthReady(ctx)
 }
 
 type productionKnotFactory struct {

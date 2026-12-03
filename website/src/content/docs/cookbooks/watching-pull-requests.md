@@ -58,8 +58,10 @@ time for serialization before the MCP subprocess deadline.
 
 Sessions keep an atomic journal and source checkpoints under
 `$XDG_STATE_HOME/tg/pr-watch`, defaulting to `~/.local/state/tg/pr-watch`. Reusing a
-cursor replays retained event IDs, including during repository lookup outages.
-Consumers should deduplicate by ID. Sessions pin the repository endpoints and
+cursor replays retained event IDs for public repositories, including during
+repository lookup outages. For private repositories, resuming requires the same
+signed-in account and verifies current repository access before returning saved
+events. Consumers should deduplicate by ID. Sessions pin the repository endpoints and
 require the same target and appview configuration when resuming. An interrupted
 response does not consume journal entries. A lost initial response
 without a cursor requires starting another snapshot.

@@ -50,6 +50,7 @@ func buildRepoItems(items []tangled.Repo, author string) []RepoItem {
 			Description: stringValue(tangledRepo.Value.Description),
 			CreatedAt:   tangledRepo.Value.CreatedAt,
 			RepoDid:     stringValue(tangledRepo.Value.RepoDid),
+			Private:     tangledRepo.IsPrivate(),
 		})
 	}
 	return result
