@@ -124,7 +124,7 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 }
 
 func renderAuthLogin(writer io.Writer, did string) {
-	styles := newAuthOutputStyles(isTerminal(writer))
+	styles := authOutputStylesFor(writer)
 	writeAuthHeading(writer, styles.active, "✓", "Logged in")
 	writeAuthDetail(writer, styles, "DID", styles.dim.Render(did))
 }

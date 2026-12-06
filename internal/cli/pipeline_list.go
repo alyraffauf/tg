@@ -35,17 +35,28 @@ Without a repository, tg uses the origin remote in the current directory.`,
 }
 
 func renderPipelineList(writer io.Writer, pipelines []app.Pipeline) {
+	if len(pipelines) == 0 {
+		renderTable(writer, []string{"ID", "COMMIT", "TRIGGER", "STATUS", "CREATED"}, nil, "No pipelines found.")
+		return
+	}
+	caps := detectTerminalCaps(writer)
+	theme := newTheme(caps)
 	rows := make([][]string, 0, len(pipelines))
 	for _, pipeline := range pipelines {
 		rows = append(rows, []string{
 			pipeline.ID,
 			shortCommit(pipeline.Commit),
 			pipelineTrigger(pipeline.Trigger),
-			pipelineStatusSummary(writer, pipeline.Workflows),
+			pipelineStatusSummaryWithTheme(theme, pipeline.Workflows),
 			shortDate(pipeline.CreatedAt),
 		})
 	}
-	renderTable(writer, []string{"ID", "COMMIT", "TRIGGER", "STATUS", "CREATED"}, rows, "No pipelines found.")
+	header := []string{"ID", "COMMIT", "TRIGGER", "STATUS", "CREATED"}
+	if caps.interactive {
+		renderTerminalTable(writer, header, rows, theme)
+		return
+	}
+	renderPlainTable(writer, header, rows)
 }
 
 func shortCommit(commit string) string {
@@ -87,6 +98,10 @@ func pipelineTrigger(trigger map[string]any) string {
 }
 
 func pipelineStatusSummary(writer io.Writer, workflows []app.PipelineWorkflow) string {
+	return pipelineStatusSummaryWithTheme(themeFor(writer), workflows)
+}
+
+func pipelineStatusSummaryWithTheme(theme uiTheme, workflows []app.PipelineWorkflow) string {
 	counts := make(map[string]int)
 	for _, workflow := range workflows {
 		counts[workflow.Status]++
@@ -109,7 +124,7 @@ func pipelineStatusSummary(writer io.Writer, workflows []app.PipelineWorkflow) s
 	for _, status := range statuses {
 		if count := counts[status.name]; count > 0 {
 			part := status.symbol + " " + strconv.Itoa(count) + " " + status.label
-			if terminalColor := workflowStatusColor(status.name); isTerminal(writer) && terminalColor != nil {
+			if terminalColor := theme.workflowStatusColor(status.name); terminalColor != nil {
 				part = lipgloss.NewStyle().Foreground(terminalColor).Render(part)
 			}
 			parts = append(parts, part)
@@ -118,5 +133,9 @@ func pipelineStatusSummary(writer io.Writer, workflows []app.PipelineWorkflow) s
 	if len(parts) == 0 {
 		return "unknown"
 	}
-	return strings.Join(parts, " · ")
+	sep := " · "
+	if theme.caps.colorEnabled {
+		sep = theme.subtle.Render(sep)
+	}
+	return strings.Join(parts, sep)
 }

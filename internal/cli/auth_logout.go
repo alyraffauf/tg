@@ -29,7 +29,7 @@ func newAuthLogoutCommand(service *app.Service) *cobra.Command {
 }
 
 func renderAuthLogout(writer io.Writer, result *app.AuthLogoutResult) {
-	styles := newAuthOutputStyles(isTerminal(writer))
+	styles := authOutputStylesFor(writer)
 	if result.WasLoggedIn {
 		writeAuthHeading(writer, styles.active, "✓", "Logged out")
 		return

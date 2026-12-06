@@ -9,14 +9,37 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func renderWarning(writer io.Writer, message string) {
+	renderWarnings(writer, []string{message})
+}
+
+func renderWarnings(writer io.Writer, warnings []string) {
+	if len(warnings) == 0 {
+		return
+	}
+	theme := themeFor(writer)
+	prefix := "warning:"
+	if theme.caps.colorEnabled {
+		prefix = theme.warning.Render(prefix)
+	}
+	for _, warning := range warnings {
+		_ = writeStyledWithCaps(writer, theme.caps, fmt.Sprintf("%s %s\n", prefix, warning))
+	}
+}
+
 func renderRecordWarnings(writer io.Writer, warnings []app.RecordWarning) {
+	if len(warnings) == 0 {
+		return
+	}
+	messages := make([]string, 0, len(warnings))
 	for _, warning := range warnings {
 		if warning.URI == "" {
-			fmt.Fprintf(writer, "warning: %s\n", warning.Error)
+			messages = append(messages, warning.Error)
 			continue
 		}
-		fmt.Fprintf(writer, "warning: %s: %s\n", warning.URI, warning.Error)
+		messages = append(messages, fmt.Sprintf("%s: %s", warning.URI, warning.Error))
 	}
+	renderWarnings(writer, messages)
 }
 
 // output dispatches structured data to JSON (when --json is set) or to a
@@ -28,9 +51,7 @@ func output[T any](cmd *cobra.Command, data T, human func(T)) error {
 		return enc.Encode(data)
 	}
 	if result, ok := any(data).(interface{ MutationWarnings() []string }); ok {
-		for _, warning := range result.MutationWarnings() {
-			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)
-		}
+		renderWarnings(cmd.ErrOrStderr(), result.MutationWarnings())
 	}
 	human(data)
 	return nil

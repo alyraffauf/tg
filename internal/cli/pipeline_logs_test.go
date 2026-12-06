@@ -85,3 +85,25 @@ func TestPipelineLogsJSONPropagatesStreamAndWriterErrors(t *testing.T) {
 		t.Fatalf("writer error = %v", err)
 	}
 }
+
+func TestPipelineLogEventStreamColorPolicyIndependent(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	outEvent := app.PipelineLogEvent{
+		Data: &app.PipelineLogData{Workflow: "build", Stream: "stdout", Content: "ok\n"},
+	}
+	errEvent := app.PipelineLogEvent{
+		Data: &app.PipelineLogData{Workflow: "build", Stream: "stderr", Content: "warn\n"},
+	}
+	if err := renderPipelineLogEventStreams(&stdout, &stderr, outEvent, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := renderPipelineLogEventStreams(&stdout, &stderr, errEvent, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), "\x1b[") {
+		t.Fatalf("stdout should be colored when stdoutColor=true: %q", stdout.String())
+	}
+	if strings.Contains(stderr.String(), "\x1b[") {
+		t.Fatalf("redirected stderr should not contain ANSI escapes: %q", stderr.String())
+	}
+}

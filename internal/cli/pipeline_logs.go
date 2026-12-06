@@ -53,12 +53,17 @@ remote in the current directory. Use --workflow to select workflows.`,
 			}
 			jsonOutput, _ := cmd.Flags().GetBool("json")
 			out := cmd.OutOrStdout()
-			terminal := isTerminal(out)
+			errOut := cmd.ErrOrStderr()
+			var stdoutColor, stderrColor bool
+			if !jsonOutput {
+				stdoutColor = detectJSONTerminalCaps(out).colorEnabled
+				stderrColor = detectJSONTerminalCaps(errOut).colorEnabled
+			}
 			return service.PipelineLogs(cmd.Context(), target, pipelineID, workflows, func(event app.PipelineLogEvent) error {
 				if jsonOutput {
 					return json.NewEncoder(out).Encode(event)
 				}
-				return renderPipelineLogEvent(out, cmd.ErrOrStderr(), event, terminal)
+				return renderPipelineLogEventStreams(out, errOut, event, stdoutColor, stderrColor)
 			})
 		},
 	}
@@ -68,17 +73,20 @@ remote in the current directory. Use --workflow to select workflows.`,
 }
 
 func renderPipelineLogEvent(stdout, stderr io.Writer, event app.PipelineLogEvent, terminal bool) error {
+	return renderPipelineLogEventStreams(stdout, stderr, event, terminal, terminal)
+}
+
+func renderPipelineLogEventStreams(stdout, stderr io.Writer, event app.PipelineLogEvent, stdoutColor, stderrColor bool) error {
 	switch {
 	case event.Control != nil:
 		if event.Control.Status == "start" {
-			renderStepHeader(stdout, event.Control, terminal)
+			renderStepHeader(stdout, event.Control, stdoutColor)
 		}
 	case event.Data != nil:
-		w := stderr
 		if event.Data.Stream == "stdout" {
-			w = stdout
+			return writeLogLines(stdout, event.Data, stdoutColor)
 		}
-		return writeLogLines(w, event.Data, terminal)
+		return writeLogLines(stderr, event.Data, stderrColor)
 	}
 	return nil
 }

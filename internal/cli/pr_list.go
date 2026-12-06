@@ -19,6 +19,10 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
+			columns, err := flags.parsedColumns(cmd)
+			if err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			target, err := resolveTarget(ctx, args, service)
 			if err != nil {
@@ -29,7 +33,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 				return err
 			}
 			return output(cmd, result, func(result *app.ItemListResult) {
-				renderList(cmd.OutOrStdout(), result.Items, "No pull requests found.")
+				renderListWithColumns(cmd.OutOrStdout(), result.Items, columns, "No pull requests found.")
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})
 		},

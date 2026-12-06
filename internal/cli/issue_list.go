@@ -2,17 +2,19 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
 )
 
 type listFlags struct {
-	labels []string
-	author string
-	state  string
-	limit  int64
-	order  string
+	labels  []string
+	author  string
+	state   string
+	limit   int64
+	order   string
+	columns string
 }
 
 func (flags *listFlags) add(command *cobra.Command, states string) {
@@ -21,6 +23,20 @@ func (flags *listFlags) add(command *cobra.Command, states string) {
 	command.Flags().StringVar(&flags.state, "state", "", "Filter by state: "+states)
 	command.Flags().Int64Var(&flags.limit, "limit", 0, "Maximum number of results")
 	command.Flags().StringVar(&flags.order, "order", "", "Sort order: asc or desc")
+	command.Flags().StringVar(&flags.columns, "columns", "", "Comma-separated table columns for human output (branch is for PRs): "+validListColumnNames())
+	_ = command.RegisterFlagCompletionFunc("columns", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		return completeListColumns(toComplete), cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
+	})
+}
+
+func (flags listFlags) parsedColumns(command *cobra.Command) ([]listColumn, error) {
+	if !command.Flags().Changed("columns") {
+		return nil, nil
+	}
+	if strings.TrimSpace(flags.columns) == "" {
+		return nil, fmt.Errorf("columns cannot be empty (valid: %s)", validListColumnNames())
+	}
+	return parseListColumns(flags.columns)
 }
 
 func (flags listFlags) options(command *cobra.Command) (app.ListOptions, error) {
@@ -50,6 +66,10 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
+			columns, err := flags.parsedColumns(cmd)
+			if err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			target, err := resolveTarget(ctx, args, service)
 			if err != nil {
@@ -60,7 +80,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 				return err
 			}
 			return output(cmd, result, func(result *app.ItemListResult) {
-				renderList(cmd.OutOrStdout(), result.Items, "No issues found.")
+				renderListWithColumns(cmd.OutOrStdout(), result.Items, columns, "No issues found.")
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})
 		},

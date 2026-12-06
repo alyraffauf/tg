@@ -27,7 +27,7 @@ func newAuthStatusCommand(service *app.Service) *cobra.Command {
 }
 
 func renderAuthStatus(writer io.Writer, result *app.AuthStatusResult) {
-	styles := newAuthOutputStyles(isTerminal(writer))
+	styles := authOutputStylesFor(writer)
 	if !result.Authenticated {
 		writeAuthHeading(writer, styles.inactive, "○", "Not logged in")
 		writeAuthDetail(writer, styles, "Action", "tg auth login <handle>")
@@ -52,6 +52,7 @@ func renderAuthStatus(writer io.Writer, result *app.AuthStatusResult) {
 }
 
 type authOutputStyles struct {
+	caps     terminalCaps
 	active   lipgloss.Style
 	inactive lipgloss.Style
 	warning  lipgloss.Style
@@ -60,22 +61,21 @@ type authOutputStyles struct {
 	dim      lipgloss.Style
 }
 
-func newAuthOutputStyles(colorEnabled bool) authOutputStyles {
-	styles := authOutputStyles{}
-	if !colorEnabled {
-		return styles
+func authOutputStylesFor(writer io.Writer) authOutputStyles {
+	theme := themeFor(writer)
+	return authOutputStyles{
+		caps:     theme.caps,
+		active:   theme.active,
+		inactive: theme.muted,
+		warning:  theme.warning,
+		label:    theme.muted,
+		value:    theme.bold,
+		dim:      theme.muted,
 	}
-	styles.active = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Green)
-	styles.inactive = lipgloss.NewStyle().Faint(true)
-	styles.warning = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Yellow)
-	styles.label = lipgloss.NewStyle().Faint(true)
-	styles.value = lipgloss.NewStyle().Bold(true)
-	styles.dim = lipgloss.NewStyle().Faint(true)
-	return styles
 }
 
 func writeAuthHeading(writer io.Writer, style lipgloss.Style, icon, text string) {
-	fmt.Fprintf(writer, "%s %s\n", style.Render(icon), style.Render(text))
+	writeStyled(writer, fmt.Sprintf("%s %s\n", style.Render(icon), style.Render(text)))
 }
 
 func writeAuthIdentity(writer io.Writer, styles authOutputStyles, result *app.AuthStatusResult) {
@@ -88,5 +88,5 @@ func writeAuthIdentity(writer io.Writer, styles authOutputStyles, result *app.Au
 }
 
 func writeAuthDetail(writer io.Writer, styles authOutputStyles, label, value string) {
-	fmt.Fprintf(writer, "  %s  %s\n", styles.label.Render(label), value)
+	_ = writeStyledWithCaps(writer, styles.caps, fmt.Sprintf("  %s  %s\n", styles.label.Render(label), value))
 }

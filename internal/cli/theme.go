@@ -1,0 +1,669 @@
+package cli
+
+import (
+	"fmt"
+	"image/color"
+	"io"
+	"math"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+
+	"charm.land/lipgloss/v2"
+	"github.com/alyraffauf/tg/internal/app"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
+	xterm "github.com/charmbracelet/x/term"
+	"github.com/rivo/uniseg"
+)
+
+// asFile returns w as an *os.File, or nil when w is not backed by a file.
+func asFile(w io.Writer) *os.File {
+	f, ok := w.(*os.File)
+	if !ok {
+		return nil
+	}
+	return f
+}
+
+// isTerminal reports whether w is an interactive terminal.
+var isTerminal = func(w io.Writer) bool {
+	f := asFile(w)
+	return f != nil && xterm.IsTerminal(f.Fd())
+}
+
+// terminalWidth returns the column width of w's terminal, or 0 when w is
+// not a terminal or the width can't be determined.
+var terminalWidth = func(w io.Writer) int {
+	f := asFile(w)
+	if f == nil {
+		return 0
+	}
+	if width, _, err := xterm.GetSize(f.Fd()); err == nil {
+		return width
+	}
+	return 0
+}
+
+// hasDarkBackground reports whether the terminal uses a dark background.
+var hasDarkBackground = func(in, out *os.File) bool {
+	return lipgloss.HasDarkBackground(in, out)
+}
+
+// lookupEnv reads environment variables for color policy checks.
+var lookupEnv = os.LookupEnv
+
+// detectColorProfile determines the color profile for a file-backed terminal.
+var detectColorProfile = func(file *os.File) colorprofile.Profile {
+	return colorprofile.Detect(file, os.Environ())
+}
+
+var (
+	terminalCacheMu     sync.Mutex
+	darkBackgroundCache = map[uintptr]bool{}
+	colorProfileCache   = map[uintptr]colorprofile.Profile{}
+)
+
+func resetTerminalCaches() {
+	terminalCacheMu.Lock()
+	defer terminalCacheMu.Unlock()
+	clear(darkBackgroundCache)
+	clear(colorProfileCache)
+}
+
+type terminalCaps struct {
+	interactive    bool
+	colorEnabled   bool
+	darkBackground bool
+	width          int
+	profile        colorprofile.Profile
+	hasProfile     bool
+}
+
+func detectTerminalCaps(writer io.Writer) terminalCaps {
+	return detectTerminalCapsWithProbe(writer, true)
+}
+
+// detectJSONTerminalCaps resolves terminal color capabilities for JSON output
+// without ever writing OSC background queries to stdout.
+func detectJSONTerminalCaps(writer io.Writer) terminalCaps {
+	return detectTerminalCapsWithProbe(writer, false)
+}
+
+func detectTerminalCapsWithProbe(writer io.Writer, allowBackgroundProbe bool) terminalCaps {
+	interactive := isTerminal(writer)
+	if !interactive {
+		return terminalCaps{}
+	}
+
+	caps := terminalCaps{
+		interactive:    true,
+		colorEnabled:   allowsColor(),
+		darkBackground: true,
+		width:          terminalWidth(writer),
+	}
+
+	file := asFile(writer)
+	if caps.colorEnabled && file != nil {
+		profile := cachedColorProfile(file)
+		caps.profile = profile
+		caps.hasProfile = true
+		if profile <= colorprofile.Ascii {
+			caps.colorEnabled = false
+		}
+	}
+
+	if caps.colorEnabled {
+		if dark, ok := darkBackgroundFromEnv(); ok {
+			caps.darkBackground = dark
+		} else if allowBackgroundProbe && file != nil && isTerminal(os.Stdin) {
+			caps.darkBackground = cachedDarkBackground(file)
+		}
+	}
+	return caps
+}
+
+func cachedColorProfile(file *os.File) colorprofile.Profile {
+	fd := file.Fd()
+	terminalCacheMu.Lock()
+	if profile, ok := colorProfileCache[fd]; ok {
+		terminalCacheMu.Unlock()
+		return profile
+	}
+	terminalCacheMu.Unlock()
+
+	profile := detectColorProfile(file)
+
+	terminalCacheMu.Lock()
+	colorProfileCache[fd] = profile
+	terminalCacheMu.Unlock()
+	return profile
+}
+
+func cachedDarkBackground(file *os.File) bool {
+	fd := file.Fd()
+	terminalCacheMu.Lock()
+	if dark, ok := darkBackgroundCache[fd]; ok {
+		terminalCacheMu.Unlock()
+		return dark
+	}
+	terminalCacheMu.Unlock()
+
+	dark := hasDarkBackground(os.Stdin, file)
+
+	terminalCacheMu.Lock()
+	darkBackgroundCache[fd] = dark
+	terminalCacheMu.Unlock()
+	return dark
+}
+
+// darkBackgroundFromEnv parses COLORFGBG ("fg;bg" or "fg;extra;bg") when set
+// so dark/light selection avoids an OSC 11 terminal round-trip.
+func darkBackgroundFromEnv() (bool, bool) {
+	raw, ok := lookupEnv("COLORFGBG")
+	if !ok || strings.TrimSpace(raw) == "" {
+		return false, false
+	}
+	parts := strings.Split(strings.TrimSpace(raw), ";")
+	bg, err := strconv.Atoi(strings.TrimSpace(parts[len(parts)-1]))
+	if err != nil {
+		return false, false
+	}
+	// Standard ANSI 0-6 and 8 are dark backgrounds; 7 and 9-15 are light.
+	return bg < 7 || bg == 8, true
+}
+
+func allowsColor() bool {
+	if value, ok := lookupEnv("NO_COLOR"); ok && value != "" {
+		return false
+	}
+	if termName, ok := lookupEnv("TERM"); ok && strings.EqualFold(strings.TrimSpace(termName), "dumb") {
+		return false
+	}
+	return true
+}
+
+// writeStyled writes rendered output to writer, downsampling TrueColor to the
+// terminal's cached color profile when writing to a real file.
+func writeStyled(writer io.Writer, text string) {
+	_ = writeStyledErr(writer, text)
+}
+
+func writeStyledErr(writer io.Writer, text string) error {
+	if file := asFile(writer); file != nil {
+		profileWriter := colorprofile.Writer{
+			Forward: file,
+			Profile: cachedColorProfile(file),
+		}
+		_, err := fmt.Fprint(&profileWriter, text)
+		return err
+	}
+	_, err := fmt.Fprint(writer, text)
+	return err
+}
+
+func writeStyledWithCaps(writer io.Writer, caps terminalCaps, text string) error {
+	if file := asFile(writer); file != nil && caps.hasProfile {
+		profileWriter := colorprofile.Writer{
+			Forward: file,
+			Profile: caps.profile,
+		}
+		_, err := fmt.Fprint(&profileWriter, text)
+		return err
+	}
+	return writeStyledErr(writer, text)
+}
+
+type uiTheme struct {
+	caps terminalCaps
+
+	heading    lipgloss.Style
+	title      lipgloss.Style
+	bold       lipgloss.Style
+	identifier lipgloss.Style
+	muted      lipgloss.Style
+	subtle     lipgloss.Style
+	rule       lipgloss.Style
+	active     lipgloss.Style
+	warning    lipgloss.Style
+	error      lipgloss.Style
+
+	jsonKey    lipgloss.Style
+	jsonString lipgloss.Style
+	jsonNumber lipgloss.Style
+	jsonBool   lipgloss.Style
+	jsonNull   lipgloss.Style
+	jsonPunct  lipgloss.Style
+
+	openColor      color.Color
+	closedColor    color.Color
+	mergedColor    color.Color
+	draftColor     color.Color
+	runningColor   color.Color
+	accentColor    color.Color
+	badgeFallback  color.Color
+	badgeDarkText  color.Color
+	badgeLightText color.Color
+}
+
+func themeFor(writer io.Writer) uiTheme {
+	return newTheme(detectTerminalCaps(writer))
+}
+
+func newTheme(caps terminalCaps) uiTheme {
+	theme := uiTheme{caps: caps}
+	if !caps.colorEnabled {
+		return theme
+	}
+
+	pick := lipgloss.LightDark(caps.darkBackground)
+
+	theme.heading = lipgloss.NewStyle().Bold(true).Foreground(pick(lipgloss.Color("#111827"), lipgloss.Color("#F0F6FC")))
+	theme.title = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#1F2937"), lipgloss.Color("#E6EDF3")))
+	theme.bold = lipgloss.NewStyle().Bold(true)
+	theme.accentColor = pick(lipgloss.Color("#2563EB"), lipgloss.Color("#7AA2F7"))
+	theme.identifier = lipgloss.NewStyle().Foreground(theme.accentColor)
+	theme.muted = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#6B7280"), lipgloss.Color("#8B949E")))
+	theme.subtle = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#9CA3AF"), lipgloss.Color("#565F89")))
+	theme.rule = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#D1D5DB"), lipgloss.Color("#30363D")))
+
+	theme.openColor = pick(lipgloss.Color("#1A7F37"), lipgloss.Color("#3FB950"))
+	theme.closedColor = pick(lipgloss.Color("#CF222E"), lipgloss.Color("#F85149"))
+	theme.mergedColor = pick(lipgloss.Color("#8250DF"), lipgloss.Color("#A371F7"))
+	theme.draftColor = pick(lipgloss.Color("#9A6700"), lipgloss.Color("#D29922"))
+	theme.runningColor = pick(lipgloss.Color("#0969DA"), lipgloss.Color("#58A6FF"))
+
+	theme.active = lipgloss.NewStyle().Bold(true).Foreground(theme.openColor)
+	theme.warning = lipgloss.NewStyle().Bold(true).Foreground(theme.draftColor)
+	theme.error = lipgloss.NewStyle().Bold(true).Foreground(theme.closedColor)
+
+	theme.jsonKey = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#0550AE"), lipgloss.Color("#7AA2F7")))
+	theme.jsonString = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#116329"), lipgloss.Color("#9ECE6A")))
+	theme.jsonNumber = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#953800"), lipgloss.Color("#FF9E64")))
+	theme.jsonBool = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#8250DF"), lipgloss.Color("#BB9AF7")))
+	theme.jsonNull = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#CF222E"), lipgloss.Color("#F7768E")))
+	theme.jsonPunct = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#6B7280"), lipgloss.Color("#6E7681")))
+
+	theme.badgeFallback = pick(lipgloss.Color("#E5E7EB"), lipgloss.Color("#30363D"))
+	theme.badgeDarkText = lipgloss.Color("#0D1117")
+	theme.badgeLightText = lipgloss.Color("#FFFFFF")
+
+	return theme
+}
+
+func (theme uiTheme) stateColor(state string) color.Color {
+	if !theme.caps.colorEnabled {
+		return nil
+	}
+	switch strings.ToLower(state) {
+	case "open":
+		return theme.openColor
+	case "closed":
+		return theme.closedColor
+	case "merged", "completed":
+		return theme.mergedColor
+	case "draft":
+		return theme.draftColor
+	default:
+		return nil
+	}
+}
+
+func (theme uiTheme) workflowStatusColor(status string) color.Color {
+	if !theme.caps.colorEnabled {
+		return nil
+	}
+	status = strings.TrimLeft(strings.ToLower(status), "✓✗●○⊘ ")
+	switch status {
+	case "success", "passed":
+		return theme.openColor
+	case "failed", "timeout", "timed out":
+		return theme.closedColor
+	case "running":
+		return theme.runningColor
+	case "pending", "blocked", "awaiting approval":
+		return theme.draftColor
+	default:
+		return nil
+	}
+}
+
+func (theme uiTheme) renderStateIndicator(state string) string {
+	text := stateLabelWithSymbol(state)
+	if !theme.caps.colorEnabled {
+		return text
+	}
+	if stateColor := theme.stateColor(state); stateColor != nil {
+		return lipgloss.NewStyle().Foreground(stateColor).Render(text)
+	}
+	return theme.muted.Render(text)
+}
+
+func stateLabelWithSymbol(state string) string {
+	symbol := stateSymbol(state)
+	if symbol == "" {
+		return state
+	}
+	return symbol + " " + state
+}
+
+func (theme uiTheme) renderStatePill(state string) string {
+	if !theme.caps.colorEnabled {
+		return state
+	}
+	bg := theme.stateColor(state)
+	if bg == nil {
+		bg = theme.badgeFallback
+	}
+	fg := theme.contrastForeground(bg)
+	return lipgloss.NewStyle().Background(bg).Foreground(fg).Bold(true).Padding(0, 1).Render(stateLabelWithSymbol(state))
+}
+
+func stateSymbol(state string) string {
+	switch strings.ToLower(state) {
+	case "open":
+		return "●"
+	case "closed":
+		return "⊘"
+	case "merged", "completed":
+		return "✓"
+	case "draft":
+		return "○"
+	default:
+		return ""
+	}
+}
+
+func labelDisplayName(label app.Label) string {
+	if label.Name != "" {
+		return sanitizeSingleLine(label.Name)
+	}
+	return sanitizeSingleLine(label.URI)
+}
+
+// sanitizeSingleLine replaces control whitespace such as tabs and newlines
+// with single spaces so terminal width measurements match rendered cells.
+func sanitizeSingleLine(text string) string {
+	if !strings.ContainsAny(text, "\t\r\n") {
+		return text
+	}
+	replacer := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ")
+	return replacer.Replace(text)
+}
+
+// truncateDisplayWidth truncates plain text on grapheme cluster boundaries
+// using lipgloss.Width so the returned string never exceeds maxWidth cells.
+func truncateDisplayWidth(text string, maxWidth int) string {
+	text = sanitizeSingleLine(text)
+	if maxWidth <= 0 {
+		return ""
+	}
+	if lipgloss.Width(text) <= maxWidth {
+		return text
+	}
+	const ellipsis = "…"
+	ellipsisWidth := lipgloss.Width(ellipsis)
+	if maxWidth <= ellipsisWidth {
+		return ellipsis[:0] + strings.Repeat("…", maxWidth)
+	}
+
+	var out strings.Builder
+	used := 0
+	graphemes := uniseg.NewGraphemes(text)
+	for graphemes.Next() {
+		cluster := graphemes.Str()
+		clusterWidth := lipgloss.Width(cluster)
+		if used+clusterWidth+ellipsisWidth > maxWidth {
+			break
+		}
+		out.WriteString(cluster)
+		used += clusterWidth
+	}
+	out.WriteString(ellipsis)
+	return out.String()
+}
+
+// wrapTextHard wraps text to maxWidth cells, breaking long unbroken tokens
+// (such as URIs or long titles) so no output line exceeds maxWidth.
+func wrapTextHard(text string, maxWidth int) string {
+	if maxWidth <= 0 || lipgloss.Width(text) <= maxWidth {
+		return text
+	}
+	wrapped := ansi.Wordwrap(text, maxWidth, "")
+	lines := strings.Split(wrapped, "\n")
+	var fitted []string
+	for _, line := range lines {
+		if lipgloss.Width(line) <= maxWidth {
+			fitted = append(fitted, line)
+			continue
+		}
+		hardWrapped := ansi.Hardwrap(line, maxWidth, false)
+		fitted = append(fitted, strings.Split(hardWrapped, "\n")...)
+	}
+	return strings.Join(fitted, "\n")
+}
+
+func (theme uiTheme) renderLabelBadge(label app.Label, maxWidth int) string {
+	name := labelDisplayName(label)
+	if !theme.caps.colorEnabled {
+		if maxWidth > 0 {
+			return truncateDisplayWidth(name, maxWidth)
+		}
+		return name
+	}
+
+	bg := theme.badgeFallback
+	if parsed, ok := parseHexColor(label.Color); ok {
+		bg = parsed
+	}
+	fg := theme.contrastForeground(bg)
+
+	if maxWidth > 0 {
+		if maxWidth <= 2 {
+			text := truncateDisplayWidth(name, maxWidth)
+			return lipgloss.NewStyle().Background(bg).Foreground(fg).Render(text)
+		}
+		name = truncateDisplayWidth(name, maxWidth-2)
+	}
+	return lipgloss.NewStyle().Background(bg).Foreground(fg).Padding(0, 1).Render(name)
+}
+
+func (theme uiTheme) renderLabelBadges(labels []app.Label, maxWidth int) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	if !theme.caps.colorEnabled {
+		joined := labelNames(labels)
+		if maxWidth > 0 {
+			return truncateDisplayWidth(joined, maxWidth)
+		}
+		return joined
+	}
+
+	if maxWidth <= 0 {
+		rendered := make([]string, 0, len(labels))
+		for _, label := range labels {
+			rendered = append(rendered, theme.renderLabelBadge(label, 0))
+		}
+		return strings.Join(rendered, " ")
+	}
+
+	var parts []string
+	used := 0
+	for i, label := range labels {
+		remainingCount := len(labels) - i - 1
+		badge := theme.renderLabelBadge(label, 0)
+		badgeWidth := lipgloss.Width(badge)
+
+		sepWidth := 0
+		if len(parts) > 0 {
+			sepWidth = 1
+		}
+
+		// Reserve space for a "+N" overflow pill if later labels won't fit.
+		overflowReserve := 0
+		if remainingCount > 0 {
+			overflowReserve = 1 + lipgloss.Width(theme.renderOverflowBadge(remainingCount))
+		}
+
+		if used+sepWidth+badgeWidth <= maxWidth && (remainingCount == 0 || used+sepWidth+badgeWidth+overflowReserve <= maxWidth || theme.badgesFit(labels[i:], maxWidth-used-sepWidth)) {
+			parts = append(parts, badge)
+			used += sepWidth + badgeWidth
+			continue
+		}
+
+		if len(parts) == 0 {
+			// Fit at least one truncated badge, leaving room for "+N" when it fits.
+			budget := maxWidth
+			if remainingCount > 0 && maxWidth >= overflowReserve+1 {
+				budget = maxWidth - overflowReserve
+			}
+			first := theme.renderLabelBadge(label, budget)
+			parts = append(parts, first)
+			used = lipgloss.Width(first)
+			if remainingCount > 0 {
+				overflow := theme.renderOverflowBadge(remainingCount)
+				if used+1+lipgloss.Width(overflow) <= maxWidth {
+					parts = append(parts, overflow)
+				}
+			}
+			break
+		}
+
+		overflow := theme.renderOverflowBadge(len(labels) - i)
+		if used+1+lipgloss.Width(overflow) <= maxWidth {
+			parts = append(parts, overflow)
+		}
+		break
+	}
+	return strings.Join(parts, " ")
+}
+
+func (theme uiTheme) badgesFit(labels []app.Label, budget int) bool {
+	total := 0
+	for i, label := range labels {
+		if i > 0 {
+			total++
+		}
+		total += lipgloss.Width(theme.renderLabelBadge(label, 0))
+		if total > budget {
+			return false
+		}
+	}
+	return true
+}
+
+func (theme uiTheme) renderOverflowBadge(count int) string {
+	text := fmt.Sprintf("+%d", count)
+	if !theme.caps.colorEnabled {
+		return text
+	}
+	fg := theme.contrastForeground(theme.badgeFallback)
+	return lipgloss.NewStyle().Background(theme.badgeFallback).Foreground(fg).Padding(0, 1).Render(text)
+}
+
+// renderWrappedLabelBadges wraps label badges across lines when a repository
+// or ticket carries many labels in a detail view, including under NO_COLOR.
+func (theme uiTheme) renderWrappedLabelBadges(labels []app.Label, maxWidth int, continuationIndent string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	if !theme.caps.colorEnabled {
+		joined := labelNames(labels)
+		if maxWidth <= 0 {
+			return joined
+		}
+		wrapped := wrapTextHard(joined, maxWidth)
+		return strings.ReplaceAll(wrapped, "\n", "\n"+continuationIndent)
+	}
+	if maxWidth <= 0 {
+		return theme.renderLabelBadges(labels, 0)
+	}
+
+	var lines []string
+	var current []string
+	lineWidth := 0
+	for _, label := range labels {
+		badge := theme.renderLabelBadge(label, maxWidth)
+		badgeWidth := lipgloss.Width(badge)
+		if len(current) > 0 && lineWidth+1+badgeWidth > maxWidth {
+			lines = append(lines, strings.Join(current, " "))
+			current = []string{badge}
+			lineWidth = badgeWidth
+			continue
+		}
+		if len(current) > 0 {
+			lineWidth++
+		}
+		current = append(current, badge)
+		lineWidth += badgeWidth
+	}
+	if len(current) > 0 {
+		lines = append(lines, strings.Join(current, " "))
+	}
+	return strings.Join(lines, "\n"+continuationIndent)
+}
+
+func (theme uiTheme) renderRule(width int) string {
+	if width <= 0 {
+		width = defaultTerminalWidth
+	}
+	line := strings.Repeat("─", width)
+	if !theme.caps.colorEnabled {
+		return line
+	}
+	return theme.rule.Render(line)
+}
+
+func (theme uiTheme) contrastForeground(bg color.Color) color.Color {
+	if relativeLuminance(bg) > 0.30 {
+		return theme.badgeDarkText
+	}
+	return theme.badgeLightText
+}
+
+// parseHexColor parses #RGB, RGB, #RRGGBB, and RRGGBB hex strings into RGBA.
+func parseHexColor(raw string) (color.RGBA, bool) {
+	cleaned := strings.TrimPrefix(strings.TrimSpace(raw), "#")
+	switch len(cleaned) {
+	case 3:
+		r, errR := strconv.ParseUint(strings.Repeat(cleaned[0:1], 2), 16, 8)
+		g, errG := strconv.ParseUint(strings.Repeat(cleaned[1:2], 2), 16, 8)
+		b, errB := strconv.ParseUint(strings.Repeat(cleaned[2:3], 2), 16, 8)
+		if errR != nil || errG != nil || errB != nil {
+			return color.RGBA{}, false
+		}
+		return color.RGBA{R: uint8(r), G: uint8(g), B: uint8(b), A: 0xff}, true
+	case 6:
+		value, err := strconv.ParseUint(cleaned, 16, 32)
+		if err != nil {
+			return color.RGBA{}, false
+		}
+		return color.RGBA{
+			R: uint8((value >> 16) & 0xff),
+			G: uint8((value >> 8) & 0xff),
+			B: uint8(value & 0xff),
+			A: 0xff,
+		}, true
+	default:
+		return color.RGBA{}, false
+	}
+}
+
+func relativeLuminance(c color.Color) float64 {
+	if c == nil {
+		return 0
+	}
+	r16, g16, b16, _ := c.RGBA()
+	return 0.2126*linearizeChannel(float64(r16)/65535.0) +
+		0.7152*linearizeChannel(float64(g16)/65535.0) +
+		0.0722*linearizeChannel(float64(b16)/65535.0)
+}
+
+func linearizeChannel(channel float64) float64 {
+	if channel <= 0.03928 {
+		return channel / 12.92
+	}
+	return math.Pow((channel+0.055)/1.055, 2.4)
+}

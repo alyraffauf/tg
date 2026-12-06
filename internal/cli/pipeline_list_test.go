@@ -47,6 +47,8 @@ func TestPipelineStatusSummary(t *testing.T) {
 		t.Fatalf("pipelineStatusSummary() = %q, want %q", got, want)
 	}
 
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
 	isTerminal = func(io.Writer) bool { return true }
 	colored := pipelineStatusSummary(&bytes.Buffer{}, workflows)
 	if !strings.Contains(colored, "\x1b[") {
