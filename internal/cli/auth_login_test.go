@@ -6,6 +6,8 @@ import (
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestLoginPassword(t *testing.T) {
@@ -92,5 +94,60 @@ func TestPromptOAuthCallbackEOF(t *testing.T) {
 		if !errors.Is(err, io.EOF) {
 			t.Fatalf("input %q: got %v, want EOF", input, err)
 		}
+	}
+}
+
+func TestWriteLoginURL(t *testing.T) {
+	origTerm := isTerminal
+	t.Cleanup(func() { isTerminal = origTerm })
+	const loginURL = "https://bsky.social/oauth/authorize?client_id=tg&request_uri=urn%3Aexample"
+
+	t.Run("plain when not a terminal", func(t *testing.T) {
+		isTerminal = func(io.Writer) bool { return false }
+		var output bytes.Buffer
+		writeLoginURL(&output, loginURL)
+		want := "Opening browser to complete login...\nIf it doesn't open, visit this URL:\n" + loginURL + "\n"
+		if output.String() != want {
+			t.Fatalf("got %q, want %q", output.String(), want)
+		}
+	})
+
+	t.Run("hyperlink on a terminal", func(t *testing.T) {
+		isTerminal = func(io.Writer) bool { return true }
+		var output bytes.Buffer
+		writeLoginURL(&output, loginURL)
+		if !strings.Contains(output.String(), ansi.SetHyperlink(loginURL)) {
+			t.Fatalf("missing OSC 8 hyperlink: %q", output.String())
+		}
+		if !strings.Contains(ansi.Strip(output.String()), "\n"+loginURL+"\n") {
+			t.Fatalf("visible text should be the whole URL on its own line: %q", ansi.Strip(output.String()))
+		}
+	})
+}
+
+func TestIsSSHSession(t *testing.T) {
+	origLookup := lookupEnv
+	t.Cleanup(func() { lookupEnv = origLookup })
+	tests := []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{"local", map[string]string{}, false},
+		{"empty", map[string]string{"SSH_CONNECTION": ""}, false},
+		{"connection", map[string]string{"SSH_CONNECTION": "10.0.0.2 51234 10.0.0.1 22"}, true},
+		{"client", map[string]string{"SSH_CLIENT": "10.0.0.2 51234 22"}, true},
+		{"tty", map[string]string{"SSH_TTY": "/dev/pts/3"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lookupEnv = func(name string) (string, bool) {
+				value, ok := tt.env[name]
+				return value, ok
+			}
+			if got := isSSHSession(); got != tt.want {
+				t.Fatalf("isSSHSession() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

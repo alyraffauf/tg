@@ -215,6 +215,14 @@ func writeStyledWithCaps(writer io.Writer, caps terminalCaps, text string) error
 	return writeStyledErr(writer, text)
 }
 
+// renderHyperlink renders url as an OSC 8 hyperlink on interactive terminals
+func renderHyperlink(theme uiTheme, url string) string {
+	if !theme.caps.interactive {
+		return url
+	}
+	return theme.identifier.Hyperlink(url).Render(url)
+}
+
 type uiTheme struct {
 	caps terminalCaps
 

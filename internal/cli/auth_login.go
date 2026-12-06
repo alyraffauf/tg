@@ -26,7 +26,7 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "login <handle> [app-password]",
 		Short: "Log in with OAuth or an app password",
-		Long:  `Log in with OAuth, or pass an app password. If the browser cannot be opened, paste the callback URL after authorizing. Use --insecure to store credentials in plaintext when no OS keyring is available.`,
+		Long:  `Log in with OAuth, or pass an app password. The login URL is printed in case the browser does not open. If the browser cannot be opened, or when logging in over SSH, paste the callback URL after authorizing. Use --insecure to store credentials in plaintext when no OS keyring is available.`,
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
@@ -72,33 +72,44 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 			} else if mdOut, _ := cmd.Flags().GetBool("markdown"); mdOut {
 				progressOut = cmd.ErrOrStderr()
 			}
-			fmt.Fprintln(progressOut, "Opening browser to complete login...")
+			writeLoginURL(progressOut, loginURL)
 			browserResult := make(chan error, 1)
 			go func(result chan<- error) { result <- openBrowser(loginURL) }(browserResult)
 			manualCallback := make(chan url.Values, 1)
+
+			prompting := false
+			promptForCallback := func() {
+				prompting = true
+				go func() {
+					query, err := promptOAuthCallback(cmd.InOrStdin(), cmd.ErrOrStderr(), "http://"+server.Addr+oauthCallbackPath)
+					if errors.Is(err, io.EOF) {
+						return
+					}
+					if err != nil {
+						select {
+						case resultChannel <- err:
+						case <-ctx.Done():
+						}
+						return
+					}
+					manualCallback <- query
+				}()
+			}
+			// A browser on the user's own machine cannot reach the callback
+			// server on this host, so offer the paste prompt up front.
+			if isSSHSession() && isTerminalInput(cmd.InOrStdin()) {
+				fmt.Fprintln(cmd.ErrOrStderr(), "If the page fails to load after authorizing, copy the full URL from your browser's address bar and paste it here.")
+				promptForCallback()
+			}
 
 		waitForLogin:
 			for {
 				select {
 				case err := <-browserResult:
 					browserResult = nil
-					if err != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "Could not open browser. Open this URL manually:\n%s\n", loginURL)
-						fmt.Fprintln(cmd.ErrOrStderr(), "After authorizing, copy the full callback URL from your browser's address bar and paste it here.")
-						go func() {
-							query, err := promptOAuthCallback(cmd.InOrStdin(), cmd.ErrOrStderr(), "http://"+server.Addr+oauthCallbackPath)
-							if errors.Is(err, io.EOF) {
-								return
-							}
-							if err != nil {
-								select {
-								case resultChannel <- err:
-								case <-ctx.Done():
-								}
-								return
-							}
-							manualCallback <- query
-						}()
+					if err != nil && !prompting {
+						fmt.Fprintln(cmd.ErrOrStderr(), "Could not open browser. Open the URL above, then after authorizing copy the full callback URL from your browser's address bar and paste it here.")
+						promptForCallback()
 					}
 				case query := <-manualCallback:
 					if err := finishLogin(ctx, query); err != nil {
@@ -125,6 +136,26 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 	command.Flags().BoolVar(&passwordStdin, "password-stdin", false, "Read the app password from standard input")
 	command.Flags().BoolVar(&useInsecureFileStore, "insecure", false, "Store credentials in ~/.local/share/tg/credentials.json instead of the system keyring.")
 	return command
+}
+
+// writeLoginURL announces the browser launch and prints the login URL as a
+// fallback for when no browser opens, such as over SSH.
+func writeLoginURL(writer io.Writer, loginURL string) {
+	theme := themeFor(writer)
+	_ = writeStyledWithCaps(writer, theme.caps, fmt.Sprintf(
+		"Opening browser to complete login...\nIf it doesn't open, visit this URL:\n%s\n",
+		renderHyperlink(theme, loginURL),
+	))
+}
+
+// isSSHSession reports whether tg runs in a shell reached over SSH.
+func isSSHSession() bool {
+	for _, name := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"} {
+		if value, ok := lookupEnv(name); ok && value != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func renderAuthLoginOutput(cmd *cobra.Command, did string) error {

@@ -22,6 +22,9 @@ func newBrowseCommand(service *app.Service) *cobra.Command {
 			}
 
 			repoURL := "https://tangled.org/" + url.PathEscape(target.Handle) + "/" + url.PathEscape(target.Repo)
+			stderr := cmd.ErrOrStderr()
+			theme := themeFor(stderr)
+			_ = writeStyledWithCaps(stderr, theme.caps, fmt.Sprintf("Opening %s in your browser.\n", renderHyperlink(theme, repoURL)))
 			if err := openURL(repoURL); err != nil {
 				return fmt.Errorf("open browser: %w", err)
 			}
