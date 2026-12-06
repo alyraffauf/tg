@@ -3,14 +3,14 @@
     <p>A command-line client for <a href="https://tangled.org">Tangled</a>, the git forge built on atproto.</p>
 </div>
 
+![A tg terminal session listing and viewing labeled issues on tangled.org/core, browsing and inspecting pull requests, searching repositories across Knots, and checking Spindle pipeline status.](assets/demo.gif)
+
 `tg` is an analogue to the GitHub CLI (`gh`). It reads from the Bobbin appview and writes through authenticated PDS records and Knot RPCs.
 
 - **Issues and pull requests.** List, filter by label, view, comment on, check out, and merge tickets and pull requests with ruled tables, label badges, and rendered Markdown.
 - **Repositories and pipelines.** Clone by `handle/repo` or repository DID, manage forks, labels, strings, and SSH keys, and inspect Spindle pipeline runs and logs.
 - **Structured output.** Pass `--json` for highlighted terminal JSON (or plain JSON when piped) and `--markdown` for raw GitHub-flavored Markdown on any command.
 - **Agent integration.** Expose Tangled tools to coding agents through the [tgmcp](mcp/README.md) MCP server or the included [agent skill](SKILL.md).
-
-![A tg terminal session listing and viewing labeled issues on tangled.org/core, browsing and inspecting pull requests, searching repositories across Knots, and checking Spindle pipeline status.](assets/demo.gif)
 
 ## Install
 
