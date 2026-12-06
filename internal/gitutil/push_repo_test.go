@@ -43,7 +43,7 @@ func TestParseRepoCandidateRejectsMalformedHTTPSIdentity(t *testing.T) {
 		"https://knot.example:65536/owner/repo",
 		"https://knot.example/owner/repo?token=secret",
 	} {
-		if candidate, ok := parseRepoCandidate(remote); ok {
+		if candidate, ok := parseRepoCandidate(remote, nil); ok {
 			t.Fatalf("parseRepoCandidate(%q) = %+v", remote, candidate)
 		}
 	}

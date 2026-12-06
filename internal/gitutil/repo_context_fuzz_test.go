@@ -9,6 +9,6 @@ func FuzzParseRepoCandidate(f *testing.F) {
 		if len(remote) > 16<<10 {
 			t.Skip()
 		}
-		_, _ = parseRepoCandidate(remote)
+		_, _ = parseRepoCandidate(remote, nil)
 	})
 }

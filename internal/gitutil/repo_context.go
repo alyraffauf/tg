@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -79,6 +80,19 @@ func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext
 		return nil, fmt.Errorf("list git remotes: %w", err)
 	}
 
+	var resolveSSH func(*url.URL) string
+	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
+		// A custom transport can use a different configuration. Never run it
+		// just to identify the repository.
+		command, err := c.gitOptionalLines(ctx, "config", "--get", "core.sshCommand")
+		if err != nil {
+			return nil, err
+		}
+		if len(command) == 0 {
+			aliases := make(sshAliases)
+			resolveSSH = func(u *url.URL) string { return aliases.hostname(ctx, u) }
+		}
+	}
 	var candidates []RepoContext
 	for _, name := range originFirst(remotes) {
 		urls, err := c.gitLines(ctx, "remote", "get-url", "--all", name)
@@ -86,7 +100,7 @@ func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext
 			return nil, fmt.Errorf("get URLs for remote %q: %w", name, err)
 		}
 		for _, raw := range urls {
-			if candidate, ok := parseRepoCandidate(raw); ok {
+			if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok {
 				candidates = append(candidates, *candidate)
 			}
 		}
@@ -96,7 +110,7 @@ func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext
 		return nil, err
 	}
 	for _, raw := range urls {
-		if candidate, ok := parseRepoCandidate(raw); ok {
+		if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok {
 			candidates = append(candidates, *candidate)
 		}
 	}
@@ -155,7 +169,7 @@ func originFirst(remotes []string) []string {
 //
 // Tangled's hosted endpoint supports SCP-like, ssh://, git://, https://, and
 // http:// URLs. Custom Knot candidates may use SSH or HTTPS.
-func parseRepoCandidate(raw string) (*RepoContext, bool) {
+func parseRepoCandidate(raw string, resolveSSH func(*url.URL) string) (*RepoContext, bool) {
 	u, err := parseGitURL(strings.TrimSpace(raw))
 	if err != nil {
 		return nil, false
@@ -181,8 +195,13 @@ func parseRepoCandidate(raw string) (*RepoContext, bool) {
 	if !ok {
 		return nil, false
 	}
+	host := u.Hostname()
+	if u.Scheme == "ssh" && resolveSSH != nil {
+		host = resolveSSH(u)
+		hosted = strings.EqualFold(host, HostedGitHost)
+	}
 	if !hosted {
-		candidate.KnotHost = strings.ToLower(u.Hostname())
+		candidate.KnotHost = strings.ToLower(host)
 		if u.Scheme == "https" && u.Port() != "" {
 			candidate.KnotHost = strings.ToLower(u.Host)
 		}

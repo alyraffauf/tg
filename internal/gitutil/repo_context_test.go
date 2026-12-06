@@ -2,7 +2,12 @@ package gitutil
 
 import (
 	"context"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -55,7 +60,7 @@ func TestParseRepoCandidate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rc, ok := parseRepoCandidate(tt.url)
+			rc, ok := parseRepoCandidate(tt.url, nil)
 			if ok != tt.wantOK {
 				t.Fatalf("ok = %v, want %v", ok, tt.wantOK)
 			}
@@ -258,5 +263,64 @@ func TestDetectRepoCandidatesWithoutAnyTangledRemote(t *testing.T) {
 	_, err := NewClient(nil, nil).DetectRepoCandidatesFromCWD(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "current branch's remote settings") {
 		t.Fatalf("DetectRepoCandidatesFromCWD() error = %v, want a no-candidate error naming branch settings", err)
+	}
+}
+
+func TestDetectSSHRemotesWithUserSpecificHostnames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell wrapper")
+	}
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_SSH", "")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("requires OpenSSH")
+	}
+	dir := t.TempDir()
+	t.Setenv("TEST_SSH", ssh)
+	t.Setenv("TEST_SSH_CONFIG", filepath.Join(dir, "config"))
+	config := `Match originalhost work user git
+    HostName tangled.org
+Match originalhost work user mirror exec "test %p = 2222"
+    HostName knot.example
+Host tangled.org
+    HostName other.example
+`
+	if err := os.WriteFile(os.Getenv("TEST_SSH_CONFIG"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nexec \"$TEST_SSH\" -F \"$TEST_SSH_CONFIG\" \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	repo := newPullBaseTestRepo(t)
+	runGit(t, repo, "remote", "add", "origin", "git@work:alice.example/fork")
+	runGit(t, repo, "config", "branch.main.remote", "ssh://mirror@work:2222/alice.example/upstream")
+	runGit(t, repo, "config", "branch.main.pushRemote", "git@tangled.org:alice.example/other")
+	t.Chdir(repo)
+	got, err := DetectRepoCandidatesFromCWD(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []RepoContext{
+		{Handle: "alice.example", Repo: "fork"},
+		{KnotHost: "knot.example", Handle: "alice.example", Repo: "upstream"},
+		{KnotHost: "other.example", Handle: "alice.example", Repo: "other"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestSSHLookupWithoutOpenSSH(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	remote, err := url.Parse("ssh://git@knot.example/owner.example/project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := make(sshAliases).hostname(t.Context(), remote); got != "knot.example" {
+		t.Fatalf("hostname = %q, want literal Knot host", got)
 	}
 }

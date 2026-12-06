@@ -4,6 +4,7 @@
   installShellFiles,
   stdenv,
   git,
+  openssh,
 }:
 buildGoModule {
   pname = "tg";
@@ -14,7 +15,7 @@ buildGoModule {
   subPackages = ["cmd/tg"];
 
   nativeBuildInputs = [installShellFiles];
-  nativeCheckInputs = [git];
+  nativeCheckInputs = [git openssh];
   doCheck = true;
 
   checkPhase = ''
