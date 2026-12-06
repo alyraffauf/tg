@@ -3,9 +3,14 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/alyraffauf/tg/internal/app"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 )
 
@@ -81,3 +86,100 @@ var errWrite = errors.New("write failed")
 type errorWriter struct{}
 
 func (errorWriter) Write([]byte) (int, error) { return 0, errWrite }
+
+func TestRenderJSONTTYHighlightsWithoutAlteringPayload(t *testing.T) {
+	origTerm := isTerminal
+	t.Cleanup(func() { isTerminal = origTerm })
+
+	payload := map[string]any{
+		"rkey":     "4875",
+		"title":    `quote "escaped" and slash \ and unicode 日本語`,
+		"count":    -42.5e2,
+		"open":     true,
+		"draft":    false,
+		"archived": nil,
+		"labels":   []string{"area:knot", "good-first-issue"},
+	}
+
+	isTerminal = func(io.Writer) bool { return false }
+	var piped bytes.Buffer
+	if err := renderJSON(&piped, payload); err != nil {
+		t.Fatalf("piped renderJSON() error = %v", err)
+	}
+	if strings.Contains(piped.String(), "\x1b[") {
+		t.Fatalf("piped JSON contained ANSI escapes: %q", piped.String())
+	}
+
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+	isTerminal = func(io.Writer) bool { return true }
+	var tty bytes.Buffer
+	if err := renderJSON(&tty, payload); err != nil {
+		t.Fatalf("tty renderJSON() error = %v", err)
+	}
+	if !strings.Contains(tty.String(), "\x1b[") {
+		t.Fatalf("tty JSON had no ANSI highlighting: %q", tty.String())
+	}
+	if stripped := ansi.Strip(tty.String()); stripped != piped.String() {
+		t.Fatalf("stripped tty JSON differs from piped JSON:\ngot:\n%s\nwant:\n%s", stripped, piped.String())
+	}
+
+	t.Setenv("NO_COLOR", "1")
+	var noColor bytes.Buffer
+	if err := renderJSON(&noColor, payload); err != nil {
+		t.Fatalf("NO_COLOR renderJSON() error = %v", err)
+	}
+	if noColor.String() != piped.String() {
+		t.Fatalf("NO_COLOR JSON differed from plain JSON:\ngot:\n%q\nwant:\n%q", noColor.String(), piped.String())
+	}
+}
+
+func TestRenderJSONPropagatesTTYWriteFailure(t *testing.T) {
+	origTerm := isTerminal
+	t.Cleanup(func() { isTerminal = origTerm })
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+	isTerminal = func(io.Writer) bool { return true }
+
+	if err := renderJSON(errorWriter{}, map[string]string{"key": "value"}); !errors.Is(err, errWrite) {
+		t.Fatalf("renderJSON() error = %v, want %v", err, errWrite)
+	}
+}
+
+func TestRenderJSONSkipsBackgroundProbe(t *testing.T) {
+	origTerm := isTerminal
+	origProbe := hasDarkBackground
+	origProfile := detectColorProfile
+	t.Cleanup(func() {
+		isTerminal = origTerm
+		hasDarkBackground = origProbe
+		detectColorProfile = origProfile
+		resetTerminalCaches()
+	})
+	resetTerminalCaches()
+
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("COLORFGBG", "")
+
+	tmpFile, err := os.CreateTemp(t.TempDir(), "json-tty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tmpFile.Close() })
+
+	isTerminal = func(w io.Writer) bool { return w == tmpFile || w == os.Stdin }
+	detectColorProfile = func(*os.File) colorprofile.Profile { return colorprofile.TrueColor }
+	probes := 0
+	hasDarkBackground = func(_, _ *os.File) bool {
+		probes++
+		return true
+	}
+
+	if err := renderJSON(tmpFile, map[string]string{"ok": "yes"}); err != nil {
+		t.Fatalf("renderJSON() error = %v", err)
+	}
+	if probes != 0 {
+		t.Fatalf("renderJSON triggered %d background probes, want 0", probes)
+	}
+}

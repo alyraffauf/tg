@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 
@@ -46,9 +45,7 @@ func renderRecordWarnings(writer io.Writer, warnings []app.RecordWarning) {
 // human-readable renderer.
 func output[T any](cmd *cobra.Command, data T, human func(T)) error {
 	if jsonOutput, _ := cmd.Flags().GetBool("json"); jsonOutput {
-		enc := json.NewEncoder(cmd.OutOrStdout())
-		enc.SetIndent("", "  ")
-		return enc.Encode(data)
+		return renderJSON(cmd.OutOrStdout(), data)
 	}
 	if result, ok := any(data).(interface{ MutationWarnings() []string }); ok {
 		renderWarnings(cmd.ErrOrStderr(), result.MutationWarnings())
