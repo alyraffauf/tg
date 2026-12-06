@@ -10,7 +10,7 @@ buildGoModule {
   version = "dev";
   src = ../.;
   proxyVendor = true;
-  vendorHash = "sha256-bS9vhT8XN+Jb0xye3P1SME10wA7V9tkSXLp0dkH9byQ=";
+  vendorHash = "sha256-3kFxFMgsyLYpMZjM6NZvmmEh2CEqkOtFQz2eSDOj94g=";
   subPackages = ["cmd/tg"];
 
   nativeBuildInputs = [installShellFiles];
