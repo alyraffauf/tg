@@ -1,12 +1,20 @@
-# tg
+<div align="center">
+    <h1>tg</h1>
+    <p>A command-line client for <a href="https://tangled.org">Tangled</a>, the git forge built on atproto.</p>
+</div>
 
-`tg` is a command-line client for [Tangled](https://tangled.org), the git forge built on atproto. It is an analogue to the GitHub CLI (`gh`), using Bobbin for reads and authenticated PDS/knot writes.
+`tg` is an analogue to the GitHub CLI (`gh`). It reads from the Bobbin appview and writes through authenticated PDS records and Knot RPCs.
 
-![tg terminal demo](assets/demo.gif)
+- **Issues and pull requests.** List, filter by label, view, comment on, check out, and merge tickets and pull requests with ruled tables, label badges, and rendered Markdown.
+- **Repositories and pipelines.** Clone by `handle/repo` or repository DID, manage forks, labels, strings, and SSH keys, and inspect Spindle pipeline runs and logs.
+- **Structured output.** Pass `--json` for highlighted terminal JSON (or plain JSON when piped) and `--markdown` for raw GitHub-flavored Markdown on any command.
+- **Agent integration.** Expose Tangled tools to coding agents through the [tgmcp](mcp/README.md) MCP server or the included [agent skill](SKILL.md).
 
-## Installation
+![A tg terminal session listing and viewing labeled issues on tangled.org/core, browsing and inspecting pull requests, searching repositories across Knots, and checking Spindle pipeline status.](assets/demo.gif)
 
-### Homebrew (stable, recommended, macOS+Linux)
+## Install
+
+### Homebrew (stable, recommended, macOS and Linux)
 
 ```bash
 brew tap alyraffauf/tap
@@ -14,7 +22,7 @@ brew trust alyraffauf/tap
 brew install alyraffauf/tap/tg
 ```
 
-### With Nix (latest dev release)
+### Nix (latest dev release)
 
 ```bash
 nix profile add github:alyraffauf/tg
@@ -45,21 +53,20 @@ tg pr create --title "Add feature" --base main
 tg pr merge <rkey>
 ```
 
-`tg` auto-detects the repository from Git remotes when run inside a cloned Tangled repo, checking `origin` first. It recognizes remotes that identify a repository by `handle/repo` or by repository DID. Hosted Tangled remotes support SSH, Git, HTTP, and HTTPS URLs. Custom Knot remotes support SSH and HTTPS URLs. `tg` verifies a custom Knot against the repository record before it accepts the remote.
+Inside a cloned Tangled repository, `tg` detects the target from Git remotes, checking `origin` first. It recognizes remotes that identify a repository by `handle/repo` or by repository DID. Hosted Tangled remotes support SSH, Git, HTTP, and HTTPS URLs. Custom Knot remotes support SSH and HTTPS URLs, and `tg` verifies a custom Knot against the repository record before accepting it.
 
-When a repository record contains a repository DID, `tg` uses the DID in new Git remotes. Automatically selected Knots use the `tangled.org` proxy. An explicitly configured Knot uses a direct remote and the configured SSH port. These remotes remain valid after handle changes, repository renames, and transfers. If `tg` cannot resolve the repository record for an SSH clone, it creates a `handle/repo` remote and prints the resolution error as a warning.
+When a repository record contains a repository DID, `tg` writes that DID into new Git remotes. Automatically selected Knots use the `tangled.org` proxy. An explicitly configured Knot uses a direct remote and its configured SSH port. DID remotes stay valid after handle changes, repository renames, and transfers. If `tg` cannot resolve the repository record for an SSH clone, it creates a `handle/repo` remote and prints the resolution error as a warning.
 
 ## MCP server
 
-The [tgmcp package](mcp/README.md) exposes Tangled tools to MCP clients.
-Run it from this checkout with `nix run .#tgmcp`. It uses tg from the same checkout.
+The [tgmcp package](mcp/README.md) exposes Tangled tools to MCP clients. Run it from this checkout with `nix run .#tgmcp`, which uses `tg` from the same checkout.
 
 ## Documentation
 
-- [Agent skill](SKILL.md) for using tg with a coding agent
-- Command reference — `tg <command> --help`, the man pages installed by the Nix package (`man tg`, `man tg-issue-list`, ...), or the [website](https://tgcli.wisp.place/reference/commands/tg/)
-- [Authentication](https://tgcli.wisp.place/cookbooks/authentication/) — OAuth and app-password login, multiple accounts, keyring token storage
-- [Configuration](https://tgcli.wisp.place/cookbooks/configuration/) — config file, environment variables, and flags
+- [Agent skill](SKILL.md) for using `tg` with a coding agent
+- [Command reference](https://tgcli.wisp.place/reference/commands/tg/), also available via `tg <command> --help` and the man pages installed by the Nix package (`man tg`, `man tg-issue-list`)
+- [Authentication](https://tgcli.wisp.place/cookbooks/authentication/) covering OAuth and app-password login, multiple accounts, and keyring token storage
+- [Configuration](https://tgcli.wisp.place/cookbooks/configuration/) covering the config file, environment variables, and flags
 
 ## Contributing
 
