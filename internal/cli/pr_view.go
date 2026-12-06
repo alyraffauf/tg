@@ -27,22 +27,36 @@ Without --repo, tg uses the origin remote in the current directory.`,
 				return err
 			}
 			return output(cmd, view, func(view *app.ViewResult) {
-				fields := []detailField{
-					{"Title", view.Title},
-					{"Status", formatDetailState(cmd.OutOrStdout(), view.State)},
-					{"Author", view.Author.Handle},
-					{"Created", localTimestamp(view.CreatedAt)},
-					{"Branch", view.SourceBranch + " → " + view.TargetBranch},
-				}
+				out := cmd.OutOrStdout()
+				branch := view.SourceBranch + " → " + view.TargetBranch
 				round := fmt.Sprintf("%d", view.RoundCount)
 				if view.Head != "" {
 					round += fmt.Sprintf(" (head %.7s)", view.Head)
 				}
-				fields = append(fields, detailField{"Round", round})
-				if labels := labelNames(view.Labels); labels != "" {
-					fields = append(fields, detailField{"Labels", labels})
+				plainFields := []detailField{
+					{"Title", view.Title},
+					{"Status", view.State},
+					{"Author", view.Author.Handle},
+					{"Created", localTimestamp(view.CreatedAt)},
+					{"Branch", branch},
+					{"Round", round},
 				}
-				renderDetail(cmd.OutOrStdout(), fields, view.Body)
+				if labels := labelNames(view.Labels); labels != "" {
+					plainFields = append(plainFields, detailField{"Labels", labels})
+				}
+				renderDetailDocument(out, detailDocument{
+					title:      view.Title,
+					identifier: "#" + view.Rkey,
+					state:      view.State,
+					meta:       []string{view.Author.Handle, localTimestamp(view.CreatedAt)},
+					fields: []detailField{
+						{"Branch", branch},
+						{"Round", round},
+					},
+					labels:      view.Labels,
+					body:        view.Body,
+					plainFields: plainFields,
+				})
 			})
 		},
 	}

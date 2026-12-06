@@ -26,16 +26,25 @@ Without --repo, tg uses the origin remote in the current directory.`,
 				return err
 			}
 			return output(cmd, view, func(view *app.ViewResult) {
-				fields := []detailField{
+				out := cmd.OutOrStdout()
+				plainFields := []detailField{
 					{"Title", view.Title},
-					{"Status", formatDetailState(cmd.OutOrStdout(), view.State)},
+					{"Status", view.State},
 					{"Author", view.Author.Handle},
 					{"Created", localTimestamp(view.CreatedAt)},
 				}
 				if labels := labelNames(view.Labels); labels != "" {
-					fields = append(fields, detailField{"Labels", labels})
+					plainFields = append(plainFields, detailField{"Labels", labels})
 				}
-				renderDetail(cmd.OutOrStdout(), fields, view.Body)
+				renderDetailDocument(out, detailDocument{
+					title:       view.Title,
+					identifier:  "#" + view.Rkey,
+					state:       view.State,
+					meta:        []string{view.Author.Handle, localTimestamp(view.CreatedAt)},
+					labels:      view.Labels,
+					body:        view.Body,
+					plainFields: plainFields,
+				})
 			})
 		},
 	}

@@ -37,16 +37,28 @@ Without --repo, tg uses the origin remote in the current directory.`,
 }
 
 func renderPipelineDetail(writer io.Writer, pipeline *app.Pipeline) {
-	fields := []detailField{
+	trigger := pipelineTrigger(pipeline.Trigger)
+	created := localTimestamp(pipeline.CreatedAt)
+	plainFields := []detailField{
 		{"ID", pipeline.ID},
 		{"Commit", pipeline.Commit},
-		{"Trigger", pipelineTrigger(pipeline.Trigger)},
-		{"Created", localTimestamp(pipeline.CreatedAt)},
+		{"Trigger", trigger},
+		{"Created", created},
+	}
+	fields := []detailField{
+		{"Commit", pipeline.Commit},
+		{"Trigger", trigger},
 	}
 	if pipeline.SourceRepo != "" {
+		plainFields = append(plainFields, detailField{"Source Repo", pipeline.SourceRepo})
 		fields = append(fields, detailField{"Source Repo", pipeline.SourceRepo})
 	}
-	renderDetail(writer, fields, "")
+	renderDetailDocument(writer, detailDocument{
+		title:       "Pipeline " + pipeline.ID,
+		meta:        []string{pipelineStatusSummary(writer, pipeline.Workflows), created},
+		fields:      fields,
+		plainFields: plainFields,
+	})
 
 	renderPipelineWorkflows(writer, pipeline.Workflows)
 }

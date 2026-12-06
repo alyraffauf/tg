@@ -28,16 +28,23 @@ Without a handle, tg uses your account.`,
 				return err
 			}
 			return output(cmd, result, func(view *app.StringViewResult) {
-				fields := []detailField{
+				out := cmd.OutOrStdout()
+				plainFields := []detailField{
 					{"Filename", view.Filename},
 					{"Author", view.Author.Handle},
 					{"Created", localTimestamp(view.CreatedAt)},
 				}
 				if view.Description != "" {
-					fields = append(fields, detailField{"Description", view.Description})
+					plainFields = append(plainFields, detailField{"Description", view.Description})
 				}
-				renderDetail(cmd.OutOrStdout(), fields, "")
-				fmt.Fprintf(cmd.OutOrStdout(), "\n%s\n", view.Contents)
+				renderDetailDocument(out, detailDocument{
+					title:       view.Filename,
+					identifier:  view.Rkey,
+					subtitle:    view.Description,
+					meta:        []string{view.Author.Handle, localTimestamp(view.CreatedAt)},
+					plainFields: plainFields,
+				})
+				fmt.Fprintf(out, "\n%s\n", view.Contents)
 			})
 		},
 	}

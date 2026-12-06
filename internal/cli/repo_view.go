@@ -26,33 +26,51 @@ func newRepoViewCommand(service *app.Service) *cobra.Command {
 			if status, err := service.PipelineStatus(ctx, target); err == nil {
 				item.Pipeline = status.Pipeline
 			} else {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: pipeline status unavailable: %v\n", err)
+				renderWarning(cmd.ErrOrStderr(), fmt.Sprintf("pipeline status unavailable: %v", err))
 			}
 			return output(cmd, item, func(item *app.RepoItem) {
-				fields := []detailField{
+				out := cmd.OutOrStdout()
+				plainFields := []detailField{
 					{"Name", item.Name},
 					{"Description", item.Description},
 					{"URI", item.URI},
 					{"Knot", item.Knot},
 					{"Created", localTimestamp(item.CreatedAt)},
 				}
+				fields := []detailField{
+					{"Knot", item.Knot},
+					{"URI", item.URI},
+					{"Created", localTimestamp(item.CreatedAt)},
+				}
 				if item.Private {
+					plainFields = append(plainFields, detailField{"Visibility", "private"})
 					fields = append(fields, detailField{"Visibility", "private"})
 				}
 				if labels := labelNames(item.Labels); labels != "" {
-					fields = append(fields, detailField{"Labels", labels})
+					plainFields = append(plainFields, detailField{"Labels", labels})
 				}
 				if item.RepoDid != "" {
+					plainFields = append(plainFields, detailField{"Repo DID", item.RepoDid})
 					fields = append(fields, detailField{"Repo DID", item.RepoDid})
 				}
 				if item.Pipeline != nil {
-					fields = append(fields, detailField{"Pipeline", pipelineStatusSummary(cmd.OutOrStdout(), item.Pipeline.Workflows)})
+					summary := pipelineStatusSummary(out, item.Pipeline.Workflows)
+					plainFields = append(plainFields, detailField{"Pipeline", summary})
+					fields = append(fields, detailField{"Pipeline", summary})
 				}
 				readme, err := service.RepoReadme(ctx, target)
 				if err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: readme unavailable: %v\n", err)
+					renderWarning(cmd.ErrOrStderr(), fmt.Sprintf("readme unavailable: %v", err))
 				}
-				renderDetail(cmd.OutOrStdout(), fields, readme)
+				renderDetailDocument(out, detailDocument{
+					title:       item.Name,
+					identifier:  item.Author,
+					subtitle:    item.Description,
+					fields:      fields,
+					labels:      item.Labels,
+					body:        readme,
+					plainFields: plainFields,
+				})
 			})
 		},
 	}
