@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"io"
+
 	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
 )
@@ -32,7 +34,11 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.ItemListResult) {
+			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.ItemListResult) error {
+				err := renderItemListMarkdown(w, result.Items, columns, "No pull requests found.")
+				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				return err
+			}, func(result *app.ItemListResult) {
 				renderListWithColumns(cmd.OutOrStdout(), result.Items, columns, "No pull requests found.")
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})

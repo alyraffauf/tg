@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
@@ -28,7 +29,13 @@ func newRepoViewCommand(service *app.Service) *cobra.Command {
 			} else {
 				renderWarning(cmd.ErrOrStderr(), fmt.Sprintf("pipeline status unavailable: %v", err))
 			}
-			return output(cmd, item, func(item *app.RepoItem) {
+			return outputWithMarkdown(cmd, item, func(w io.Writer, item *app.RepoItem) error {
+				readme, err := service.RepoReadme(ctx, target)
+				if err != nil {
+					renderWarning(cmd.ErrOrStderr(), fmt.Sprintf("readme unavailable: %v", err))
+				}
+				return renderRepoViewMarkdown(w, item, readme)
+			}, func(item *app.RepoItem) {
 				out := cmd.OutOrStdout()
 				plainFields := []detailField{
 					{"Name", item.Name},

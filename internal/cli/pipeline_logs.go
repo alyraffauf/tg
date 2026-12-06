@@ -10,6 +10,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/alyraffauf/tg/internal/app"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 )
 
@@ -52,16 +53,23 @@ remote in the current directory. Use --workflow to select workflows.`,
 				pipelineID = status.Pipeline.ID
 			}
 			jsonOutput, _ := cmd.Flags().GetBool("json")
+			markdownOutput, _ := cmd.Flags().GetBool("markdown")
+			if jsonOutput && markdownOutput {
+				return errConflictingOutputFormats
+			}
 			out := cmd.OutOrStdout()
 			errOut := cmd.ErrOrStderr()
 			var stdoutColor, stderrColor bool
-			if !jsonOutput {
+			if !jsonOutput && !markdownOutput {
 				stdoutColor = detectJSONTerminalCaps(out).colorEnabled
 				stderrColor = detectJSONTerminalCaps(errOut).colorEnabled
 			}
 			return service.PipelineLogs(cmd.Context(), target, pipelineID, workflows, func(event app.PipelineLogEvent) error {
 				if jsonOutput {
 					return json.NewEncoder(out).Encode(event)
+				}
+				if markdownOutput {
+					return renderPipelineLogEventMarkdown(out, errOut, event)
 				}
 				return renderPipelineLogEventStreams(out, errOut, event, stdoutColor, stderrColor)
 			})
@@ -87,6 +95,39 @@ func renderPipelineLogEventStreams(stdout, stderr io.Writer, event app.PipelineL
 			return writeLogLines(stdout, event.Data, stdoutColor)
 		}
 		return writeLogLines(stderr, event.Data, stderrColor)
+	}
+	return nil
+}
+
+func renderPipelineLogEventMarkdown(stdout, stderr io.Writer, event app.PipelineLogEvent) error {
+	switch {
+	case event.Control != nil:
+		if event.Control.Status == "start" {
+			if _, err := fmt.Fprintf(stdout, "\n### %s: %s\n", markdownCode(event.Control.Workflow), escapeMarkdownInline(event.Control.Content)); err != nil {
+				return err
+			}
+			if event.Control.Command != nil {
+				if _, err := fmt.Fprintf(stdout, "\n%s", markdownCodeBlock("sh", *event.Control.Command)); err != nil {
+					return err
+				}
+			}
+		}
+	case event.Data != nil:
+		target := stderr
+		if event.Data.Stream == "stdout" {
+			target = stdout
+		}
+		content := strings.TrimRight(ansi.Strip(event.Data.Content), "\n")
+		if content == "" {
+			return nil
+		}
+		lines := strings.Split(content, "\n")
+		var prefixed strings.Builder
+		for _, line := range lines {
+			fmt.Fprintf(&prefixed, "[%s] %s\n", event.Data.Workflow, line)
+		}
+		_, err := io.WriteString(target, markdownCodeBlock("", prefixed.String()))
+		return err
 	}
 	return nil
 }

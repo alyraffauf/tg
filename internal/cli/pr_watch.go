@@ -58,6 +58,10 @@ Without --repo, tg uses the origin remote in the current directory.`,
 				})
 			}
 			jsonOutput, _ := cmd.Flags().GetBool("json")
+			markdownOutput, _ := cmd.Flags().GetBool("markdown")
+			if jsonOutput && markdownOutput {
+				return errConflictingOutputFormats
+			}
 			encoder := json.NewEncoder(cmd.OutOrStdout())
 			for {
 				result, err := service.WatchPullBatch(cmd.Context(), input)
@@ -65,11 +69,16 @@ Without --repo, tg uses the origin remote in the current directory.`,
 					return err
 				}
 				for _, event := range result.Events {
-					if jsonOutput {
+					switch {
+					case jsonOutput:
 						if err := encoder.Encode(event); err != nil {
 							return err
 						}
-					} else {
+					case markdownOutput:
+						if _, err := fmt.Fprintf(cmd.OutOrStdout(), "- %s **%s** (%s) %s\n", markdownCode(event.ObservedAt), event.Type, markdownCode(event.Source), markdownCode(string(event.Data))); err != nil {
+							return err
+						}
+					default:
 						if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s %s\n", event.ObservedAt, event.Type, event.Source, event.Data); err != nil {
 							return err
 						}

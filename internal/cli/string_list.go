@@ -25,7 +25,11 @@ Without a handle, tg lists strings on your account.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.StringListResult) {
+			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.StringListResult) error {
+				err := renderStringListMarkdown(w, result.Items)
+				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				return err
+			}, func(result *app.StringListResult) {
 				renderStringList(cmd.OutOrStdout(), result.Items)
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})

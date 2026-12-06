@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/alyraffauf/tg/internal/app"
@@ -35,7 +36,7 @@ func newRepoForkCommand(service repoForkService) *cobra.Command {
 			// A failed fork can leave a repository behind; report it before the error.
 			if result != nil {
 				if outputErr := output(cmd, result, func(fork *app.RepoForkResult) { renderRepoFork(cmd, source, fork) }); outputErr != nil {
-					return outputErr
+					return errors.Join(err, outputErr)
 				}
 			}
 			return err

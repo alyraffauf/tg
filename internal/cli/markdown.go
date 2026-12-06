@@ -1,0 +1,857 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/alyraffauf/tg/internal/app"
+	"github.com/spf13/cobra"
+)
+
+// outputWithMarkdown dispatches JSON, raw Markdown, or human output. Use it
+// when Markdown needs command-specific context beyond data itself.
+func outputWithMarkdown[T any](cmd *cobra.Command, data T, markdown func(io.Writer, T) error, human func(T)) error {
+	jsonOutput, _ := cmd.Flags().GetBool("json")
+	markdownOutput, _ := cmd.Flags().GetBool("markdown")
+	if jsonOutput && markdownOutput {
+		return errConflictingOutputFormats
+	}
+	if jsonOutput {
+		return renderJSON(cmd.OutOrStdout(), data)
+	}
+	if result, ok := any(data).(interface{ MutationWarnings() []string }); ok {
+		renderWarnings(cmd.ErrOrStderr(), result.MutationWarnings())
+	}
+	if markdownOutput {
+		if markdown != nil {
+			return markdown(cmd.OutOrStdout(), data)
+		}
+		return renderMarkdownValue(cmd.OutOrStdout(), data)
+	}
+	human(data)
+	return nil
+}
+
+func renderMarkdownValue(writer io.Writer, data any) error {
+	switch v := data.(type) {
+	case *app.ViewResult:
+		return renderTicketViewMarkdown(writer, v)
+	case []app.Pipeline:
+		return renderPipelineListMarkdown(writer, v)
+	case *app.Pipeline:
+		return renderPipelineViewMarkdown(writer, v)
+	case *app.StringViewResult:
+		return renderStringViewMarkdown(writer, v)
+	case []app.AuthAccountResult:
+		return renderAuthListMarkdown(writer, v)
+	case *app.AuthAccountResult:
+		return renderMarkdownFields(writer, "Active account changed", []detailField{
+			{"Account", escapeMarkdownInline(v.Handle)},
+			{"DID", markdownCode(v.DID)},
+			{"Method", escapeMarkdownInline(v.Method)},
+		})
+	case *app.AuthStatusResult:
+		return renderAuthStatusMarkdown(writer, v)
+	case *app.AuthLogoutResult:
+		if v.WasLoggedIn {
+			_, err := io.WriteString(writer, "Logged out.\n")
+			return err
+		}
+		_, err := io.WriteString(writer, "Not logged in.\n")
+		return err
+	case app.AccessTokenResult:
+		_, err := io.WriteString(writer, markdownCode(v.Token)+"\n")
+		return err
+	case *app.AttestationListResult:
+		return renderAttestationListMarkdown(writer, v)
+	case *app.AttestationRetryResult:
+		return renderMarkdownFields(writer, "Attestations", []detailField{
+			{"Retried", strconv.Itoa(v.Retried)},
+			{"Pending", strconv.Itoa(v.Pending)},
+		})
+	case *app.PullWatchResult:
+		return renderPullWatchMarkdown(writer, v)
+	case app.PullDiffResult:
+		_, err := io.WriteString(writer, markdownCodeBlock("diff", v.Patch))
+		return err
+	case *app.CreatedRecordResult:
+		fields := []detailField{{"Rkey", markdownCode(v.Rkey)}}
+		if v.URI != "" {
+			fields = append(fields, detailField{"URI", markdownCode(v.URI)})
+		}
+		if v.CID != "" {
+			fields = append(fields, detailField{"CID", markdownCode(v.CID)})
+		}
+		return renderMarkdownFields(writer, "", fields)
+	case *app.UpdatedRecordResult:
+		return renderUpdatedRecordMarkdown(writer, *v)
+	case app.UpdatedRecordResult:
+		return renderUpdatedRecordMarkdown(writer, v)
+	case *app.DeletedRecordResult:
+		return renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.Rkey)}})
+	case *app.StateResult:
+		fields := []detailField{
+			{"Rkey", markdownCode(v.Rkey)},
+			{"State", escapeMarkdownInline(v.State)},
+		}
+		if v.URI != "" {
+			fields = append(fields, detailField{"URI", markdownCode(v.URI)})
+		}
+		return renderMarkdownFields(writer, "", fields)
+	case *app.MergePullResult:
+		return renderMarkdownFields(writer, "", []detailField{
+			{"Rkey", markdownCode(v.Rkey)},
+			{"Merged", strconv.FormatBool(v.Merged)},
+			{"Status Recorded", strconv.FormatBool(v.StatusRecorded)},
+		})
+	case *app.RepoCreateResult:
+		return renderRepoCreateMarkdown(writer, v)
+	case *app.RepoCloneResult:
+		return renderMarkdownFields(writer, "", []detailField{
+			{"Repository", escapeMarkdownInline(v.Handle + "/" + v.Repo)},
+			{"Destination", markdownCode(v.Destination)},
+		})
+	case *app.RepoEditResult:
+		fields := []detailField{{"URI", markdownCode(v.URI)}}
+		if v.Description != "" {
+			fields = append(fields, detailField{"Description", escapeMarkdownInline(v.Description)})
+		}
+		return renderMarkdownFields(writer, "", fields)
+	case *app.RepoDeleteResult:
+		return renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.URI)}})
+	case *app.RepoDefaultBranchResult:
+		return renderMarkdownFields(writer, "", []detailField{
+			{"URI", markdownCode(v.URI)},
+			{"Default Branch", markdownCode(v.Branch)},
+		})
+	case *app.RepoForkResult:
+		return renderRepoForkMarkdown(writer, v)
+	case *app.PRCreateResult:
+		return renderPRCreateMarkdown(writer, v)
+	case *app.PRCheckoutResult:
+		return renderMarkdownFields(writer, "", []detailField{
+			{"Rkey", markdownCode(v.Rkey)},
+			{"Branch", markdownCode(v.Branch)},
+		})
+	case *app.SSHKeyAddResult:
+		return renderMarkdownFields(writer, "", []detailField{
+			{"Name", escapeMarkdownInline(v.Name)},
+			{"URI", markdownCode(v.URI)},
+		})
+	case *app.PipelineCancelResult:
+		fields := []detailField{
+			{"Pipeline", markdownCode(v.Pipeline)},
+			{"Cancellation Requested", strconv.FormatBool(v.CancellationRequested)},
+		}
+		if len(v.Workflows) > 0 {
+			fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(v.Workflows)})
+		}
+		return renderMarkdownFields(writer, "", fields)
+	case *app.PipelineTriggerResult:
+		fields := []detailField{{"Commit", markdownCode(v.Commit)}}
+		if v.Pipeline != "" {
+			fields = append(fields, detailField{"Pipeline", markdownCode(v.Pipeline)})
+		}
+		if len(v.Pipelines) > 0 {
+			fields = append(fields, detailField{"Pipelines", joinMarkdownCodeList(v.Pipelines)})
+		}
+		if len(v.Workflows) > 0 {
+			fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(v.Workflows)})
+		}
+		if v.Message != "" {
+			fields = append(fields, detailField{"Message", escapeMarkdownInline(v.Message)})
+		}
+		return renderMarkdownFields(writer, "", fields)
+	case *app.PipelineApproveResult:
+		return renderMarkdownFields(writer, "", []detailField{
+			{"Pipeline", markdownCode(v.Pipeline)},
+			{"Approval Requested", strconv.FormatBool(v.ApprovalRequested)},
+		})
+	case *app.PipelineRetryResult:
+		fields := []detailField{
+			{"Pipeline", markdownCode(v.Pipeline)},
+			{"Original Pipeline", markdownCode(v.OriginalPipeline)},
+		}
+		if len(v.Workflows) > 0 {
+			fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(v.Workflows)})
+		}
+		return renderMarkdownFields(writer, "", fields)
+	default:
+		_, err := fmt.Fprintf(writer, "%v\n", data)
+		return err
+	}
+}
+
+func renderRepoCreateMarkdown(writer io.Writer, repo *app.RepoCreateResult) error {
+	fields := []detailField{
+		{"Repository", escapeMarkdownInline(repo.Handle + "/" + repo.Name)},
+		{"Knot", markdownCode(repo.Knot)},
+	}
+	if repo.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(repo.URI)})
+	}
+	if repo.RepoDID != "" {
+		fields = append(fields, detailField{"Repo DID", markdownCode(repo.RepoDID)})
+	}
+	if repo.Private {
+		fields = append(fields, detailField{"Visibility", "private"})
+	}
+	if repo.DefaultBranch != "" {
+		fields = append(fields, detailField{"Default Branch", markdownCode(repo.DefaultBranch)})
+	}
+	if !repo.Declared && repo.RepoDID != "" {
+		fields = append(fields, detailField{"Declared", "false"})
+		if repo.Private {
+			fields = append(fields, detailField{"Note", fmt.Sprintf("Could not confirm setup for private repository %s/%s; check repository DID %s before retrying.", escapeMarkdownInline(repo.Handle), escapeMarkdownInline(repo.Name), markdownCode(repo.RepoDID))})
+		} else {
+			fields = append(fields, detailField{"Note", fmt.Sprintf("Repository %s has no confirmed owner declaration; inspect it before retrying.", markdownCode(repo.RepoDID))})
+		}
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderRepoForkMarkdown(writer io.Writer, fork *app.RepoForkResult) error {
+	fields := []detailField{
+		{"Repository", escapeMarkdownInline(fork.Handle + "/" + fork.Name)},
+		{"Knot", markdownCode(fork.Knot)},
+	}
+	if fork.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(fork.URI)})
+	}
+	if fork.RepoDID != "" {
+		fields = append(fields, detailField{"Repo DID", markdownCode(fork.RepoDID)})
+	}
+	if fork.Private {
+		fields = append(fields, detailField{"Visibility", "private"})
+	}
+	if fork.ImportStatus != "" {
+		fields = append(fields, detailField{"Import Status", escapeMarkdownInline(fork.ImportStatus)})
+	}
+	if !fork.Declared && fork.RepoDID != "" {
+		fields = append(fields, detailField{"Declared", "false"})
+		if fork.Private {
+			fields = append(fields, detailField{"Note", fmt.Sprintf("Could not confirm setup for private repository %s/%s; check repository DID %s before retrying.", escapeMarkdownInline(fork.Handle), escapeMarkdownInline(fork.Name), markdownCode(fork.RepoDID))})
+		} else {
+			fields = append(fields, detailField{"Note", fmt.Sprintf("Repository %s has no confirmed owner declaration; inspect it before retrying.", markdownCode(fork.RepoDID))})
+		}
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderPRCreateMarkdown(writer io.Writer, created *app.PRCreateResult) error {
+	fields := []detailField{
+		{"Title", escapeMarkdownInline(created.Title)},
+		{"URI", markdownCode(created.URI)},
+		{"Patch Status", escapeMarkdownInline(created.PatchStatus)},
+	}
+	if created.Base != "" || created.Head != "" {
+		fields = append(fields, detailField{"Commits", markdownCode(created.Base) + " .. " + markdownCode(created.Head)})
+	}
+	switch created.PatchStatus {
+	case app.PatchRejected:
+		fields = append(fields, detailField{"Note", fmt.Sprintf("Created ticket %s, but its patch was rejected; remove or reuse the ticket before retrying.", markdownCode(created.URI))})
+	case app.PatchUnknown:
+		fields = append(fields, detailField{"Note", fmt.Sprintf("Created ticket %s, but could not confirm whether its patch was saved; inspect it before retrying.", markdownCode(created.URI))})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderUpdatedRecordMarkdown(writer io.Writer, result app.UpdatedRecordResult) error {
+	fields := []detailField{{"Rkey", markdownCode(result.Rkey)}}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	if result.CID != "" {
+		fields = append(fields, detailField{"CID", markdownCode(result.CID)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderItemListMarkdown(writer io.Writer, items []app.Item, columns []listColumn, emptyMessage string) error {
+	if len(items) == 0 {
+		_, err := fmt.Fprintf(writer, "_%s_\n", emptyMessage)
+		return err
+	}
+	if len(columns) == 0 {
+		columns = defaultPipedListColumns
+	}
+	header := make([]string, len(columns))
+	for i, column := range columns {
+		header[i] = column.markdownHeader()
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		row := make([]string, len(columns))
+		for i, column := range columns {
+			row[i] = column.markdownTableCell(item)
+		}
+		rows = append(rows, row)
+	}
+	return renderMarkdownRawTable(writer, header, rows)
+}
+
+func (column listColumn) markdownHeader() string {
+	switch column {
+	case columnRkey:
+		return "Rkey"
+	case columnState:
+		return "State"
+	case columnTitle:
+		return "Title"
+	case columnAuthor:
+		return "Author"
+	case columnUpdated:
+		return "Updated"
+	case columnCreated:
+		return "Created"
+	case columnLabels:
+		return "Labels"
+	case columnComments:
+		return "Comments"
+	case columnBranch:
+		return "Branch"
+	default:
+		return string(column)
+	}
+}
+
+func (column listColumn) markdownTableCell(item app.Item) string {
+	switch column {
+	case columnRkey:
+		return markdownCodeTableCell(item.Rkey)
+	case columnLabels:
+		return markdownLabelTableCell(item.Labels)
+	case columnBranch:
+		return markdownBranchTableCell(item.SourceBranch, item.TargetBranch)
+	default:
+		return escapeMarkdownTableProse(column.plainValue(item))
+	}
+}
+
+func markdownBranchInline(sourceBranch, targetBranch string) string {
+	switch {
+	case sourceBranch != "" && targetBranch != "":
+		return markdownCode(sourceBranch) + " -> " + markdownCode(targetBranch)
+	case sourceBranch != "":
+		return markdownCode(sourceBranch)
+	case targetBranch != "":
+		return markdownCode(targetBranch)
+	default:
+		return ""
+	}
+}
+
+func markdownBranchTableCell(sourceBranch, targetBranch string) string {
+	switch {
+	case sourceBranch != "" && targetBranch != "":
+		return markdownCodeTableCell(sourceBranch) + " -> " + markdownCodeTableCell(targetBranch)
+	case sourceBranch != "":
+		return markdownCodeTableCell(sourceBranch)
+	case targetBranch != "":
+		return markdownCodeTableCell(targetBranch)
+	default:
+		return ""
+	}
+}
+
+func renderTicketViewMarkdown(writer io.Writer, view *app.ViewResult) error {
+	var out strings.Builder
+	title := strings.TrimSpace(escapeMarkdownInline(view.Title))
+	switch {
+	case title != "" && view.Rkey != "":
+		fmt.Fprintf(&out, "# %s (%s)\n\n", title, markdownCode("#"+view.Rkey))
+	case title != "":
+		fmt.Fprintf(&out, "# %s\n\n", title)
+	case view.Rkey != "":
+		fmt.Fprintf(&out, "# %s\n\n", markdownCode("#"+view.Rkey))
+	}
+
+	fields := []detailField{
+		{"Status", escapeMarkdownInline(view.State)},
+		{"Author", escapeMarkdownInline(view.Author.Handle)},
+		{"Created", escapeMarkdownInline(localTimestamp(view.CreatedAt))},
+	}
+	if branch := markdownBranchInline(view.SourceBranch, view.TargetBranch); branch != "" {
+		fields = append(fields, detailField{"Branch", branch})
+	}
+	if view.RoundCount > 0 || view.Head != "" {
+		round := strconv.Itoa(view.RoundCount)
+		if view.Head != "" {
+			round += fmt.Sprintf(" (head %s)", markdownCode(shortCommit(view.Head)))
+		}
+		fields = append(fields, detailField{"Round", round})
+	}
+	if len(view.Labels) > 0 {
+		fields = append(fields, detailField{"Labels", markdownLabelList(view.Labels)})
+	}
+	writeMarkdownBulletFields(&out, fields)
+
+	if view.Body != "" {
+		out.WriteByte('\n')
+		out.WriteString(view.Body)
+		if !strings.HasSuffix(view.Body, "\n") {
+			out.WriteByte('\n')
+		}
+	}
+	_, err := io.WriteString(writer, out.String())
+	return err
+}
+
+func renderRepoListMarkdown(writer io.Writer, items []app.RepoItem, includeStars bool) error {
+	if len(items) == 0 {
+		_, err := io.WriteString(writer, "_No repositories found._\n")
+		return err
+	}
+	header := []string{"Name", "Knot", "Description", "Created"}
+	if includeStars {
+		header[3] = "Stars"
+	}
+	rows := make([][]string, 0, len(items))
+	for _, repo := range items {
+		name := repo.Name
+		if includeStars && repo.Author != "" {
+			name = repo.Author + "/" + repo.Name
+		}
+		if repo.Private {
+			name += " (private)"
+		}
+		last := shortDate(repo.CreatedAt)
+		if includeStars {
+			last = strconv.FormatInt(repo.Stars, 10)
+		}
+		rows = append(rows, []string{
+			escapeMarkdownTableProse(name),
+			markdownCodeTableCell(repo.Knot),
+			escapeMarkdownTableProse(repo.Description),
+			escapeMarkdownTableProse(last),
+		})
+	}
+	return renderMarkdownRawTable(writer, header, rows)
+}
+
+func renderRepoViewMarkdown(writer io.Writer, item *app.RepoItem, readme string) error {
+	var out strings.Builder
+	heading := escapeMarkdownInline(item.Name)
+	if item.Author != "" {
+		heading = fmt.Sprintf("%s (%s)", heading, markdownCode(item.Author))
+	}
+	fmt.Fprintf(&out, "# %s\n\n", heading)
+	if item.Description != "" {
+		fmt.Fprintf(&out, "%s\n\n", escapeMarkdownInline(item.Description))
+	}
+
+	fields := []detailField{
+		{"Knot", markdownCode(item.Knot)},
+		{"URI", markdownCode(item.URI)},
+		{"Created", escapeMarkdownInline(localTimestamp(item.CreatedAt))},
+	}
+	if item.Private {
+		fields = append(fields, detailField{"Visibility", "private"})
+	}
+	if len(item.Labels) > 0 {
+		fields = append(fields, detailField{"Labels", markdownLabelList(item.Labels)})
+	}
+	if item.RepoDid != "" {
+		fields = append(fields, detailField{"Repo DID", markdownCode(item.RepoDid)})
+	}
+	if item.Pipeline != nil {
+		fields = append(fields, detailField{"Pipeline", escapeMarkdownInline(pipelineStatusSummaryWithTheme(uiTheme{}, item.Pipeline.Workflows))})
+	}
+	writeMarkdownBulletFields(&out, fields)
+
+	if readme != "" {
+		out.WriteByte('\n')
+		out.WriteString(readme)
+		if !strings.HasSuffix(readme, "\n") {
+			out.WriteByte('\n')
+		}
+	}
+	_, err := io.WriteString(writer, out.String())
+	return err
+}
+
+func renderPipelineListMarkdown(writer io.Writer, pipelines []app.Pipeline) error {
+	if len(pipelines) == 0 {
+		_, err := io.WriteString(writer, "_No pipelines found._\n")
+		return err
+	}
+	rows := make([][]string, 0, len(pipelines))
+	for _, pipeline := range pipelines {
+		rows = append(rows, []string{
+			markdownCodeTableCell(pipeline.ID),
+			markdownCodeTableCell(shortCommit(pipeline.Commit)),
+			escapeMarkdownTableProse(pipelineTrigger(pipeline.Trigger)),
+			escapeMarkdownTableProse(pipelineStatusSummaryWithTheme(uiTheme{}, pipeline.Workflows)),
+			escapeMarkdownTableProse(shortDate(pipeline.CreatedAt)),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"ID", "Commit", "Trigger", "Status", "Created"}, rows)
+}
+
+func renderPipelineViewMarkdown(writer io.Writer, pipeline *app.Pipeline) error {
+	var out strings.Builder
+	fmt.Fprintf(&out, "# Pipeline %s\n\n", markdownCode(pipeline.ID))
+	fields := []detailField{
+		{"Commit", markdownCode(pipeline.Commit)},
+		{"Trigger", escapeMarkdownInline(pipelineTrigger(pipeline.Trigger))},
+		{"Status", escapeMarkdownInline(pipelineStatusSummaryWithTheme(uiTheme{}, pipeline.Workflows))},
+		{"Created", escapeMarkdownInline(localTimestamp(pipeline.CreatedAt))},
+	}
+	if pipeline.SourceRepo != "" {
+		fields = append(fields, detailField{"Source Repo", markdownCode(pipeline.SourceRepo)})
+	}
+	writeMarkdownBulletFields(&out, fields)
+	out.WriteByte('\n')
+
+	if len(pipeline.Workflows) == 0 {
+		out.WriteString("_No workflows found._\n")
+		_, err := io.WriteString(writer, out.String())
+		return err
+	}
+	rows := make([][]string, 0, len(pipeline.Workflows))
+	for _, workflow := range pipeline.Workflows {
+		rows = append(rows, []string{
+			markdownCodeTableCell(workflow.Name),
+			escapeMarkdownTableProse(workflowStatusLabel(workflow.Status)),
+			escapeMarkdownTableProse(localTimestamp(workflow.StartedAt)),
+			escapeMarkdownTableProse(localTimestamp(workflow.FinishedAt)),
+			escapeMarkdownTableProse(workflow.Error),
+		})
+	}
+	if _, err := io.WriteString(writer, out.String()); err != nil {
+		return err
+	}
+	return renderMarkdownRawTable(writer, []string{"Workflow", "Status", "Started", "Finished", "Error"}, rows)
+}
+
+func renderStringListMarkdown(writer io.Writer, items []app.StringItem) error {
+	if len(items) == 0 {
+		_, err := io.WriteString(writer, "_No strings found._\n")
+		return err
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, []string{
+			markdownCodeTableCell(item.Rkey),
+			markdownCodeTableCell(item.Filename),
+			escapeMarkdownTableProse(item.Description),
+			escapeMarkdownTableProse(shortDate(item.CreatedAt)),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Rkey", "Filename", "Description", "Created"}, rows)
+}
+
+func renderStringViewMarkdown(writer io.Writer, view *app.StringViewResult) error {
+	var out strings.Builder
+	heading := markdownCode(view.Filename)
+	if view.Rkey != "" {
+		heading += " (" + markdownCode(view.Rkey) + ")"
+	}
+	fmt.Fprintf(&out, "# %s\n\n", heading)
+	if view.Description != "" {
+		fmt.Fprintf(&out, "%s\n\n", escapeMarkdownInline(view.Description))
+	}
+	writeMarkdownBulletFields(&out, []detailField{
+		{"Author", escapeMarkdownInline(view.Author.Handle)},
+		{"Created", escapeMarkdownInline(localTimestamp(view.CreatedAt))},
+	})
+	out.WriteByte('\n')
+	out.WriteString(markdownCodeBlock(markdownFenceLang(view.Filename), view.Contents))
+	_, err := io.WriteString(writer, out.String())
+	return err
+}
+
+func renderSSHKeyListMarkdown(writer io.Writer, items []app.SSHKeyItem) error {
+	if len(items) == 0 {
+		_, err := io.WriteString(writer, "_No SSH keys found._\n")
+		return err
+	}
+	rows := make([][]string, 0, len(items))
+	for _, key := range items {
+		rows = append(rows, []string{
+			escapeMarkdownTableProse(key.Name),
+			markdownCodeTableCell(key.Key),
+			escapeMarkdownTableProse(shortDate(key.CreatedAt)),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Name", "Key", "Added"}, rows)
+}
+
+func renderAuthListMarkdown(writer io.Writer, items []app.AuthAccountResult) error {
+	if len(items) == 0 {
+		_, err := io.WriteString(writer, "_No accounts._\n")
+		return err
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		active := ""
+		if item.Active {
+			active = "✓"
+		}
+		rows = append(rows, []string{
+			active,
+			escapeMarkdownTableProse(item.Handle),
+			markdownCodeTableCell(item.DID),
+			escapeMarkdownTableProse(item.Method),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Active", "Handle", "DID", "Method"}, rows)
+}
+
+func renderAuthStatusMarkdown(writer io.Writer, result *app.AuthStatusResult) error {
+	if !result.Authenticated {
+		return renderMarkdownFields(writer, "Not logged in", []detailField{
+			{"Action", markdownCode("tg auth login <handle>")},
+		})
+	}
+	fields := make([]detailField, 0, 4)
+	if result.Handle != "" {
+		fields = append(fields, detailField{"Account", escapeMarkdownInline(result.Handle)})
+	}
+	if result.DID != "" {
+		fields = append(fields, detailField{"DID", markdownCode(result.DID)})
+	}
+	switch result.Status {
+	case app.SessionStatusActive:
+		fields = append(fields, detailField{"Session", "Active"})
+		return renderMarkdownFields(writer, "Authenticated", fields)
+	case app.SessionStatusExpired:
+		fields = append(fields, detailField{"Action", markdownCode("tg auth login " + result.Handle)})
+		return renderMarkdownFields(writer, "Session expired", fields)
+	default:
+		fields = append(fields,
+			detailField{"Reason", "Network error"},
+			detailField{"Retry", markdownCode("tg auth status")},
+		)
+		return renderMarkdownFields(writer, "Could not verify session", fields)
+	}
+}
+
+func renderAttestationListMarkdown(writer io.Writer, result *app.AttestationListResult) error {
+	if len(result.Items) == 0 {
+		_, err := io.WriteString(writer, "_No pending attestations._\n")
+		return err
+	}
+	var out strings.Builder
+	for _, item := range result.Items {
+		fmt.Fprintf(&out, "- %s\n", markdownCode(item.Subject.URI))
+	}
+	_, err := io.WriteString(writer, out.String())
+	return err
+}
+
+func renderPullWatchMarkdown(writer io.Writer, result *app.PullWatchResult) error {
+	var out strings.Builder
+	for _, event := range result.Events {
+		fmt.Fprintf(&out, "- %s **%s** (%s)\n", markdownCode(event.ObservedAt), escapeMarkdownInline(event.Type), markdownCode(event.Source))
+	}
+	if len(result.Events) > 0 {
+		out.WriteByte('\n')
+	}
+
+	fields := []detailField{{"Cursor", markdownCode(result.Cursor)}}
+	if result.StopReason != "" {
+		fields = append(fields, detailField{"Stop Reason", escapeMarkdownInline(result.StopReason)})
+	}
+	if len(result.Coverage) > 0 {
+		sources := make([]string, 0, len(result.Coverage))
+		for source := range result.Coverage {
+			sources = append(sources, source)
+		}
+		slices.Sort(sources)
+		parts := make([]string, 0, len(sources))
+		for _, source := range sources {
+			parts = append(parts, fmt.Sprintf("%s=%s", markdownCode(source), escapeMarkdownInline(result.Coverage[source])))
+		}
+		fields = append(fields, detailField{"Coverage", strings.Join(parts, ", ")})
+	}
+	writeMarkdownBulletFields(&out, fields)
+
+	if len(result.Errors) > 0 {
+		out.WriteString("\n## Errors\n\n")
+		for _, failure := range result.Errors {
+			entry := fmt.Sprintf("%s (%s): %s", markdownCode(failure.Code), markdownCode(failure.Source), escapeMarkdownInline(failure.Message))
+			if failure.EventID != "" {
+				entry += " (" + markdownCode(failure.EventID) + ")"
+			}
+			fmt.Fprintf(&out, "- %s\n", entry)
+		}
+	}
+	_, err := io.WriteString(writer, out.String())
+	return err
+}
+
+func renderMarkdownFields(writer io.Writer, heading string, fields []detailField) error {
+	var out strings.Builder
+	if heading != "" {
+		fmt.Fprintf(&out, "# %s\n\n", heading)
+	}
+	writeMarkdownBulletFields(&out, fields)
+	_, err := io.WriteString(writer, out.String())
+	return err
+}
+
+func writeMarkdownBulletFields(out *strings.Builder, fields []detailField) {
+	for _, field := range fields {
+		fmt.Fprintf(out, "- **%s:** %s\n", field.label, field.value)
+	}
+}
+
+// renderMarkdownRawTable writes a GFM table where each cell has already been
+// formatted/escaped for GFM table syntax.
+func renderMarkdownRawTable(writer io.Writer, header []string, rows [][]string) error {
+	var out strings.Builder
+	writeMarkdownRawRow(&out, header)
+	seps := make([]string, len(header))
+	for i := range seps {
+		seps[i] = "---"
+	}
+	writeMarkdownRawRow(&out, seps)
+	for _, row := range rows {
+		writeMarkdownRawRow(&out, row)
+	}
+	_, err := io.WriteString(writer, out.String())
+	return err
+}
+
+func writeMarkdownRawRow(out *strings.Builder, cells []string) {
+	out.WriteString("| ")
+	for i, cell := range cells {
+		if i > 0 {
+			out.WriteString(" | ")
+		}
+		out.WriteString(cell)
+	}
+	out.WriteString(" |\n")
+}
+
+// escapeMarkdownInline neutralizes line breaks and Markdown/HTML metacharacters
+// in literal single-line metadata so untrusted values cannot break headings,
+// list items, or swallow the rest of a document.
+func escapeMarkdownInline(text string) string {
+	cleaned := sanitizeSingleLine(text)
+	var out strings.Builder
+	out.Grow(len(cleaned))
+	for i := 0; i < len(cleaned); i++ {
+		ch := cleaned[i]
+		switch ch {
+		case '\\', '`', '*', '_', '[', ']', '<', '>', '#', '~', '!':
+			out.WriteByte('\\')
+		}
+		out.WriteByte(ch)
+	}
+	return out.String()
+}
+
+// escapeMarkdownTableProse escapes prose text for a GFM table cell. Backslashes
+// and inline metacharacters are escaped first, then pipes are escaped so both
+// literal pipes and backslashes before pipes round-trip cleanly in GFM.
+func escapeMarkdownTableProse(text string) string {
+	escaped := escapeMarkdownInline(text)
+	return strings.ReplaceAll(escaped, "|", `\|`)
+}
+
+// markdownCodeTableCell renders text as inline code inside a GFM table cell.
+// GFM unescapes \| inside code spans during table parsing without unescaping
+// other backslashes, so only | is escaped after wrapping in backticks.
+func markdownCodeTableCell(text string) string {
+	return strings.ReplaceAll(markdownCode(text), "|", `\|`)
+}
+
+func markdownLabelList(labels []app.Label) string {
+	parts := make([]string, 0, len(labels))
+	for _, label := range labels {
+		parts = append(parts, markdownCode(labelDisplayName(label)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func markdownLabelTableCell(labels []app.Label) string {
+	parts := make([]string, 0, len(labels))
+	for _, label := range labels {
+		parts = append(parts, markdownCodeTableCell(labelDisplayName(label)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func joinMarkdownCodeList(values []string) string {
+	parts := make([]string, 0, len(values))
+	for _, value := range values {
+		parts = append(parts, markdownCode(value))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// markdownCode formats text as a CommonMark inline code span using a backtick
+// delimiter longer than any backtick run inside text.
+func markdownCode(text string) string {
+	text = sanitizeSingleLine(text)
+	if text == "" {
+		return ""
+	}
+	maxRun := maxBacktickRun(text)
+	delim := strings.Repeat("`", maxRun+1)
+	needsPad := strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") ||
+		(strings.HasPrefix(text, " ") && strings.HasSuffix(text, " ") && hasNonASCIISpace(text))
+	if needsPad {
+		return delim + " " + text + " " + delim
+	}
+	return delim + text + delim
+}
+
+func hasNonASCIISpace(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] != ' ' {
+			return true
+		}
+	}
+	return false
+}
+
+// markdownCodeBlock formats text as a CommonMark fenced code block using a
+// fence longer than any backtick run in text.
+func markdownCodeBlock(lang, content string) string {
+	fenceLen := max(3, maxBacktickRun(content)+1)
+	fence := strings.Repeat("`", fenceLen)
+	var out strings.Builder
+	out.WriteString(fence)
+	out.WriteString(lang)
+	out.WriteByte('\n')
+	out.WriteString(content)
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		out.WriteByte('\n')
+	}
+	out.WriteString(fence)
+	out.WriteByte('\n')
+	return out.String()
+}
+
+func maxBacktickRun(text string) int {
+	maxRun := 0
+	run := 0
+	for i := 0; i < len(text); i++ {
+		if text[i] == '`' {
+			run++
+			if run > maxRun {
+				maxRun = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	return maxRun
+}
+
+func markdownFenceLang(filename string) string {
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
+	switch ext {
+	case "go", "rs", "py", "js", "ts", "tsx", "jsx", "sh", "bash", "zsh", "fish", "nix", "json", "yaml", "yml", "toml", "sql", "html", "css", "md", "c", "h", "cpp", "hpp", "java", "rb", "lua", "diff", "patch":
+		return ext
+	default:
+		return ""
+	}
+}

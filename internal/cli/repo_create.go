@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -40,7 +41,7 @@ Run "tg auth login" first.`,
 			})
 			if result != nil {
 				if outputErr := output(cmd, result, func(repo *app.RepoCreateResult) { renderRepoCreate(cmd, repo) }); outputErr != nil {
-					return outputErr
+					return errors.Join(err, outputErr)
 				}
 			}
 			return err

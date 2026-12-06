@@ -24,7 +24,9 @@ func newPRDiffCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if jsonOutput, _ := cmd.Flags().GetBool("json"); jsonOutput {
+			jsonOutput, _ := cmd.Flags().GetBool("json")
+			markdownOutput, _ := cmd.Flags().GetBool("markdown")
+			if jsonOutput || markdownOutput {
 				return output(cmd, app.PullDiffResult{Patch: string(patch.Patch)}, nil)
 			}
 			if _, err := cmd.OutOrStdout().Write(patch.Patch); err != nil {

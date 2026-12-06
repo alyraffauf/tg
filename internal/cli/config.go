@@ -28,14 +28,15 @@ type settings struct {
 }
 
 type flagSettings struct {
-	FosterKnot    string
-	FosterKnotSet bool
-	ConfigPath    string
-	Appview       string
-	Account       string
-	ConfigSet     bool
-	AppviewSet    bool
-	AccountSet    bool
+	FosterKnot       string
+	FosterKnotSet    bool
+	ConfigPath       string
+	Appview          string
+	Account          string
+	StructuredOutput bool
+	ConfigSet        bool
+	AppviewSet       bool
+	AccountSet       bool
 }
 
 func loadConfig(flags flagSettings) (settings, error) {

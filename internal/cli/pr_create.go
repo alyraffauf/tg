@@ -87,7 +87,7 @@ Image paths are relative to the body file, or the current directory when using
 			// A failed submission can leave a ticket behind; report it before the error.
 			if result != nil {
 				if outputErr := output(cmd, result, func(created *app.PRCreateResult) { renderPullCreate(cmd, created) }); outputErr != nil {
-					return outputErr
+					return errors.Join(err, outputErr)
 				}
 			}
 			if err != nil {

@@ -26,7 +26,11 @@ Without a handle, tg lists repositories owned by your account.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.RepoListResult) {
+			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.RepoListResult) error {
+				err := renderRepoListMarkdown(w, result.Items, false)
+				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				return err
+			}, func(result *app.RepoListResult) {
 				renderRepoList(cmd.OutOrStdout(), result.Items)
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})

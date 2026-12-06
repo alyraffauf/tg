@@ -34,6 +34,14 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 		Version:       version,
 		SilenceErrors: true,
 		SilenceUsage:  true,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			jsonOutput, _ := cmd.Flags().GetBool("json")
+			markdownOutput, _ := cmd.Flags().GetBool("markdown")
+			if jsonOutput && markdownOutput {
+				return errConflictingOutputFormats
+			}
+			return nil
+		},
 	}
 	configureRoot(rootCmd)
 
@@ -83,7 +91,11 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		renderError(errorOutput, err)
 		return err
 	}
-	service := app.NewWithStreams(settings.Appview, output, errorOutput)
+	progressOutput := output
+	if flags.StructuredOutput {
+		progressOutput = errorOutput
+	}
+	service := app.NewWithStreams(settings.Appview, progressOutput, errorOutput)
 	service.SetAccount(settings.Account)
 	if err := service.SetFosterKnot(settings.FosterKnot); err != nil {
 		renderError(errorOutput, err)
@@ -142,17 +154,21 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	appview, _ := flags.GetString("appview")
 	account, _ := flags.GetString("account")
 	foster, _ := flags.GetString("foster-knot")
+	jsonOutput, _ := flags.GetBool("json")
+	markdownOutput, _ := flags.GetBool("markdown")
 	return flagSettings{
 		ConfigPath: config, ConfigSet: flags.Changed("config"),
 		Appview: appview, AppviewSet: flags.Changed("appview"),
 		Account: account, AccountSet: flags.Changed("account"),
 		FosterKnot: foster, FosterKnotSet: flags.Changed("foster-knot"),
+		StructuredOutput: jsonOutput || markdownOutput,
 	}, nil
 }
 
 func configureRoot(rootCmd *cobra.Command) {
 	rootCmd.PersistentFlags().String("config", "", "Config file (default: $XDG_CONFIG_HOME/tg/config.toml)")
 	rootCmd.PersistentFlags().Bool("json", false, "Print JSON output")
+	rootCmd.PersistentFlags().Bool("markdown", false, "Print raw Markdown output (for data commands)")
 	rootCmd.PersistentFlags().String("foster-knot", "", "Foster knot origin for legacy social history reads")
 	rootCmd.PersistentFlags().String("appview", defaultAppview, "Appview URL")
 	rootCmd.PersistentFlags().String("account", "", "Account handle or DID")

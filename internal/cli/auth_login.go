@@ -43,8 +43,7 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 					fmt.Fprintln(cmd.ErrOrStderr(), "Login completed but session could not be confirmed.")
 					return err
 				}
-				renderAuthLogin(cmd.OutOrStdout(), did)
-				return nil
+				return renderAuthLoginOutput(cmd, did)
 			}
 
 			var finishOnce sync.Once
@@ -67,7 +66,13 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 			}
 			defer service.CancelLogin()
 
-			fmt.Fprintln(cmd.OutOrStdout(), "Opening browser to complete login...")
+			progressOut := cmd.OutOrStdout()
+			if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
+				progressOut = cmd.ErrOrStderr()
+			} else if mdOut, _ := cmd.Flags().GetBool("markdown"); mdOut {
+				progressOut = cmd.ErrOrStderr()
+			}
+			fmt.Fprintln(progressOut, "Opening browser to complete login...")
 			browserResult := make(chan error, 1)
 			go func(result chan<- error) { result <- openBrowser(loginURL) }(browserResult)
 			manualCallback := make(chan url.Values, 1)
@@ -114,13 +119,20 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 				fmt.Fprintln(cmd.ErrOrStderr(), "Login completed but session could not be confirmed.")
 				return err
 			}
-			renderAuthLogin(cmd.OutOrStdout(), did)
-			return nil
+			return renderAuthLoginOutput(cmd, did)
 		},
 	}
 	command.Flags().BoolVar(&passwordStdin, "password-stdin", false, "Read the app password from standard input")
 	command.Flags().BoolVar(&useInsecureFileStore, "insecure", false, "Store credentials in ~/.local/share/tg/credentials.json instead of the system keyring.")
 	return command
+}
+
+func renderAuthLoginOutput(cmd *cobra.Command, did string) error {
+	if markdownOutput, _ := cmd.Flags().GetBool("markdown"); markdownOutput {
+		return renderMarkdownFields(cmd.OutOrStdout(), "Logged in", []detailField{{"DID", markdownCode(did)}})
+	}
+	renderAuthLogin(cmd.OutOrStdout(), did)
+	return nil
 }
 
 func renderAuthLogin(writer io.Writer, did string) {

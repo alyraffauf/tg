@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"io"
+
 	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
 )
@@ -16,7 +18,11 @@ func newRepoSearchCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.RepoListResult) {
+			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.RepoListResult) error {
+				err := renderRepoListMarkdown(w, result.Items, true)
+				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				return err
+			}, func(result *app.RepoListResult) {
 				renderTable(cmd.OutOrStdout(), []string{"NAME", "KNOT", "DESCRIPTION", "STARS"}, repoSearchRows(result.Items), "No repositories found.")
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})

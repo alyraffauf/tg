@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/alyraffauf/tg/internal/app"
@@ -23,7 +24,7 @@ func (flags *listFlags) add(command *cobra.Command, states string) {
 	command.Flags().StringVar(&flags.state, "state", "", "Filter by state: "+states)
 	command.Flags().Int64Var(&flags.limit, "limit", 0, "Maximum number of results")
 	command.Flags().StringVar(&flags.order, "order", "", "Sort order: asc or desc")
-	command.Flags().StringVar(&flags.columns, "columns", "", "Comma-separated table columns for human output (branch is for PRs): "+validListColumnNames())
+	command.Flags().StringVar(&flags.columns, "columns", "", "Comma-separated table columns for human and Markdown output (branch is for PRs): "+validListColumnNames())
 	_ = command.RegisterFlagCompletionFunc("columns", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return completeListColumns(toComplete), cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
 	})
@@ -79,7 +80,11 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.ItemListResult) {
+			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.ItemListResult) error {
+				err := renderItemListMarkdown(w, result.Items, columns, "No issues found.")
+				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				return err
+			}, func(result *app.ItemListResult) {
 				renderListWithColumns(cmd.OutOrStdout(), result.Items, columns, "No issues found.")
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})
