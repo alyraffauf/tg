@@ -2,6 +2,8 @@
 
 `tg` is a command-line client for [Tangled](https://tangled.org), the git forge built on atproto. It is an analogue to the GitHub CLI (`gh`), using Bobbin for reads and authenticated PDS/knot writes.
 
+![tg terminal demo](assets/demo.gif)
+
 ## Installation
 
 ### Homebrew (stable, recommended, macOS+Linux)
