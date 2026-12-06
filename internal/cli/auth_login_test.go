@@ -105,7 +105,7 @@ func TestWriteLoginURL(t *testing.T) {
 	t.Run("plain when not a terminal", func(t *testing.T) {
 		isTerminal = func(io.Writer) bool { return false }
 		var output bytes.Buffer
-		writeLoginURL(&output, loginURL)
+		writeLoginURL(newTransientOutput(&output), loginURL)
 		want := "Opening browser to complete login...\nIf it doesn't open, visit this URL:\n" + loginURL + "\n"
 		if output.String() != want {
 			t.Fatalf("got %q, want %q", output.String(), want)
@@ -115,7 +115,7 @@ func TestWriteLoginURL(t *testing.T) {
 	t.Run("hyperlink on a terminal", func(t *testing.T) {
 		isTerminal = func(io.Writer) bool { return true }
 		var output bytes.Buffer
-		writeLoginURL(&output, loginURL)
+		writeLoginURL(newTransientOutput(&output), loginURL)
 		if !strings.Contains(output.String(), ansi.SetHyperlink(loginURL)) {
 			t.Fatalf("missing OSC 8 hyperlink: %q", output.String())
 		}

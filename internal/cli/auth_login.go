@@ -72,7 +72,9 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 			} else if mdOut, _ := cmd.Flags().GetBool("markdown"); mdOut {
 				progressOut = cmd.ErrOrStderr()
 			}
-			writeLoginURL(progressOut, loginURL)
+			transient := newTransientOutput(progressOut)
+			promptOut := transient.Tee(cmd.ErrOrStderr())
+			writeLoginURL(transient, loginURL)
 			browserResult := make(chan error, 1)
 			go func(result chan<- error) { result <- openBrowser(loginURL) }(browserResult)
 			manualCallback := make(chan url.Values, 1)
@@ -81,7 +83,7 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 			promptForCallback := func() {
 				prompting = true
 				go func() {
-					query, err := promptOAuthCallback(cmd.InOrStdin(), cmd.ErrOrStderr(), "http://"+server.Addr+oauthCallbackPath)
+					query, err := promptOAuthCallback(transient.CountEcho(cmd.InOrStdin()), promptOut, "http://"+server.Addr+oauthCallbackPath)
 					if errors.Is(err, io.EOF) {
 						return
 					}
@@ -98,7 +100,7 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 			// A browser on the user's own machine cannot reach the callback
 			// server on this host, so offer the paste prompt up front.
 			if isSSHSession() && isTerminalInput(cmd.InOrStdin()) {
-				fmt.Fprintln(cmd.ErrOrStderr(), "If the page fails to load after authorizing, copy the full URL from your browser's address bar and paste it here.")
+				fmt.Fprintln(promptOut, "If the page fails to load after authorizing, copy the full URL from your browser's address bar and paste it here.")
 				promptForCallback()
 			}
 
@@ -108,7 +110,7 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 				case err := <-browserResult:
 					browserResult = nil
 					if err != nil && !prompting {
-						fmt.Fprintln(cmd.ErrOrStderr(), "Could not open browser. Open the URL above, then after authorizing copy the full callback URL from your browser's address bar and paste it here.")
+						fmt.Fprintln(promptOut, "Could not open browser. Open the URL above, then after authorizing copy the full callback URL from your browser's address bar and paste it here.")
 						promptForCallback()
 					}
 				case query := <-manualCallback:
@@ -125,6 +127,9 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 					return ctx.Err()
 				}
 			}
+			// The login URL is single-use and the prompts are answered, so
+			// leave only the result on screen.
+			transient.Erase()
 			did, err := service.CurrentDID(ctx)
 			if err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "Login completed but session could not be confirmed.")
@@ -140,12 +145,8 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 
 // writeLoginURL announces the browser launch and prints the login URL as a
 // fallback for when no browser opens, such as over SSH.
-func writeLoginURL(writer io.Writer, loginURL string) {
-	theme := themeFor(writer)
-	_ = writeStyledWithCaps(writer, theme.caps, fmt.Sprintf(
-		"Opening browser to complete login...\nIf it doesn't open, visit this URL:\n%s\n",
-		renderHyperlink(theme, loginURL),
-	))
+func writeLoginURL(out *transientOutput, loginURL string) {
+	fmt.Fprintf(out, "Opening browser to complete login...\nIf it doesn't open, visit this URL:\n%s\n", renderHyperlink(out.theme, loginURL))
 }
 
 // isSSHSession reports whether tg runs in a shell reached over SSH.

@@ -46,6 +46,19 @@ var terminalWidth = func(w io.Writer) int {
 	return 0
 }
 
+// terminalHeight returns the row count of w's terminal, or 0 when w is not a
+// terminal or the height can't be determined.
+var terminalHeight = func(w io.Writer) int {
+	f := asFile(w)
+	if f == nil {
+		return 0
+	}
+	if _, height, err := xterm.GetSize(f.Fd()); err == nil {
+		return height
+	}
+	return 0
+}
+
 // hasDarkBackground reports whether the terminal uses a dark background.
 var hasDarkBackground = func(in, out *os.File) bool {
 	return lipgloss.HasDarkBackground(in, out)
