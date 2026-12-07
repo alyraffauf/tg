@@ -266,35 +266,13 @@ func TestDetectRepoCandidatesWithoutAnyTangledRemote(t *testing.T) {
 	}
 }
 
-func TestDetectSSHRemotesWithUserSpecificHostnames(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fixture uses a POSIX shell wrapper")
-	}
+func assertResolvedSSHRemotes(t *testing.T, sshBinDir string) {
+	t.Helper()
 	t.Setenv("GIT_SSH_COMMAND", "")
 	t.Setenv("GIT_SSH", "")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	ssh, err := exec.LookPath("ssh")
-	if err != nil {
-		t.Skip("requires OpenSSH")
-	}
-	dir := t.TempDir()
-	t.Setenv("TEST_SSH", ssh)
-	t.Setenv("TEST_SSH_CONFIG", filepath.Join(dir, "config"))
-	config := `Match originalhost work user git
-    HostName tangled.org
-Match originalhost work user mirror exec "test %p = 2222"
-    HostName knot.example
-Host tangled.org
-    HostName other.example
-`
-	if err := os.WriteFile(os.Getenv("TEST_SSH_CONFIG"), []byte(config), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nexec \"$TEST_SSH\" -F \"$TEST_SSH_CONFIG\" \"$@\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PATH", sshBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	repo := newPullBaseTestRepo(t)
 	runGit(t, repo, "remote", "add", "origin", "git@work:alice.example/fork")
 	runGit(t, repo, "config", "branch.main.remote", "ssh://mirror@work:2222/alice.example/upstream")
@@ -312,6 +290,61 @@ Host tangled.org
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
+}
+
+func TestDetectSSHRemotesWithUserSpecificHostnames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell wrapper")
+	}
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("requires OpenSSH")
+	}
+	// Minimal containers without /etc/passwd (such as unsandboxed Nixery
+	// builds) fail OpenSSH's getpwuid startup check before reading any config.
+	if out, err := exec.Command(ssh, "-F", os.DevNull, "-G", "example.com").CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if strings.Contains(msg, "No user exists for uid") || strings.Contains(msg, "You don't exist") {
+			t.Skipf("requires passwd entry for OpenSSH: %s", msg)
+		}
+		t.Fatalf("ssh -G probe failed: %v (%s)", err, msg)
+	}
+	dir := t.TempDir()
+	t.Setenv("TEST_SSH", ssh)
+	t.Setenv("TEST_SSH_CONFIG", filepath.Join(dir, "config"))
+	config := `Match originalhost work user git
+    HostName tangled.org
+Match originalhost work user mirror exec "test %p = 2222"
+    HostName knot.example
+Host tangled.org
+    HostName other.example
+`
+	if err := os.WriteFile(os.Getenv("TEST_SSH_CONFIG"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nexec \"$TEST_SSH\" -F \"$TEST_SSH_CONFIG\" \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	assertResolvedSSHRemotes(t, dir)
+}
+
+func TestDetectSSHRemotesParsesSSHConfigOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell stub")
+	}
+	dir := t.TempDir()
+	stub := `#!/bin/sh
+case "$*" in
+  "-G -l git -- work") printf 'hostname tangled.org\n' ;;
+  "-G -l mirror -p 2222 -- work") printf 'hostname knot.example\n' ;;
+  "-G -l git -- tangled.org") printf 'hostname other.example\n' ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	assertResolvedSSHRemotes(t, dir)
 }
 
 func TestSSHLookupWithoutOpenSSH(t *testing.T) {
