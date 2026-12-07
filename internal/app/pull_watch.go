@@ -82,6 +82,11 @@ func (s *Service) WatchPullBatch(ctx context.Context, input PullWatchInput) (*Pu
 			return nil, err
 		}
 	}
+	if input.Cursor == "" {
+		if err := saveWatchSession(dir, session); err != nil {
+			return nil, err
+		}
+	}
 	if sequence < len(session.Events) {
 		return session.batch(sequence, input), nil
 	}

@@ -73,7 +73,7 @@ func newWatchFixture(t *testing.T) (*Service, *watchAppview, *watchHistory, Pull
 	service.watchNow = func() time.Time { clock = clock.Add(2 * time.Second); return clock }
 	history := &watchHistory{knotClient: &testKnot{}, pages: map[string]*knot.RecordVersions{}, values: map[string]json.RawMessage{}}
 	service.knot = &testKnotFactory{client: history}
-	return service, appview, history, PullWatchInput{Target: migrationTarget(), Rkey: extractRKey(item.URI), Timeout: time.Second, Interval: time.Second, MaxEvents: 100, MaxBytes: 1 << 20}
+	return service, appview, history, PullWatchInput{Target: migrationTarget(), Rkey: extractRKey(item.URI), Timeout: 30 * time.Second, Interval: time.Second, MaxEvents: 100, MaxBytes: 1 << 20}
 }
 
 func TestWatchBatchReplaysRetainedEventsWithoutSkippingTail(t *testing.T) {
@@ -554,6 +554,33 @@ func TestWatchSlowPipelineReservesDiscoveryAndRotatesRefresh(t *testing.T) {
 	}
 	if session.Pipelines["b-fast"].Workflows[0].Status != "success" {
 		t.Fatalf("fast pipeline starved: calls=%v", client.calls)
+	}
+}
+
+func TestWatchInitialTimeoutCanResume(t *testing.T) {
+	service, _, _, input := newWatchFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clock := service.watchNow
+	service.watchNow = func() time.Time {
+		cancel()
+		return clock()
+	}
+	first, err := service.WatchPullBatch(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.StopReason != "timeout" {
+		t.Fatalf("stop reason = %q", first.StopReason)
+	}
+	service.watchNow = clock
+	input.Cursor = first.Cursor
+	resumed, err := service.WatchPullBatch(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resumed.Events) == 0 || resumed.Events[0].Type != "snapshot" {
+		t.Fatalf("resumed events = %+v", resumed.Events)
 	}
 }
 
