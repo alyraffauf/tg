@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/alyraffauf/tg/internal/tangledlex"
 	"github.com/alyraffauf/tg/knot"
@@ -79,7 +78,7 @@ func (s *Service) socialProcedure(ctx context.Context, repo *tangled.Repo, metho
 func (s *Service) finishWrite(ctx context.Context, pds pdsClient, actor string, private bool, receipt knot.Receipt) []string {
 	// The mutation has succeeded. Bound follow-up work so callers receive its
 	// receipt even when the PDS or indexer is unavailable.
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 	defer cancel()
 	var warnings []string
 	if err := s.queueAttestation(ctx, pds, actor, receipt, private); err != nil {

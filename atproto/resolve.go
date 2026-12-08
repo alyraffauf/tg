@@ -3,18 +3,95 @@ package atproto
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/http"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"github.com/bluesky-social/indigo/util/ssrf"
 )
 
-const resolveTimeout = 3 * time.Second
+// DefaultResolveTimeout is the default timeout for identity resolution and
+// directory lookups when no explicit timeout is configured.
+const DefaultResolveTimeout = 30 * time.Second
+
+// NewHTTPClient returns an HTTP client whose request, dial, and TLS handshake
+// timeouts are bounded by timeout. A non-positive timeout uses
+// DefaultResolveTimeout.
+func NewHTTPClient(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = DefaultResolveTimeout
+	}
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		}
+	}
+	dialer := &net.Dialer{
+		Timeout:   timeout,
+		KeepAlive: 30 * time.Second,
+	}
+	transport.DialContext = dialer.DialContext
+	transport.TLSHandshakeTimeout = timeout
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+	}
+}
+
+// NewDirectory returns an identity.Directory whose HTTP, PLC, TLS handshake,
+// and DNS dial timeouts are configured to timeout. A non-positive timeout uses
+// DefaultResolveTimeout.
+func NewDirectory(timeout time.Duration) identity.Directory {
+	if timeout <= 0 {
+		timeout = DefaultResolveTimeout
+	}
+	dir := identity.DefaultDirectory()
+	cdir, ok := dir.(*identity.CacheDirectory)
+	if !ok {
+		return dir
+	}
+	bdir, ok := cdir.Inner.(*identity.BaseDirectory)
+	if !ok {
+		return dir
+	}
+	ssrfDialer := ssrf.PublicOnlyDialer()
+	ssrfDialer.Timeout = timeout
+	bdir.HTTPClient.Timeout = timeout
+	if transport, ok := bdir.HTTPClient.Transport.(*http.Transport); ok {
+		transport.DialContext = ssrfDialer.DialContext
+		transport.TLSHandshakeTimeout = timeout
+	}
+	bdir.PLCClient = NewHTTPClient(timeout)
+	bdir.Resolver = net.Resolver{
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			d := net.Dialer{Timeout: timeout}
+			return d.DialContext(ctx, network, address)
+		},
+	}
+	return dir
+}
 
 // Resolver wraps an identity.Directory to provide typed handle and DID
-// resolution with a default timeout.
+// resolution with a configurable timeout.
 type Resolver struct {
 	Directory identity.Directory
+	Timeout   time.Duration
+}
+
+func (r *Resolver) timeout() time.Duration {
+	if r.Timeout > 0 {
+		return r.Timeout
+	}
+	return DefaultResolveTimeout
 }
 
 func (r *Resolver) ResolveHandle(ctx context.Context, rawHandle string) (*identity.Identity, error) {
@@ -23,7 +100,7 @@ func (r *Resolver) ResolveHandle(ctx context.Context, rawHandle string) (*identi
 		return nil, fmt.Errorf("parse handle %q: %w", rawHandle, err)
 	}
 
-	resolveCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	resolveCtx, cancel := context.WithTimeout(ctx, r.timeout())
 	defer cancel()
 
 	ident, err := r.Directory.LookupHandle(resolveCtx, handle)
@@ -40,7 +117,7 @@ func (r *Resolver) ResolveDID(ctx context.Context, didStr string) (*identity.Ide
 		return nil, fmt.Errorf("parse DID %q: %w", didStr, err)
 	}
 
-	resolveCtx, cancel := context.WithTimeout(ctx, resolveTimeout)
+	resolveCtx, cancel := context.WithTimeout(ctx, r.timeout())
 	defer cancel()
 
 	ident, err := r.Directory.LookupDID(resolveCtx, did)

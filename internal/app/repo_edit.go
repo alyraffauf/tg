@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/spindle"
@@ -165,7 +164,7 @@ func (s *Service) EditRepo(ctx context.Context, t Target, in EditRepoInput) (*Re
 			if err != nil {
 				return nil, fmt.Errorf("repository is already public, but creating public declaration failed: %w", err)
 			}
-			indexCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			indexCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 			defer cancel()
 			if err := s.appview.AwaitRecord(indexCtx, declURI, declCID); err != nil {
 				warnings = append(warnings, fmt.Sprintf("repository published, but public listing indexing is pending: %v", err))

@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func TestConfigSearchDirs(t *testing.T) {
@@ -181,6 +184,90 @@ func TestLoadConfigProtocolPrecedence(t *testing.T) {
 			}
 			if resolved.Protocol != testCase.expectedProtocol {
 				t.Fatalf("protocol = %q, want %q", resolved.Protocol, testCase.expectedProtocol)
+			}
+		})
+	}
+}
+
+func TestLoadConfigRequestTimeoutPrecedence(t *testing.T) {
+	tests := []struct {
+		name  string
+		cfg   string
+		env   string
+		flags flagSettings
+		want  time.Duration
+	}{
+		{name: "default", want: app.DefaultRequestTimeout},
+		{name: "config", cfg: "request-timeout = \"1m30s\"\n", want: 90 * time.Second},
+		{name: "environment over config", cfg: "request-timeout = \"1m30s\"\n", env: "2m", want: 2 * time.Minute},
+		{
+			name:  "flag over environment and config",
+			cfg:   "request-timeout = \"1m30s\"\n",
+			env:   "2m",
+			flags: flagSettings{RequestTimeout: 45 * time.Second, RequestTimeoutSet: true},
+			want:  45 * time.Second,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			xdg := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("TG_REQUEST_TIMEOUT", tt.env)
+			if tt.cfg != "" {
+				configDir := filepath.Join(xdg, "tg")
+				if err := os.MkdirAll(configDir, 0o700); err != nil {
+					t.Fatalf("create config directory: %v", err)
+				}
+				if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(tt.cfg), 0o600); err != nil {
+					t.Fatalf("write config: %v", err)
+				}
+			}
+
+			got, err := loadConfig(tt.flags)
+			if err != nil {
+				t.Fatalf("loadConfig() error = %v", err)
+			}
+			if got.RequestTimeout != tt.want {
+				t.Fatalf("RequestTimeout = %v, want %v", got.RequestTimeout, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfigRejectsInvalidRequestTimeout(t *testing.T) {
+	tests := []struct {
+		name  string
+		cfg   string
+		env   string
+		flags flagSettings
+	}{
+		{name: "malformed config string", cfg: "request-timeout = \"slow\"\n"},
+		{name: "non-string config value", cfg: "request-timeout = 60\n"},
+		{name: "zero config duration", cfg: "request-timeout = \"0s\"\n"},
+		{name: "negative config duration", cfg: "request-timeout = \"-5s\"\n"},
+		{name: "invalid environment value", env: "not-a-duration"},
+		{name: "zero flag duration", flags: flagSettings{RequestTimeout: 0, RequestTimeoutSet: true}},
+		{name: "negative flag duration", flags: flagSettings{RequestTimeout: -time.Second, RequestTimeoutSet: true}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			xdg := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("TG_REQUEST_TIMEOUT", tt.env)
+			if tt.cfg != "" {
+				configDir := filepath.Join(xdg, "tg")
+				if err := os.MkdirAll(configDir, 0o700); err != nil {
+					t.Fatalf("create config directory: %v", err)
+				}
+				if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(tt.cfg), 0o600); err != nil {
+					t.Fatalf("write config: %v", err)
+				}
+			}
+
+			if _, err := loadConfig(tt.flags); err == nil || !strings.Contains(err.Error(), "request-timeout") {
+				t.Fatalf("loadConfig() error = %v, want request-timeout error", err)
 			}
 		})
 	}

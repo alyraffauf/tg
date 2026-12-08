@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alyraffauf/tg/internal/app"
 )
@@ -186,6 +187,7 @@ func TestParseFlagSettings(t *testing.T) {
 		"--appview", "https://flag.example",
 		"--account=flag.example",
 		"--config", "/tmp/tg.toml",
+		"--request-timeout", "2m",
 		"--", "--account", "ignored",
 	})
 	if err != nil {
@@ -200,6 +202,9 @@ func TestParseFlagSettings(t *testing.T) {
 	if flags.ConfigPath != "/tmp/tg.toml" || !flags.ConfigSet {
 		t.Fatalf("unexpected config settings: %+v", flags)
 	}
+	if flags.RequestTimeout != 2*time.Minute || !flags.RequestTimeoutSet {
+		t.Fatalf("unexpected request-timeout settings: %+v", flags)
+	}
 }
 
 func TestParseFlagSettingsRejectsMissingValue(t *testing.T) {
@@ -209,16 +214,34 @@ func TestParseFlagSettingsRejectsMissingValue(t *testing.T) {
 }
 
 func TestCommandValuesDoNotChangeGlobalSettings(t *testing.T) {
-	for _, value := range []string{"--config", "--account", "--appview", "--foster-knot"} {
+	for _, value := range []string{"--config", "--account", "--appview", "--foster-knot", "--request-timeout"} {
 		t.Run(value, func(t *testing.T) {
 			flags, err := parseFlagSettings([]string{"issue", "edit", "key", "--title", value, "--help"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if flags.ConfigSet || flags.AccountSet || flags.AppviewSet || flags.FosterKnotSet {
+			if flags.ConfigSet || flags.AccountSet || flags.AppviewSet || flags.FosterKnotSet || flags.RequestTimeoutSet {
 				t.Fatalf("command value changed settings: %+v", flags)
 			}
 		})
+	}
+}
+
+func TestRequestTimeoutDoesNotConflictWithPRWatchTimeout(t *testing.T) {
+	flags, err := parseFlagSettings([]string{"pr", "watch", "abc123", "--timeout", "10s", "--request-timeout", "45s"})
+	if err != nil {
+		t.Fatalf("parseFlagSettings() error = %v", err)
+	}
+	if flags.RequestTimeout != 45*time.Second || !flags.RequestTimeoutSet {
+		t.Fatalf("unexpected request-timeout settings: %+v", flags)
+	}
+}
+
+func TestInvalidRequestTimeoutReportsDiagnostic(t *testing.T) {
+	var stderr bytes.Buffer
+	err := ExecuteWith([]string{"--request-timeout=0s", "--version"}, nil, &bytes.Buffer{}, &stderr)
+	if err == nil || !strings.Contains(stderr.String(), "request-timeout") {
+		t.Fatalf("error=%v diagnostic=%q", err, stderr.String())
 	}
 }
 

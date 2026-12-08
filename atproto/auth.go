@@ -157,6 +157,15 @@ func NewAuthManagerWithClient(httpClient *http.Client) *AuthManager {
 	app := oauth.NewClientApp(&config, store)
 	app.Client = httpClient
 	app.Resolver.Client = httpClient
+	if httpClient != nil && httpClient.Timeout > 0 {
+		dir := NewDirectory(httpClient.Timeout)
+		if cdir, ok := dir.(*identity.CacheDirectory); ok {
+			if bdir, ok := cdir.Inner.(*identity.BaseDirectory); ok {
+				bdir.UserAgent = config.UserAgent
+			}
+		}
+		app.Dir = dir
+	}
 	// Best-effort: --insecure login reports unavailable file storage.
 	insecureStore, _ := newInsecureFileStore()
 	return &AuthManager{
@@ -201,7 +210,11 @@ func (m *AuthManager) LoginWithPassword(ctx context.Context, identifier, passwor
 	persist := func(_ context.Context, data atclient.PasswordSessionData) {
 		_ = savePasswordSession(data)
 	}
-	client, err := atclient.LoginWithPassword(ctx, identity.DefaultDirectory(), parsedIdentifier, password, "", persist)
+	dir := identity.DefaultDirectory()
+	if m.app != nil && m.app.Dir != nil {
+		dir = m.app.Dir
+	}
+	client, err := atclient.LoginWithPassword(ctx, dir, parsedIdentifier, password, "", persist)
 	if err != nil {
 		return err
 	}

@@ -6,7 +6,7 @@ description: Config file, environment variables, and flags.
 `tg` resolves configuration values from the following sources, in increasing
 precedence (later sources override earlier ones):
 
-1. **Defaults.** `appview` is `https://api.tangled.org`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`.
+1. **Defaults.** `appview` is `https://api.tangled.org`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`.
 2. **Config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`)
 3. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
 4. **Command-line flags** — e.g. `--appview`
@@ -21,6 +21,7 @@ appview = "https://api.tangled.org"
 knot = "knot.example.com"
 ssh-port = 2222
 protocol = "ssh"
+request-timeout = "30s"
 ```
 
 `knot` selects where `tg repo create` provisions a repository. If you select a
@@ -35,28 +36,34 @@ repository DID, `tg` uses the DID in the remote. An explicitly selected Knot or
 a private repository uses a direct remote. Public HTTPS clones that fall back to
 `handle/repo` use the repository's recorded Knot.
 
+`request-timeout` sets the Go duration deadline (such as `60s` or `2m`) for
+network requests and atproto identity resolution. Increase it on slow or
+high-latency connections.
+
 Override the config file location with `--config /path/to/config.toml`.
 
 ## Environment variables
 
-| Variable      | Config key | Purpose                                  |
-| ------------- | ---------- | ---------------------------------------- |
-| `TG_APPVIEW`  | `appview`  | Appview host URL                         |
-| `TG_ACCOUNT`  | `account`  | Account handle or DID                    |
-| `TG_KNOT`     | `knot`     | Knot host for repo creation              |
-| `TG_SSH_PORT` | `ssh-port` | SSH port for an explicitly selected Knot |
-| `TG_PROTOCOL` | `protocol` | Clone URL protocol (`ssh` or `https`)    |
+| Variable             | Config key        | Purpose                                            |
+| -------------------- | ----------------- | -------------------------------------------------- |
+| `TG_APPVIEW`         | `appview`         | Appview host URL                                   |
+| `TG_ACCOUNT`         | `account`         | Account handle or DID                              |
+| `TG_KNOT`            | `knot`            | Knot host for repo creation                        |
+| `TG_SSH_PORT`        | `ssh-port`        | SSH port for an explicitly selected Knot           |
+| `TG_PROTOCOL`        | `protocol`        | Clone URL protocol (`ssh` or `https`)              |
+| `TG_REQUEST_TIMEOUT` | `request-timeout` | Timeout for network requests and handle resolution |
 
 Keys containing `.` or `-` map to `TG_`-prefixed underscore-separated names
 (e.g. `foo.bar` → `TG_FOO_BAR`).
 
 ## Flags
 
-| Flag        | Purpose                                                   |
-| ----------- | --------------------------------------------------------- |
-| `--config`  | Path to config file                                       |
-| `--appview` | Appview host URL (overrides config file and `TG_APPVIEW`) |
-| `--account` | Account handle or DID for this command                    |
+| Flag                | Purpose                                                           |
+| ------------------- | ----------------------------------------------------------------- |
+| `--config`          | Path to config file                                               |
+| `--appview`         | Appview host URL (overrides config file and `TG_APPVIEW`)         |
+| `--account`         | Account handle or DID for this command                            |
+| `--request-timeout` | Timeout for network requests and identity resolution (e.g. `60s`) |
 
 ## Repository creation host
 

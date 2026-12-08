@@ -95,7 +95,11 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 	if flags.StructuredOutput {
 		progressOutput = errorOutput
 	}
-	service := app.NewWithStreams(settings.Appview, progressOutput, errorOutput)
+	service := app.NewWithOptions(settings.Appview, app.Options{
+		Stdout:         progressOutput,
+		Stderr:         errorOutput,
+		RequestTimeout: settings.RequestTimeout,
+	})
 	service.SetAccount(settings.Account)
 	if err := service.SetFosterKnot(settings.FosterKnot); err != nil {
 		renderError(errorOutput, err)
@@ -154,6 +158,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	appview, _ := flags.GetString("appview")
 	account, _ := flags.GetString("account")
 	foster, _ := flags.GetString("foster-knot")
+	requestTimeout, _ := flags.GetDuration("request-timeout")
 	jsonOutput, _ := flags.GetBool("json")
 	markdownOutput, _ := flags.GetBool("markdown")
 	return flagSettings{
@@ -161,6 +166,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		Appview: appview, AppviewSet: flags.Changed("appview"),
 		Account: account, AccountSet: flags.Changed("account"),
 		FosterKnot: foster, FosterKnotSet: flags.Changed("foster-knot"),
+		RequestTimeout: requestTimeout, RequestTimeoutSet: flags.Changed("request-timeout"),
 		StructuredOutput: jsonOutput || markdownOutput,
 	}, nil
 }
@@ -172,4 +178,5 @@ func configureRoot(rootCmd *cobra.Command) {
 	rootCmd.PersistentFlags().String("foster-knot", "", "Foster knot origin for legacy social history reads")
 	rootCmd.PersistentFlags().String("appview", defaultAppview, "Appview URL")
 	rootCmd.PersistentFlags().String("account", "", "Account handle or DID")
+	rootCmd.PersistentFlags().Duration("request-timeout", app.DefaultRequestTimeout, "Timeout for network requests and identity resolution")
 }

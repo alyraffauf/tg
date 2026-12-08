@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/internal/gitutil"
@@ -197,7 +196,7 @@ func (s *Service) provisionRepo(ctx context.Context, in provisionRepoInput) (*pr
 		if err := s.refreshPrivateLease(ctx, pds, host, did); err != nil {
 			provisioned.Warnings = append(provisioned.Warnings, fmt.Sprintf("private repository created, but indexer lease refresh failed: %v", err))
 		}
-		indexCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		indexCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 		defer cancel()
 		if err := s.awaitPrivateRepoIndexed(indexCtx, did); err != nil {
 			provisioned.Warnings = append(provisioned.Warnings, fmt.Sprintf("private repository created. It may take time to appear in Tangled: %v", err))
@@ -216,7 +215,7 @@ func (s *Service) provisionRepo(ctx context.Context, in provisionRepoInput) (*pr
 		return provisioned, fmt.Errorf("write declaration for repository %s: %w; inspect it before retrying", did, err)
 	}
 	provisioned.Declared = true
-	indexCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	indexCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 	defer cancel()
 	if err := s.appview.AwaitRecord(indexCtx, uri, cid); err != nil {
 		provisioned.Warnings = append(provisioned.Warnings, fmt.Sprintf("repository saved, but indexing is pending: %v", err))

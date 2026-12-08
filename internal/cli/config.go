@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/viper"
 )
 
@@ -19,24 +21,27 @@ const (
 // config resolves values with the following precedence (highest to lowest):
 // command-line flags, environment variables prefixed TG_, config file, defaults.
 type settings struct {
-	FosterKnot string
-	Appview    string
-	Account    string
-	Knot       string
-	SSHPort    string
-	Protocol   string
+	FosterKnot     string
+	Appview        string
+	Account        string
+	Knot           string
+	SSHPort        string
+	Protocol       string
+	RequestTimeout time.Duration
 }
 
 type flagSettings struct {
-	FosterKnot       string
-	FosterKnotSet    bool
-	ConfigPath       string
-	Appview          string
-	Account          string
-	StructuredOutput bool
-	ConfigSet        bool
-	AppviewSet       bool
-	AccountSet       bool
+	FosterKnot        string
+	FosterKnotSet     bool
+	ConfigPath        string
+	Appview           string
+	Account           string
+	RequestTimeout    time.Duration
+	RequestTimeoutSet bool
+	StructuredOutput  bool
+	ConfigSet         bool
+	AppviewSet        bool
+	AccountSet        bool
 }
 
 func loadConfig(flags flagSettings) (settings, error) {
@@ -67,32 +72,63 @@ func loadConfig(flags flagSettings) (settings, error) {
 	config.SetDefault("knot", "")
 	config.SetDefault("ssh-port", "22")
 	config.SetDefault("protocol", "ssh")
+	config.SetDefault("request-timeout", app.DefaultRequestTimeout.String())
 
 	if err := config.ReadInConfig(); err != nil {
 		if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); ok {
 			if explicitConfig {
 				return settings{}, fmt.Errorf("read config %q: %w", configPath, err)
 			}
-			return applyFlagSettings(settings{
-				Appview:    config.GetString("appview"),
-				FosterKnot: config.GetString("foster-knot"),
-				Account:    config.GetString("account"),
-				Knot:       config.GetString("knot"),
-				SSHPort:    config.GetString("ssh-port"),
-				Protocol:   config.GetString("protocol"),
-			}, flags), nil
+		} else {
+			return settings{}, fmt.Errorf("read config: %w", err)
 		}
-		return settings{}, fmt.Errorf("read config: %w", err)
+	}
+	requestTimeout, err := resolveRequestTimeout(config, flags)
+	if err != nil {
+		return settings{}, err
 	}
 	resolved := settings{
-		Appview:    config.GetString("appview"),
-		FosterKnot: config.GetString("foster-knot"),
-		Account:    config.GetString("account"),
-		Knot:       config.GetString("knot"),
-		SSHPort:    config.GetString("ssh-port"),
-		Protocol:   config.GetString("protocol"),
+		Appview:        config.GetString("appview"),
+		FosterKnot:     config.GetString("foster-knot"),
+		Account:        config.GetString("account"),
+		Knot:           config.GetString("knot"),
+		SSHPort:        config.GetString("ssh-port"),
+		Protocol:       config.GetString("protocol"),
+		RequestTimeout: requestTimeout,
 	}
 	return applyFlagSettings(resolved, flags), nil
+}
+
+func resolveRequestTimeout(config *viper.Viper, flags flagSettings) (time.Duration, error) {
+	if flags.RequestTimeoutSet {
+		if flags.RequestTimeout <= 0 {
+			return 0, fmt.Errorf("invalid request-timeout %q: must be greater than zero", flags.RequestTimeout)
+		}
+		return flags.RequestTimeout, nil
+	}
+	raw := config.Get("request-timeout")
+	switch value := raw.(type) {
+	case time.Duration:
+		if value <= 0 {
+			return 0, fmt.Errorf("invalid request-timeout %q: must be greater than zero", value)
+		}
+		return value, nil
+	case string:
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			return app.DefaultRequestTimeout, nil
+		}
+		d, err := time.ParseDuration(trimmed)
+		if err != nil {
+			return 0, fmt.Errorf("invalid request-timeout %q: %w", value, err)
+		}
+		if d <= 0 {
+			return 0, fmt.Errorf("invalid request-timeout %q: must be greater than zero", value)
+		}
+		return d, nil
+	default:
+		return 0, fmt.Errorf("invalid request-timeout %v: expected a duration string such as \"60s\"", raw)
+	}
 }
 
 func applyFlagSettings(resolved settings, flags flagSettings) settings {

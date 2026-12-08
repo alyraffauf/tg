@@ -42,7 +42,11 @@ func (c *Client) SubscribePipelineLogs(ctx context.Context, pipelineID string, w
 	if token, ok := c.Auth.(bearerAuth); ok && token != "" {
 		headers = http.Header{"Authorization": []string{"Bearer " + string(token)}}
 	}
-	dialer := websocket.Dialer{HandshakeTimeout: 30 * time.Second}
+	handshakeTimeout := 30 * time.Second
+	if c.Client != nil && c.Client.Timeout > 0 {
+		handshakeTimeout = c.Client.Timeout
+	}
+	dialer := websocket.Dialer{HandshakeTimeout: handshakeTimeout}
 	conn, _, err := dialer.DialContext(ctx, u.String(), headers)
 	if err != nil {
 		return fmt.Errorf("connect pipeline log subscription: %w", err)

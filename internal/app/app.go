@@ -15,7 +15,6 @@ import (
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/tangled"
 	"github.com/bluesky-social/indigo/atproto/atclient"
-	"github.com/bluesky-social/indigo/atproto/identity"
 )
 
 type Service struct {
@@ -40,7 +39,16 @@ type Service struct {
 // DefaultKnot is used when repository creation does not specify a knot.
 const DefaultKnot = knot.DefaultKnot
 
-const defaultHTTPTimeout = 30 * time.Second
+// DefaultRequestTimeout is the default deadline for network requests and
+// identity resolution.
+const DefaultRequestTimeout = 30 * time.Second
+
+// Options configures production dependencies created by NewWithOptions.
+type Options struct {
+	Stdout         io.Writer
+	Stderr         io.Writer
+	RequestTimeout time.Duration
+}
 
 // New returns a Service with production defaults: the default atproto
 // identity directory and the given appview host. The OAuth loopback redirect
@@ -53,8 +61,30 @@ func New(appviewHost string) *Service {
 // NewWithStreams creates production dependencies with configurable command
 // output streams.
 func NewWithStreams(appviewHost string, stdout, stderr io.Writer) *Service {
-	httpClient := &http.Client{Timeout: defaultHTTPTimeout}
-	resolver := &atproto.Resolver{Directory: identity.DefaultDirectory()}
+	return NewWithOptions(appviewHost, Options{Stdout: stdout, Stderr: stderr})
+}
+
+// NewWithOptions creates production dependencies with configurable command
+// streams and request timeout. A non-positive RequestTimeout uses
+// DefaultRequestTimeout.
+func NewWithOptions(appviewHost string, opts Options) *Service {
+	stdout := opts.Stdout
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	stderr := opts.Stderr
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	timeout := opts.RequestTimeout
+	if timeout <= 0 {
+		timeout = DefaultRequestTimeout
+	}
+	httpClient := atproto.NewHTTPClient(timeout)
+	resolver := &atproto.Resolver{
+		Directory: atproto.NewDirectory(timeout),
+		Timeout:   timeout,
+	}
 	auth := atproto.NewAuthManagerWithClient(httpClient)
 	service := &Service{
 		watchScope:  appviewHost,
@@ -76,6 +106,13 @@ func NewWithStreams(appviewHost string, stdout, stderr io.Writer) *Service {
 		Logger: slog.Default(),
 	}
 	return service
+}
+
+func (s *Service) requestTimeout() time.Duration {
+	if s != nil && s.httpClient != nil && s.httpClient.Timeout > 0 {
+		return s.httpClient.Timeout
+	}
+	return DefaultRequestTimeout
 }
 
 // SetOAuthCallbackURL configures the loopback redirect URI used for the next

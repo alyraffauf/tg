@@ -11,6 +11,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
+	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/zalando/go-keyring"
 )
@@ -154,11 +155,25 @@ func TestRequestContextUsesClientTimeout(t *testing.T) {
 }
 
 func TestNewAuthManagerUsesConfiguredClientForOAuthDiscovery(t *testing.T) {
-	httpClient := &http.Client{}
+	httpClient := &http.Client{Timeout: 45 * time.Second}
 	manager := NewAuthManagerWithClient(httpClient)
 
 	if manager.app.Resolver.Client != httpClient {
 		t.Error("OAuth resolver does not use the configured HTTP client")
+	}
+	cdir, ok := manager.app.Dir.(*identity.CacheDirectory)
+	if !ok {
+		t.Fatalf("manager.app.Dir = %T, want *identity.CacheDirectory", manager.app.Dir)
+	}
+	bdir, ok := cdir.Inner.(*identity.BaseDirectory)
+	if !ok {
+		t.Fatalf("CacheDirectory.Inner = %T, want *identity.BaseDirectory", cdir.Inner)
+	}
+	if bdir.HTTPClient.Timeout != 45*time.Second {
+		t.Errorf("directory HTTP timeout = %v, want 45s", bdir.HTTPClient.Timeout)
+	}
+	if bdir.UserAgent != "tg" {
+		t.Errorf("directory UserAgent = %q, want %q", bdir.UserAgent, "tg")
 	}
 }
 
