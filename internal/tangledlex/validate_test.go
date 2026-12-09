@@ -16,6 +16,8 @@ func TestValidatePinnedRecords(t *testing.T) {
 		{"ticket", "org.tangled.track.ticket", `{"$type":"org.tangled.track.ticket","title":{"$type":"org.tangled.markup.markdown#inline","text":"Hello"},"state":"open","createdAt":"2026-10-01T00:00:00Z"}`, true},
 		{"plain title", "org.tangled.track.ticket", `{"$type":"org.tangled.track.ticket","title":"Hello","state":"open","createdAt":"2026-10-01T00:00:00Z"}`, false},
 		{"bad time", "org.tangled.repo.declaration", `{"$type":"org.tangled.repo.declaration","repo":"did:plc:repository","createdAt":"yesterday"}`, false},
+		{"space strongRef attestation", "org.tangled.graph.attestation", `{"$type":"org.tangled.graph.attestation","subject":{"uri":"at:space/did:plc:repository/org.tangled.track.ticket/3m2zq4c6pmk2a","cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"},"createdAt":"2026-12-09T00:00:00Z"}`, true},
+		{"bad at-uri attestation", "org.tangled.graph.attestation", `{"$type":"org.tangled.graph.attestation","subject":{"uri":"https://example.com/not-at-uri","cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"},"createdAt":"2026-12-09T00:00:00Z"}`, false},
 		{"legacy", "sh.tangled.repo", `{"$type":"sh.tangled.repo"}`, false},
 	}
 	for _, test := range tests {

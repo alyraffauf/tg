@@ -64,7 +64,7 @@ func validateRef(reference, base string, value any, depth int) error {
 		}
 		uri, _ := object["uri"].(string)
 		cid, _ := object["cid"].(string)
-		if _, err := syntax.ParseATURI(uri); err != nil {
+		if _, err := syntax.ParseAnyATURI(uri); err != nil {
 			return err
 		}
 		_, err := syntax.ParseCID(cid)
@@ -146,7 +146,7 @@ func validateValue(schema map[string]any, nsid string, value any, depth int) err
 		case "did":
 			_, err = syntax.ParseDID(text)
 		case "at-uri":
-			_, err = syntax.ParseATURI(text)
+			_, err = syntax.ParseAnyATURI(text)
 		case "cid":
 			_, err = syntax.ParseCID(text)
 		case "record-key":
