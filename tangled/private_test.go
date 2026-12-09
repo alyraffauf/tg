@@ -75,7 +75,7 @@ func TestCreateViewerTokenAndPocketCRUD(t *testing.T) {
 			if r.Method != http.MethodPost {
 				t.Errorf("method = %s, want POST", r.Method)
 			}
-			_, _ = w.Write([]byte(`{"token":"vt-123","expiresAt":"2026-12-03T20:00:00Z"}`))
+			_, _ = w.Write([]byte(`{"token":"vt-123","issuedAt":"2026-12-03T19:00:00Z","expiresAt":"2026-12-03T20:00:00Z"}`))
 		case "/xrpc/com.bad-example.pocket.getRecord":
 			if r.URL.Query().Get("collection") != DeclarationCollection || r.URL.Query().Get("rkey") != "secret" {
 				t.Errorf("query = %s", r.URL.RawQuery)
@@ -108,7 +108,7 @@ func TestCreateViewerTokenAndPocketCRUD(t *testing.T) {
 
 	client := Tangled{Client: &atclient.APIClient{Client: server.Client(), Host: server.URL}}
 	vt, err := client.CreateViewerToken(context.Background(), "svc-token")
-	if err != nil || vt.Token != "vt-123" || vt.ExpiresAt != "2026-12-03T20:00:00Z" {
+	if err != nil || vt.Token != "vt-123" || vt.IssuedAt != "2026-12-03T19:00:00Z" || vt.ExpiresAt != "2026-12-03T20:00:00Z" {
 		t.Fatalf("CreateViewerToken() = %+v, %v", vt, err)
 	}
 	rec, err := client.GetPocketRecord(context.Background(), "svc-token", DeclarationCollection, "secret")

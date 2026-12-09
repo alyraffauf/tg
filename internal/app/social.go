@@ -14,16 +14,20 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
-func (s *Service) requireNative(ctx context.Context, repo *tangled.Repo) error {
-	native, err := s.nativeSocial(ctx, repo)
+func (s *Service) requireNativeDescription(ctx context.Context, repo *tangled.Repo) (*knot.Description, error) {
+	description, err := s.describeOriginKnot(ctx, repo)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !native {
-		return fmt.Errorf("this operation requires a knot with social writes")
+	if !description.HasCapability(knot.CapabilitySocialWrites) {
+		return nil, fmt.Errorf("this operation requires a knot with social writes")
 	}
+	return description, nil
+}
 
-	return nil
+func (s *Service) requireNative(ctx context.Context, repo *tangled.Repo) error {
+	_, err := s.requireNativeDescription(ctx, repo)
+	return err
 }
 func (s *Service) socialProcedure(ctx context.Context, repo *tangled.Repo, method string, input map[string]any) (*knot.Receipt, []string, error) {
 	// Provisioning can edit policy before publishing a declaration. Resolved

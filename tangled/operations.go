@@ -73,7 +73,7 @@ func (t *Tangled) GetRef(ctx context.Context, repo, ref string) (string, error) 
 func (t *Tangled) Merge(ctx context.Context, token string, input any) error {
 	client := *t.Client
 	client.Auth = serviceBearer(token)
-	return client.Post(ctx, syntax.NSID("sh.tangled.git.mergeCommit"), input, nil)
+	return client.Post(ctx, syntax.NSID("org.tangled.temp.git.mergeCommit"), input, nil)
 }
 
 type serviceBearer string

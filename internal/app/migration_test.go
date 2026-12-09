@@ -226,8 +226,14 @@ func TestMergeReportsGitSuccessWhenTicketCompletionFails(t *testing.T) {
 	view.mergeHook = func(token string, input any) {
 		merged = true
 		body := input.(map[string]any)
-		if body["style"] != "rebase" {
-			t.Errorf("merge=%+v", body)
+		style, ok := body["style"].(map[string]any)
+		if !ok || style["$type"] != "org.tangled.temp.git.mergeCommit#mergeStyleRebase" {
+			t.Errorf("merge style=%+v", body)
+		}
+		target, _ := body["target"].(map[string]string)
+		source, _ := body["source"].(map[string]string)
+		if target["$type"] != "org.tangled.temp.git.mergeCommit#target" || source["$type"] != "org.tangled.temp.git.mergeCommit#source" {
+			t.Errorf("merge refs=%+v", body)
 		}
 	}
 	service.appview = view

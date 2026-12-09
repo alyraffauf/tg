@@ -58,7 +58,7 @@ func TestSpaceLeaseListAndMintLink(t *testing.T) {
 			if body["repo"] != "did:plc:priv" {
 				t.Errorf("repo = %#v", body["repo"])
 			}
-			fmt.Fprint(w, `{"leases":[{"indexer":"did:web:api.tangled.org","expiresAt":"2026-12-10T00:00:00Z"}]}`)
+			fmt.Fprint(w, `{"leases":[{"indexer":"did:web:api.tangled.org","expiresAt":"2026-12-10T00:00:00Z","leaseSeconds":86400}]}`)
 		case "/xrpc/org.tangled.repo.mintLink":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
@@ -76,7 +76,7 @@ func TestSpaceLeaseListAndMintLink(t *testing.T) {
 	client := NewWithClient("ignored", "token", server.Client())
 	client.Host = server.URL
 	leases, err := client.RefreshLease(context.Background(), "did:plc:priv")
-	if err != nil || len(leases) != 1 || leases[0].Indexer != "did:web:api.tangled.org" {
+	if err != nil || len(leases) != 1 || leases[0].Indexer != "did:web:api.tangled.org" || leases[0].LeaseSeconds != 86400 {
 		t.Fatalf("RefreshLease() = %+v, %v", leases, err)
 	}
 	link, err := client.MintLink(context.Background(), "did:plc:priv", "org.tangled.git.uploadPack", nil)

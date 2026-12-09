@@ -9,8 +9,9 @@ import (
 
 // SpaceLease describes a single indexer's read lease on a private repository.
 type SpaceLease struct {
-	Indexer   string `json:"indexer"`
-	ExpiresAt string `json:"expiresAt"`
+	Indexer      string `json:"indexer"`
+	ExpiresAt    string `json:"expiresAt"`
+	LeaseSeconds int64  `json:"leaseSeconds,omitempty"`
 }
 
 // MintedLink is a short-lived authenticated read URL minted by a knot.

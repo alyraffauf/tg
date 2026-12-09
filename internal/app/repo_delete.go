@@ -73,7 +73,7 @@ func (s *Service) DeleteRepo(ctx context.Context, t Target) (*RepoDeleteResult, 
 	if declaration.Repo != stringValue(repo.Value.RepoDid) {
 		return nil, fmt.Errorf("repository declaration changed while preparing deletion; inspect it before retrying")
 	}
-	token, err := pds.GetServiceAuth(ctx, serviceDID(repo.Value.Knot), "org.tangled.repo.deleteRepo")
+	token, err := pds.GetServiceAuth(ctx, s.writeTokenAudience(ctx, repo.Value.Knot, repoDID), "org.tangled.repo.deleteRepo")
 	if err != nil {
 		return nil, err
 	}

@@ -41,6 +41,7 @@ func NewViewerHTTPClient(base *http.Client) *http.Client {
 // ViewerToken is a short-lived Bobbin viewer token sent via x-tangled-viewer.
 type ViewerToken struct {
 	Token     string `json:"token"`
+	IssuedAt  string `json:"issuedAt,omitempty"`
 	ExpiresAt string `json:"expiresAt"`
 }
 

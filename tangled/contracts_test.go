@@ -90,7 +90,7 @@ func TestDetailedTicketUsesInitialAuthor(t *testing.T) {
 		t.Fatalf("item=%+v err=%v", item, err)
 	}
 }
-func TestFormatPatchStreamsTextAndMergeUsesServedLegacyName(t *testing.T) {
+func TestFormatPatchStreamsTextAndMergeUsesCurrentEndpoint(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			if r.URL.Path != "/xrpc/org.tangled.temp.git.formatPatch" || r.URL.Query().Get("from") != "base" || r.URL.Query().Get("to") != "head" {
@@ -99,7 +99,7 @@ func TestFormatPatchStreamsTextAndMergeUsesServedLegacyName(t *testing.T) {
 			fmt.Fprint(w, "From commit Mon Sep 17 00:00:00 2001\n")
 			return
 		}
-		if r.URL.Path != "/xrpc/sh.tangled.git.mergeCommit" || r.Header.Get("Authorization") != "Bearer push-token" {
+		if r.URL.Path != "/xrpc/org.tangled.temp.git.mergeCommit" || r.Header.Get("Authorization") != "Bearer push-token" {
 			t.Errorf("merge=%s auth=%s", r.URL, r.Header.Get("Authorization"))
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -111,7 +111,7 @@ func TestFormatPatchStreamsTextAndMergeUsesServedLegacyName(t *testing.T) {
 	if err != nil || len(patch) == 0 {
 		t.Fatalf("patch=%q err=%v", patch, err)
 	}
-	if err := client.Merge(context.Background(), "push-token", map[string]string{"style": "rebase"}); err != nil {
+	if err := client.Merge(context.Background(), "push-token", map[string]any{"style": map[string]any{"$type": "org.tangled.temp.git.mergeCommit#mergeStyleRebase"}}); err != nil {
 		t.Fatal(err)
 	}
 }

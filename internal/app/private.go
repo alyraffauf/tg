@@ -62,14 +62,14 @@ func (s *Service) viewerToken(ctx context.Context) (string, error) {
 		activeDID = did
 	}
 
-	now := s.watchTime()
+	started := s.watchTime()
 	s.viewerMu.Lock()
 	gen := s.viewerCache.generation
 	if s.viewerCache.unsupported {
 		s.viewerMu.Unlock()
 		return "", nil
 	}
-	if s.viewerCache.token != "" && (activeDID == "" || s.viewerCache.did == activeDID) && now.Add(time.Minute).Before(s.viewerCache.expiresAt) {
+	if s.viewerCache.token != "" && (activeDID == "" || s.viewerCache.did == activeDID) && started.Add(time.Minute).Before(s.viewerCache.expiresAt) {
 		token := s.viewerCache.token
 		s.viewerMu.Unlock()
 		return token, nil
@@ -99,8 +99,8 @@ func (s *Service) viewerToken(ctx context.Context) (string, error) {
 		}
 		return "", nil
 	}
-	expiresAt, parseErr := time.Parse(time.RFC3339Nano, minted.ExpiresAt)
-	if parseErr != nil || !expiresAt.After(now) {
+	expiresAt, ok := viewerTokenExpiry(started, minted)
+	if !ok {
 		return "", nil
 	}
 	s.viewerMu.Lock()
@@ -116,6 +116,34 @@ func (s *Service) viewerToken(ctx context.Context) (string, error) {
 	}
 	s.viewerMu.Unlock()
 	return minted.Token, nil
+}
+
+// viewerTokenExpiry computes the local expiry time for a minted viewer token.
+// When Bobbin includes issuedAt, lifetime is anchored to the local clock so
+// clock skew between client and server does not misclassify token expiry.
+func viewerTokenExpiry(started time.Time, minted *tangled.ViewerToken) (time.Time, bool) {
+	if minted == nil {
+		return time.Time{}, false
+	}
+	expiresAt, err := time.Parse(time.RFC3339Nano, minted.ExpiresAt)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if minted.IssuedAt != "" {
+		issuedAt, err := time.Parse(time.RFC3339Nano, minted.IssuedAt)
+		if err != nil {
+			return time.Time{}, false
+		}
+		lifetime := expiresAt.Sub(issuedAt)
+		if lifetime <= 0 {
+			return time.Time{}, false
+		}
+		return started.Add(lifetime), true
+	}
+	if !expiresAt.After(started) {
+		return time.Time{}, false
+	}
+	return expiresAt, true
 }
 
 func isViewerTokenUnsupported(err error) bool {
@@ -199,6 +227,26 @@ func (s *Service) knotReaderForHost(ctx context.Context, host, repoDID string, p
 		return nil, wrapPrivateAuthError(fmt.Sprintf("could not authorize %s on private repository", method), err)
 	}
 	return s.knot.New(host, token), nil
+}
+
+// writeTokenAudienceFor picks repoDID when the Knot advertises
+// knot-repo-write-tokens, falling back to the Knot service DID on older Knots.
+func writeTokenAudienceFor(description *knot.Description, knotHost, repoDID string) string {
+	if repoDID != "" && description.HasCapability(knot.CapabilityRepoWriteTokens) {
+		return repoDID
+	}
+	return serviceDID(knotHost)
+}
+
+func (s *Service) writeTokenAudience(ctx context.Context, knotHost, repoDID string) string {
+	if repoDID == "" {
+		return serviceDID(knotHost)
+	}
+	description, err := s.knot.NewPublic(knotHost).DescribeKnot(ctx)
+	if err != nil {
+		return serviceDID(knotHost)
+	}
+	return writeTokenAudienceFor(description, knotHost, repoDID)
 }
 
 // Older Knots ignore createRepo's private field and create a public repository.

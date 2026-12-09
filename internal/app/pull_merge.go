@@ -14,7 +14,8 @@ func (s *Service) MergePull(ctx context.Context, t Target, rkey string) (*MergeP
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireNative(ctx, repo); err != nil {
+	knotDesc, err := s.requireNativeDescription(ctx, repo)
+	if err != nil {
 		return nil, err
 	}
 	did := stringValue(repo.Value.RepoDid)
@@ -71,12 +72,27 @@ func (s *Service) MergePull(ctx context.Context, t Target, rkey string) (*MergeP
 	if err != nil {
 		return nil, err
 	}
-	token, err := pds.GetServiceAuth(ctx, serviceDID(repo.Value.Knot), "org.tangled.git.receivePack")
+	token, err := pds.GetServiceAuth(ctx, writeTokenAudienceFor(knotDesc, repo.Value.Knot, did), "org.tangled.git.receivePack")
 	if err != nil {
 		return nil, err
 	}
-	const method = "sh.tangled.git.mergeCommit"
-	input := map[string]any{"target": map[string]string{"$type": method + "#target", "repo": did, "branch": ticket.TargetBranch, "commit": targetHead}, "source": map[string]string{"$type": method + "#source", "repo": source, "commit": head}, "style": "rebase"}
+	const method = "org.tangled.temp.git.mergeCommit"
+	input := map[string]any{
+		"target": map[string]string{
+			"$type":  method + "#target",
+			"repo":   did,
+			"branch": ticket.TargetBranch,
+			"commit": targetHead,
+		},
+		"source": map[string]string{
+			"$type":  method + "#source",
+			"repo":   source,
+			"commit": head,
+		},
+		"style": map[string]any{
+			"$type": method + "#mergeStyleRebase",
+		},
+	}
 	if err := s.appview.Merge(ctx, token, input); err != nil {
 		return nil, fmt.Errorf("merge request failed; inspect the target branch before retrying: %w", explainMirrorError(err))
 	}

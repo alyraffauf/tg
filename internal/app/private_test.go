@@ -592,6 +592,118 @@ func TestViewerTokenCacheIsolatesAccountsAndValidatesExpiry(t *testing.T) {
 	}
 }
 
+func TestViewerTokenUsesIssuedAtLifetimeUnderClockSkew(t *testing.T) {
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	pds := &testPDS{}
+	sessions := &peekingTestSessions{testSessions: testSessions{pds: pds}, peekDID: "did:plc:alice"}
+	service := testService(pds, &testGit{}, &testKnot{})
+	service.appviewHost = "https://api.tangled.org"
+	service.sessions = sessions
+	service.watchNow = func() time.Time { return now }
+
+	// Server clock is 2 hours behind local clock, issuing a 1-hour token whose
+	// expiresAt looks expired on the local wall clock.
+	service.appview = testAppview{viewerToken: &tangled.ViewerToken{
+		Token:     "skew-behind-tok",
+		IssuedAt:  now.Add(-2 * time.Hour).Format(time.RFC3339),
+		ExpiresAt: now.Add(-1 * time.Hour).Format(time.RFC3339),
+	}}
+	tok, err := service.viewerToken(context.Background())
+	if err != nil || tok != "skew-behind-tok" {
+		t.Fatalf("viewerToken(server behind) = %q, %v; want skew-behind-tok", tok, err)
+	}
+
+	// Token stays cached for 58 minutes, then refreshes once within 1 minute of expiry.
+	now = now.Add(58 * time.Minute)
+	service.appview = testAppview{viewerToken: &tangled.ViewerToken{
+		Token:     "refreshed-tok",
+		IssuedAt:  now.Add(2 * time.Hour).Format(time.RFC3339),
+		ExpiresAt: now.Add(3 * time.Hour).Format(time.RFC3339),
+	}}
+	if tok, err := service.viewerToken(context.Background()); err != nil || tok != "skew-behind-tok" {
+		t.Fatalf("viewerToken(cached) = %q, %v; want skew-behind-tok", tok, err)
+	}
+	now = now.Add(2 * time.Minute)
+	if tok, err := service.viewerToken(context.Background()); err != nil || tok != "refreshed-tok" {
+		t.Fatalf("viewerToken(after expiry) = %q, %v; want refreshed-tok", tok, err)
+	}
+
+	// Malformed issuedAt or non-positive lifetime is rejected.
+	service.clearViewerTokenCache()
+	for _, tc := range []tangled.ViewerToken{
+		{Token: "bad", IssuedAt: "not-a-time", ExpiresAt: now.Add(time.Hour).Format(time.RFC3339)},
+		{Token: "bad", IssuedAt: now.Format(time.RFC3339), ExpiresAt: now.Format(time.RFC3339)},
+	} {
+		service.appview = testAppview{viewerToken: &tc}
+		if tok, err := service.viewerToken(context.Background()); err != nil || tok != "" {
+			t.Fatalf("viewerToken(%+v) = %q, %v; want empty", tc, tok, err)
+		}
+	}
+}
+
+func TestWriteTokenAudienceFollowsRepoWriteTokensCapability(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		capabilities []string
+		wantAudience string
+	}{
+		{
+			name:         "legacy knot uses service DID",
+			capabilities: []string{knot.CapabilitySocialWrites},
+			wantAudience: "did:web:knot.example",
+		},
+		{
+			name:         "capable knot uses repo DID",
+			capabilities: []string{knot.CapabilitySocialWrites, knot.CapabilityRepoWriteTokens},
+			wantAudience: "did:plc:repo",
+		},
+	} {
+		t.Run("merge/"+tc.name, func(t *testing.T) {
+			service, pds, origin := migrationService(t)
+			origin.capabilities = tc.capabilities
+			view := service.appview.(testAppview)
+			view.ticket = &ticketList(true).Items[0]
+			service.appview = view
+			origin.records = map[string]*atproto.GetRecordOutput{
+				tangled.IssueCollection + "/3m2zq4c6pmk2a": {
+					URI:   "at://did:plc:repo/" + tangled.IssueCollection + "/3m2zq4c6pmk2a",
+					CID:   cidPointer(),
+					Value: ticketRecord("PR", "", "main"),
+				},
+			}
+			if _, err := service.MergePull(context.Background(), migrationTarget(), "3m2zq4c6pmk2a"); err != nil {
+				t.Fatalf("MergePull() error = %v", err)
+			}
+			var pushAud string
+			for i, method := range pds.serviceAuthLexiconMethods {
+				if method == "org.tangled.git.receivePack" {
+					pushAud = pds.serviceAuthAudiences[i]
+				}
+			}
+			if pushAud != tc.wantAudience {
+				t.Fatalf("receivePack audience = %q, want %q", pushAud, tc.wantAudience)
+			}
+		})
+
+		t.Run("delete/"+tc.name, func(t *testing.T) {
+			service, pds, origin := migrationService(t)
+			origin.capabilities = tc.capabilities
+			if _, err := service.DeleteRepo(context.Background(), migrationTarget()); err != nil {
+				t.Fatalf("DeleteRepo() error = %v", err)
+			}
+			var deleteAud string
+			for i, method := range pds.serviceAuthLexiconMethods {
+				if method == "org.tangled.repo.deleteRepo" {
+					deleteAud = pds.serviceAuthAudiences[i]
+				}
+			}
+			if deleteAud != tc.wantAudience {
+				t.Fatalf("deleteRepo audience = %q, want %q", deleteAud, tc.wantAudience)
+			}
+		})
+	}
+}
+
 func TestPrivateWatchRejectsReplayForDifferentAccountOrRevokedAccess(t *testing.T) {
 	pds := &testPDS{}
 	sessions := &peekingTestSessions{testSessions: testSessions{pds: pds}, peekDID: "did:plc:owner"}

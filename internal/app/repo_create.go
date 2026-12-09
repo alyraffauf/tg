@@ -223,9 +223,9 @@ func (s *Service) provisionRepo(ctx context.Context, in provisionRepoInput) (*pr
 	return provisioned, nil
 }
 func (s *Service) deleteProvisionedRepo(ctx context.Context, pds pdsClient, host string, private bool, in knot.DeleteRepoInput) error {
-	audience := serviceDID(host)
-	if private && in.Repo != "" {
-		audience = in.Repo
+	audience := in.Repo
+	if !private || audience == "" {
+		audience = s.writeTokenAudience(ctx, host, in.Repo)
 	}
 	token, err := pds.GetServiceAuth(ctx, audience, "org.tangled.repo.deleteRepo")
 	if err != nil {

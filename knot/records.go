@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	CapabilityPrivateRepos  = "knot-private-repos"
-	CapabilityLink          = "knot-link"
-	CapabilitySocialWrites  = "knot-social-writes"
-	CapabilityRepoTokenMint = "knot-repo-token-mint"
+	CapabilityPrivateRepos    = "knot-private-repos"
+	CapabilityLink            = "knot-link"
+	CapabilitySocialWrites    = "knot-social-writes"
+	CapabilityRepoTokenMint   = "knot-repo-token-mint"
+	CapabilityRepoWriteTokens = "knot-repo-write-tokens"
 )
 
 type Description struct {
