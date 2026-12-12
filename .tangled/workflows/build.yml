@@ -9,11 +9,39 @@ engine: "nixery"
 dependencies:
   nixpkgs:
     - nix
+    - cachix
 
 steps:
+  - name: "Configure Cachix"
+    command: |
+      mkdir -p /etc/nix
+      printf '%s\n' \
+        'extra-substituters = https://tg.cachix.org' \
+        'extra-trusted-public-keys = tg.cachix.org-1:e2ux5xNOJcVN2s4iA0+Q1Ptc50scVTx63EDRr8S6B+Q=' \
+        >> /etc/nix/nix.conf
+      if [ -n "${CACHIX_AUTH_TOKEN:-}" ]; then
+        : > /tmp/cachix-paths
+        if [ ! -f /etc/nix/post-build-hook.sh ]; then
+          printf '#!/bin/sh\n' > /etc/nix/post-build-hook.sh
+          chmod +x /etc/nix/post-build-hook.sh
+          printf '%s\n' 'post-build-hook = /etc/nix/post-build-hook.sh' >> /etc/nix/nix.conf
+        fi
+        printf '%s\n' 'for p in $OUT_PATHS; do printf "%s\n" "$p" >> /tmp/cachix-paths; done' >> /etc/nix/post-build-hook.sh
+      fi
   - name: "Check formatting"
     command: "nix --extra-experimental-features 'nix-command flakes' fmt -- --ci"
   - name: "Build tg"
     command: "nix --extra-experimental-features 'nix-command flakes' build .#tg"
   - name: "Build tgmcp"
     command: "nix --extra-experimental-features 'nix-command flakes' build .#tgmcp"
+  - name: "Push to Cachix"
+    command: |
+      if [ -z "${CACHIX_AUTH_TOKEN:-}" ]; then
+        echo "CACHIX_AUTH_TOKEN not set; skipping Cachix push"
+        exit 0
+      fi
+      if [ ! -s /tmp/cachix-paths ]; then
+        echo "No new store paths built; skipping Cachix push"
+        exit 0
+      fi
+      cachix push tg < /tmp/cachix-paths
