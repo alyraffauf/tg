@@ -10,8 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alyraffauf/tg/internal/tangledlex"
 	"github.com/bluesky-social/indigo/atproto/atclient"
+
+	"github.com/alyraffauf/tg/internal/tangledlex"
 )
 
 func TestPutRecordRejectsInvalidTangledRecordBeforeRequest(t *testing.T) {
@@ -29,7 +30,7 @@ func TestPutRecordRejectsInvalidTangledRecordBeforeRequest(t *testing.T) {
 
 func TestPutRecordSendsValidatedTangledRecord(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		defer request.Body.Close()
+		defer func() { _ = request.Body.Close() }()
 		var input PutRecordInput
 		if err := json.NewDecoder(request.Body).Decode(&input); err != nil {
 			t.Fatal(err)
@@ -70,7 +71,7 @@ func TestRecordUpdateRoundTripsFetchedCIDAsSwapRecord(t *testing.T) {
 		case http.MethodGet:
 			_, _ = writer.Write([]byte(`{"uri":"at://did:plc:abc123/org.tangled.repo.declaration/example","cid":"bafyreifetched","value":{"$type":"org.tangled.repo.declaration","repo":"did:plc:repo","createdAt":"2026-07-25T12:00:00Z"}}`))
 		case http.MethodPost:
-			defer request.Body.Close()
+			defer func() { _ = request.Body.Close() }()
 			var input struct {
 				SwapRecord string `json:"swapRecord"`
 			}

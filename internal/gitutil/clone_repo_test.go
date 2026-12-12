@@ -14,7 +14,7 @@ func TestCloneRepoTerminatesGitOptions(t *testing.T) {
 	argsFile := filepath.Join(t.TempDir(), "args")
 	gitPath := filepath.Join(binDir, "git")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$TG_TEST_ARGS_FILE\"\n"
-	if err := os.WriteFile(gitPath, []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(gitPath, []byte(script), 0o700); err != nil { //nolint:gosec // fake git test script must be executable
 		t.Fatalf("write fake git: %v", err)
 	}
 	t.Setenv("PATH", binDir)
@@ -26,7 +26,7 @@ func TestCloneRepoTerminatesGitOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CloneRepo() error = %v", err)
 	}
-	data, err := os.ReadFile(argsFile)
+	data, err := os.ReadFile(argsFile) //nolint:gosec // reads test output file inside t.TempDir()
 	if err != nil {
 		t.Fatalf("read fake git arguments: %v", err)
 	}
@@ -43,7 +43,7 @@ func TestCloneRepoPassesEphemeralHTTPSAuthHeaderViaEnv(t *testing.T) {
 	envFile := filepath.Join(t.TempDir(), "env")
 	gitPath := filepath.Join(binDir, "git")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$TG_TEST_ARGS_FILE\"\nprintf 'COUNT=%s\\nK0=%s\\nV0=%s\\nK1=%s\\nV1=%s\\n' \"$GIT_CONFIG_COUNT\" \"$GIT_CONFIG_KEY_0\" \"$GIT_CONFIG_VALUE_0\" \"$GIT_CONFIG_KEY_1\" \"$GIT_CONFIG_VALUE_1\" > \"$TG_TEST_ENV_FILE\"\n"
-	if err := os.WriteFile(gitPath, []byte(script), 0o755); err != nil {
+	if err := os.WriteFile(gitPath, []byte(script), 0o700); err != nil { //nolint:gosec // fake git test script must be executable
 		t.Fatalf("write fake git: %v", err)
 	}
 	t.Setenv("PATH", binDir)
@@ -63,14 +63,14 @@ func TestCloneRepoPassesEphemeralHTTPSAuthHeaderViaEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CloneRepo() error = %v", err)
 	}
-	argsData, err := os.ReadFile(argsFile)
+	argsData, err := os.ReadFile(argsFile) //nolint:gosec // reads test output file inside t.TempDir()
 	if err != nil {
 		t.Fatalf("read args: %v", err)
 	}
 	if strings.Contains(string(argsData), "secret-jwt") {
 		t.Fatalf("auth token leaked into git argv: %s", string(argsData))
 	}
-	envData, err := os.ReadFile(envFile)
+	envData, err := os.ReadFile(envFile) //nolint:gosec // reads test output file inside t.TempDir()
 	if err != nil {
 		t.Fatalf("read env: %v", err)
 	}

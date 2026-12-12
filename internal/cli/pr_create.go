@@ -5,8 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 type pullCreateService interface {
@@ -14,8 +15,18 @@ type pullCreateService interface {
 	TargetFromCWD(context.Context) (app.Target, error)
 }
 
+type prCreateOptions struct {
+	title            string
+	bodyText         string
+	bodyFile         string
+	base             string
+	head             string
+	repository       string
+	sourceRepository string
+}
+
 func newPRCreateCommand(service pullCreateService) *cobra.Command {
-	var title, bodyText, bodyFile, base, head, repository, sourceRepository string
+	var opts prCreateOptions
 
 	command := &cobra.Command{
 		Use:   "create",
@@ -35,91 +46,118 @@ Local Markdown images are uploaded automatically (maximum 1,000,000 bytes each).
 Image paths are relative to the body file, or the current directory when using
 --body or the editor. Remote image URLs are left unchanged.`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			body, err := commandBody(bodyText, bodyFile)
-			if err != nil {
-				return err
-			}
-			openEditor := !cmd.Flags().Changed("title") && !cmd.Flags().Changed("body") && !cmd.Flags().Changed("body-file")
-			if !cmd.Flags().Changed("title") && !openEditor {
-				return fmt.Errorf("provide --title when --body or --body-file is used")
-			}
-			repoDir, err := getwd()
-			if err != nil {
-				return err
-			}
-			target, err := resolveTargetFlag(ctx, repository, service)
-			if err != nil {
-				return err
-			}
-			var source *app.Target
-			if sourceRepository != "" {
-				st, err := app.ParseTarget(sourceRepository)
-				if err != nil {
-					return err
-				}
-				source = &st
-			}
-			draft := titledDraft{}
-			if openEditor {
-				draft, err = editTitledDraft(ctx, "pull request", "tg-pull-request-*.md", titledDraftTemplate, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
-				if errors.Is(err, errTitledDraftCanceled) {
-					fmt.Fprintln(cmd.ErrOrStderr(), "Pull request creation canceled.")
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				title = draft.Title
-				body = draft.Body
-			}
-			result, err := service.CreatePull(ctx, app.CreatePullInput{
-				RepoDir:  repoDir,
-				ImageDir: bodyImageDir(bodyFile),
-				Title:    title,
-				Body:     body,
-				Base:     base,
-				Head:     head,
-				Target:   target,
-				Source:   source,
-			})
-			// A failed submission can leave a ticket behind; report it before the error.
-			if result != nil {
-				if outputErr := output(cmd, result, func(created *app.PRCreateResult) { renderPullCreate(cmd, created) }); outputErr != nil {
-					return errors.Join(err, outputErr)
-				}
-			}
-			if err != nil {
-				if draft.Path != "" {
-					return fmt.Errorf("%w; draft saved to %s", err, draft.Path)
-				}
-				return err
-			}
-			if draft.Path != "" {
-				removeTitledDraft(draft.Path, "pull request", cmd.ErrOrStderr())
-			}
-			return nil
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runPRCreate(cmd, service, opts)
 		},
 	}
-	command.Flags().StringVarP(&title, "title", "t", "", "Pull request title")
-	command.Flags().StringVarP(&bodyText, "body", "b", "", "Pull request body")
-	command.Flags().StringVarP(&bodyFile, "body-file", "F", "", "Read pull request body from file")
+	command.Flags().StringVarP(&opts.title, "title", "t", "", "Pull request title")
+	command.Flags().StringVarP(&opts.bodyText, "body", "b", "", "Pull request body")
+	command.Flags().StringVarP(&opts.bodyFile, "body-file", "F", "", "Read pull request body from file")
 	command.MarkFlagsMutuallyExclusive("body", "body-file")
-	command.Flags().StringVarP(&base, "base", "B", "", "Local or remote-tracking ref selecting the target branch; uses its published tip (required for forks)")
-	command.Flags().StringVarP(&head, "head", "H", "", "Source branch (default: current branch)")
-	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
-	command.Flags().StringVar(&sourceRepository, "source-repo", "", "Source repository as handle/repo")
+	command.Flags().StringVarP(&opts.base, "base", "B", "", "Local or remote-tracking ref selecting the target branch; uses its published tip (required for forks)")
+	command.Flags().StringVarP(&opts.head, "head", "H", "", "Source branch (default: current branch)")
+	command.Flags().StringVarP(&opts.repository, "repo", "R", "", "Target repository as handle/repo")
+	command.Flags().StringVar(&opts.sourceRepository, "source-repo", "", "Source repository as handle/repo")
 	return command
+}
+
+func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOptions) error {
+	ctx := cmd.Context()
+	body, err := commandBody(opts.bodyText, opts.bodyFile)
+	if err != nil {
+		return err
+	}
+	openEditor := !cmd.Flags().Changed("title") && !cmd.Flags().Changed("body") && !cmd.Flags().Changed("body-file")
+	if !cmd.Flags().Changed("title") && !openEditor {
+		return errors.New("provide --title when --body or --body-file is used")
+	}
+	repoDir, err := getwd()
+	if err != nil {
+		return err
+	}
+	target, err := resolveTargetFlag(ctx, opts.repository, service)
+	if err != nil {
+		return err
+	}
+	var source *app.Target
+	if parsedSource, ok, parseErr := parseOptionalTarget(opts.sourceRepository); parseErr != nil {
+		return parseErr
+	} else if ok {
+		source = &parsedSource
+	}
+
+	title := opts.title
+	var draftPath string
+	if openEditor {
+		draft, canceled, draftErr := editPRCreateDraft(cmd)
+		if canceled || draftErr != nil {
+			return draftErr
+		}
+		title, body, draftPath = draft.Title, draft.Body, draft.Path
+	}
+
+	result, createErr := service.CreatePull(ctx, app.CreatePullInput{
+		RepoDir:  repoDir,
+		ImageDir: bodyImageDir(opts.bodyFile),
+		Title:    title,
+		Body:     body,
+		Base:     opts.base,
+		Head:     opts.head,
+		Target:   target,
+		Source:   source,
+	})
+	return finishPRCreate(cmd, result, draftPath, createErr)
+}
+
+func parseOptionalTarget(repository string) (app.Target, bool, error) {
+	if repository == "" {
+		return app.Target{}, false, nil
+	}
+	parsed, err := app.ParseTarget(repository)
+	if err != nil {
+		return app.Target{}, false, err
+	}
+	return parsed, true, nil
+}
+
+func editPRCreateDraft(cmd *cobra.Command) (titledDraft, bool, error) {
+	draft, err := editTitledDraft(cmd.Context(), "pull request", "tg-pull-request-*.md", titledDraftTemplate, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	if errors.Is(err, errTitledDraftCanceled) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Pull request creation canceled.")
+		return titledDraft{}, true, nil
+	}
+	if err != nil {
+		return titledDraft{}, false, err
+	}
+	return draft, false, nil
+}
+
+func finishPRCreate(cmd *cobra.Command, result *app.PRCreateResult, draftPath string, createErr error) error {
+	// A failed submission can leave a ticket behind; report it before the error.
+	if result != nil {
+		if outputErr := output(cmd, result, func(created *app.PRCreateResult) { renderPullCreate(cmd, created) }); outputErr != nil {
+			return errors.Join(createErr, outputErr)
+		}
+	}
+	if createErr != nil {
+		if draftPath != "" {
+			return fmt.Errorf("%w; draft saved to %s", createErr, draftPath)
+		}
+		return createErr
+	}
+	if draftPath != "" {
+		removeTitledDraft(draftPath, "pull request", cmd.ErrOrStderr())
+	}
+	return nil
 }
 
 func renderPullCreate(cmd *cobra.Command, created *app.PRCreateResult) {
 	switch created.PatchStatus {
 	case app.PatchRejected:
-		fmt.Fprintf(cmd.ErrOrStderr(), "Created ticket %s, but its patch was rejected; remove or reuse the ticket before retrying\n", created.URI)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Created ticket %s, but its patch was rejected; remove or reuse the ticket before retrying\n", created.URI)
 	case app.PatchUnknown:
-		fmt.Fprintf(cmd.ErrOrStderr(), "Created ticket %s, but its patch may not have been saved; inspect it before retrying\n", created.URI)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Created ticket %s, but its patch may not have been saved; inspect it before retrying\n", created.URI)
 	default:
-		fmt.Fprintf(cmd.OutOrStdout(), "Created pull request %s (%s -> %s)\n", created.URI, created.Head, created.Base)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created pull request %s (%s -> %s)\n", created.URI, created.Head, created.Base)
 	}
 }

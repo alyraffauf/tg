@@ -55,11 +55,11 @@ func TestOAuthScopeMismatchSignsOutOnlyTheSelectedAccount(t *testing.T) {
 			if errors.Is(err, ErrNotAuthenticated) {
 				t.Fatal("scope mismatch permits authentication fallback")
 			}
-			if _, err := store.GetSession(ctx, did, ""); !errors.Is(err, keyring.ErrNotFound) {
-				t.Fatalf("stale session remains: %v", err)
+			if _, getErr := store.GetSession(ctx, did, ""); !errors.Is(getErr, keyring.ErrNotFound) {
+				t.Fatalf("stale session remains: %v", getErr)
 			}
-			if _, err := store.Account(did.String()); !errors.Is(err, keyring.ErrNotFound) {
-				t.Fatalf("stale account remains: %v", err)
+			if _, acctErr := store.Account(did.String()); !errors.Is(acctErr, keyring.ErrNotFound) {
+				t.Fatalf("stale account remains: %v", acctErr)
 			}
 			remaining, err := store.GetSession(ctx, other.AccountDID, "")
 			if err != nil || !reflect.DeepEqual(*remaining, other) {

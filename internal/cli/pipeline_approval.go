@@ -3,8 +3,9 @@ package cli
 import (
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newPipelineApproveCommand(service *app.Service) *cobra.Command {
@@ -24,7 +25,7 @@ func newPipelineApproveCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(result *app.PipelineApproveResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Approved pipeline %s.\n", result.Pipeline)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Approved pipeline %s.\n", result.Pipeline)
 			})
 		},
 	}
@@ -50,7 +51,7 @@ func newPipelineRetryCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(result *app.PipelineRetryResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Created pipeline %s from %s.\n", result.Pipeline, result.OriginalPipeline)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created pipeline %s from %s.\n", result.Pipeline, result.OriginalPipeline)
 			})
 		},
 	}

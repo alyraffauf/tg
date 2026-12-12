@@ -193,7 +193,7 @@ func TestPipelineApprovalAndRetryContracts(t *testing.T) {
 				t.Errorf("retry=%+v", input)
 			}
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"pipeline":"new-pipeline"}`)
+			_, _ = fmt.Fprint(w, `{"pipeline":"new-pipeline"}`)
 		default:
 			t.Errorf("unexpected route=%s", r.URL)
 		}
@@ -203,7 +203,7 @@ func TestPipelineApprovalAndRetryContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.ApprovePipeline(context.Background(), ApprovePipelineInput{Repo: "did:plc:repo", Pipeline: "opaque-pipeline"}); err != nil {
+	if err = client.ApprovePipeline(context.Background(), ApprovePipelineInput{Repo: "did:plc:repo", Pipeline: "opaque-pipeline"}); err != nil {
 		t.Fatal(err)
 	}
 	retry, err := client.RetryPipeline(context.Background(), RetryPipelineInput{Repo: "did:plc:repo", Pipeline: "opaque-pipeline", Workflows: []string{"build.yml"}})
@@ -226,7 +226,7 @@ func TestPipelineMutationsPreserveDenialsAndRejectMissingReceipts(t *testing.T) 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(test.status)
-				fmt.Fprint(w, test.body)
+				_, _ = fmt.Fprint(w, test.body)
 			}))
 			defer server.Close()
 			client, _ := NewWithToken(server.URL, "token", server.Client())
@@ -256,7 +256,7 @@ func TestTriggerPipelineNotificationResponses(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, test.body)
+				_, _ = fmt.Fprint(w, test.body)
 			}))
 			defer server.Close()
 			client, err := NewWithToken(server.URL, "token", server.Client())

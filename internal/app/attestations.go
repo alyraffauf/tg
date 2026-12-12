@@ -14,11 +14,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/syntax"
+
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/internal/fsutil"
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 func nowString() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -59,16 +60,17 @@ func (s *Service) attestationDir(actor string) (string, error) {
 	digest := sha256.Sum256([]byte(actor))
 	return filepath.Join(root, hex.EncodeToString(digest[:])), nil
 }
+
 func (s *Service) queueAttestation(ctx context.Context, pds pdsClient, actor string, receipt knot.Receipt, private bool) error {
 	dir, err := s.attestationDir(actor)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err = os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	var clock [2]byte
-	if _, err := rand.Read(clock[:]); err != nil {
+	if _, err = rand.Read(clock[:]); err != nil {
 		return err
 	}
 	entry := AttestationEntry{Rkey: string(syntax.NewTIDNow(uint(clock[0])<<2 | uint(clock[1]&3))), Change: receipt.Change, Private: private, CreatedAt: nowString()}
@@ -83,17 +85,17 @@ func (s *Service) queueAttestation(ctx context.Context, pds pdsClient, actor str
 		return err
 	}
 	temporary := file.Name()
-	defer os.Remove(temporary)
-	if err := file.Chmod(0600); err != nil {
-		file.Close()
+	defer func() { _ = os.Remove(temporary) }()
+	if err = file.Chmod(0o600); err != nil {
+		_ = file.Close()
 		return err
 	}
 	if _, err = file.Write(data); err != nil {
-		file.Close()
+		_ = file.Close()
 		return err
 	}
 	if err = file.Sync(); err != nil {
-		file.Close()
+		_ = file.Close()
 		return err
 	}
 	if err = file.Close(); err != nil {
@@ -103,11 +105,12 @@ func (s *Service) queueAttestation(ctx context.Context, pds pdsClient, actor str
 	if err = os.Link(temporary, path); err != nil {
 		return err
 	}
-	if err := fsutil.SyncDir(dir); err != nil {
+	if err = fsutil.SyncDir(dir); err != nil {
 		return err
 	}
 	return s.attestEntry(ctx, pds, actor, entry, path)
 }
+
 func (s *Service) attestEntry(ctx context.Context, pds pdsClient, actor string, entry AttestationEntry, path string) error {
 	record := map[string]any{"$type": tangled.AttestationCollection, "subject": entry.Subject, "createdAt": entry.CreatedAt}
 	if entry.Change != "" {
@@ -160,8 +163,10 @@ func (s *Service) pendingAttestations(actor string) (items []AttestationEntry, d
 	sort.Slice(items, func(i, j int) bool { return items[i].Rkey < items[j].Rkey })
 	return items, dir, warnings, nil
 }
+
 func readPendingAttestation(path string) (AttestationEntry, error) {
 	var entry AttestationEntry
+	//nolint:gosec // path is an attestation file within the actor's attestation directory.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return entry, err
@@ -183,6 +188,7 @@ func readPendingAttestation(path string) (AttestationEntry, error) {
 	}
 	return entry, nil
 }
+
 func (s *Service) ListPendingAttestations(ctx context.Context) (*AttestationListResult, error) {
 	actor, err := s.sessions.CurrentDID(ctx)
 	if err != nil {

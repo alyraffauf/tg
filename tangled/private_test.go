@@ -32,7 +32,7 @@ func TestViewerAuthAttachesHeaderOnlyToUnauthedGET(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var gotHeader string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				gotHeader = r.Header.Get("x-tangled-viewer")
+				gotHeader = r.Header.Get("X-Tangled-Viewer")
 				w.WriteHeader(http.StatusOK)
 			}))
 			defer server.Close()
@@ -42,7 +42,7 @@ func TestViewerAuthAttachesHeaderOnlyToUnauthedGET(t *testing.T) {
 				calls++
 				return tc.token, tc.tokenErr
 			}}
-			req, err := http.NewRequestWithContext(context.Background(), tc.method, server.URL, nil)
+			req, err := http.NewRequestWithContext(context.Background(), tc.method, server.URL, http.NoBody)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestViewerAuthAttachesHeaderOnlyToUnauthedGET(t *testing.T) {
 			if err != nil {
 				t.Fatalf("DoWithAuth() error = %v", err)
 			}
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if gotHeader != tc.wantHeader {
 				t.Fatalf("x-tangled-viewer = %q, want %q", gotHeader, tc.wantHeader)
 			}
@@ -141,7 +141,7 @@ func TestRepoUnmarshalPreservesPrivateVisibility(t *testing.T) {
 func TestNewViewerHTTPClientBlocksCrossOriginRedirectWithViewerHeader(t *testing.T) {
 	var secondSawToken string
 	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		secondSawToken = r.Header.Get("x-tangled-viewer")
+		secondSawToken = r.Header.Get("X-Tangled-Viewer")
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer second.Close()
@@ -153,13 +153,13 @@ func TestNewViewerHTTPClientBlocksCrossOriginRedirectWithViewerHeader(t *testing
 
 	client := NewViewerHTTPClient(first.Client())
 	auth := ViewerAuth{Token: func(context.Context) (string, error) { return "secret-viewer-jwt", nil }}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, first.URL+"/xrpc/org.tangled.repo.getRepoByRepoDid", nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, first.URL+"/xrpc/org.tangled.repo.getRepoByRepoDid", http.NoBody)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp, err := auth.DoWithAuth(client, req, syntax.NSID("org.tangled.repo.getRepoByRepoDid"))
 	if resp != nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 	if err == nil {
 		t.Fatalf("expected cross-origin redirect error, got nil")

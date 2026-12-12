@@ -18,6 +18,7 @@ import (
 
 type watchAppview struct {
 	appviewClient
+
 	patches    []tangled.Patch
 	comments   map[string][]tangled.CommentView
 	commentErr error
@@ -27,6 +28,7 @@ type watchAppview struct {
 func (view *watchAppview) ListPatches(context.Context, string) ([]tangled.Patch, error) {
 	return view.patches, nil
 }
+
 func (view *watchAppview) ListComments(_ context.Context, subject string) ([]tangled.CommentView, error) {
 	view.subjects = append(view.subjects, subject)
 	return view.comments[subject], view.commentErr
@@ -34,6 +36,7 @@ func (view *watchAppview) ListComments(_ context.Context, subject string) ([]tan
 
 type watchHistory struct {
 	knotClient
+
 	pages     map[string]*knot.RecordVersions
 	values    map[string]json.RawMessage
 	failedCID string
@@ -49,7 +52,8 @@ func (history *watchHistory) ListRecordVersions(_ context.Context, uri, cursor s
 	}
 	return &knot.RecordVersions{URI: uri}, nil
 }
-func (history *watchHistory) GetRecordVersion(_ context.Context, _ string, cid string) (json.RawMessage, error) {
+
+func (history *watchHistory) GetRecordVersion(_ context.Context, _, cid string) (json.RawMessage, error) {
 	if cid == history.failedCID {
 		return nil, errors.New("block unavailable")
 	}
@@ -135,7 +139,7 @@ func TestWatchHistoryRetainsEditsRevertsAndPartialProgress(t *testing.T) {
 	for _, event := range second.Events {
 		if event.Type == "ticket.updated" {
 			var change pullRecordEvent
-			if err := json.Unmarshal(event.Data, &change); err != nil {
+			if err = json.Unmarshal(event.Data, &change); err != nil {
 				t.Fatal(err)
 			}
 			changes = append(changes, change)
@@ -250,30 +254,33 @@ func TestWatchLimitsExpiryMismatchAndLocking(t *testing.T) {
 		t.Fatalf("retry=%+v err=%v", next, err)
 	}
 	path := filepath.Join(service.watchDirectory, id+".json")
+	//nolint:gosec // test reads session file inside t.TempDir().
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var session watchSession
-	if err := json.Unmarshal(raw, &session); err != nil {
+	if err = json.Unmarshal(raw, &session); err != nil {
 		t.Fatal(err)
 	}
 	_, _, lock, err := openWatchSession(service.watchDirectory, first.Cursor, session.PR, session.Scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := openWatchSession(service.watchDirectory, first.Cursor, session.PR, session.Scope); err == nil {
+	if _, _, _, err = openWatchSession(service.watchDirectory, first.Cursor, session.PR, session.Scope); err == nil {
 		t.Fatal("concurrent session lock accepted")
 	}
-	lock.Close()
-	if _, _, _, err := openWatchSession(service.watchDirectory, first.Cursor, "another PR", session.Scope); err == nil {
+	if err = lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = openWatchSession(service.watchDirectory, first.Cursor, "another PR", session.Scope); err == nil {
 		t.Fatal("accepted cursor on another PR")
 	}
 	session.CreatedAt = time.Now().Add(-watchSessionTTL - time.Hour)
-	if err := saveWatchSession(service.watchDirectory, &session); err != nil {
+	if err = saveWatchSession(service.watchDirectory, &session); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.WatchPullBatch(context.Background(), input); err == nil || err.Error() != "cursor_expired" {
+	if _, err = service.WatchPullBatch(context.Background(), input); err == nil || err.Error() != "cursor_expired" {
 		t.Fatalf("expiry: %v", err)
 	}
 }
@@ -382,6 +389,7 @@ func (view *watchAppview) ListCommentsPage(ctx context.Context, subject, cursor 
 
 type offlineWatchRepo struct {
 	appviewClient
+
 	calls int
 }
 
@@ -389,6 +397,7 @@ func (view *offlineWatchRepo) GetRepo(context.Context, string) (*tangled.Repo, e
 	view.calls++
 	return nil, errors.New("repo lookup offline")
 }
+
 func (view *offlineWatchRepo) GetRepoByDID(context.Context, string) (*tangled.Repo, error) {
 	view.calls++
 	return nil, errors.New("repo lookup offline")
@@ -419,6 +428,7 @@ func TestWatchReplaysLocallyDuringRepositoryOutage(t *testing.T) {
 
 type interruptedWatchHistory struct {
 	*watchHistory
+
 	cursors     []string
 	interrupted bool
 }
@@ -507,6 +517,7 @@ func TestWatchSlowTicketDoesNotStarveHistory(t *testing.T) {
 
 type slowWatchPipeline struct {
 	pipelineClient
+
 	fast       *spindle.Pipeline
 	discovered spindle.Pipeline
 	calls      []string
@@ -520,7 +531,8 @@ func (client *slowWatchPipeline) GetPipeline(ctx context.Context, id string, _ .
 	}
 	return client.fast, nil
 }
-func (client *slowWatchPipeline) QueryPipelines(ctx context.Context, _ string, _ string, _ ...string) (*spindle.QueryPipelinesOutput, error) {
+
+func (client *slowWatchPipeline) QueryPipelines(ctx context.Context, _, _ string, _ ...string) (*spindle.QueryPipelinesOutput, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -591,12 +603,13 @@ func TestWatchLargeRevisionCanBeDeliveredWithRaisedLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _, _ := parseWatchCursor(first.Cursor)
+	//nolint:gosec // test reads session file inside t.TempDir().
 	state, err := os.ReadFile(filepath.Join(service.watchDirectory, id+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var metadata watchSession
-	if err := json.Unmarshal(state, &metadata); err != nil {
+	if err = json.Unmarshal(state, &metadata); err != nil {
 		t.Fatal(err)
 	}
 	session, _, lock, err := openWatchSession(service.watchDirectory, first.Cursor, metadata.PR, metadata.Scope)
@@ -609,10 +622,12 @@ func TestWatchLargeRevisionCanBeDeliveredWithRaisedLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	session.emit("ticket.updated", "knot", pullRecordEvent{URI: "uri", Previous: raw, Value: raw}, "", "")
-	if err := saveWatchSession(service.watchDirectory, session); err != nil {
+	if err = saveWatchSession(service.watchDirectory, session); err != nil {
 		t.Fatal(err)
 	}
-	lock.Close()
+	if err = lock.Close(); err != nil {
+		t.Fatal(err)
+	}
 	input.Cursor = first.Cursor
 	limited, err := service.WatchPullBatch(context.Background(), input)
 	if err != nil {
@@ -638,12 +653,13 @@ func TestWatchStagingRecoveryDoesNotRemoveActiveSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, _, _ := parseWatchCursor(first.Cursor)
+	//nolint:gosec // test reads session file inside t.TempDir().
 	raw, err := os.ReadFile(filepath.Join(service.watchDirectory, id+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var stored watchSession
-	if err := json.Unmarshal(raw, &stored); err != nil {
+	if err = json.Unmarshal(raw, &stored); err != nil {
 		t.Fatal(err)
 	}
 	session, _, lock, err := openWatchSession(service.watchDirectory, first.Cursor, stored.PR, stored.Scope)
@@ -653,39 +669,43 @@ func TestWatchStagingRecoveryDoesNotRemoveActiveSave(t *testing.T) {
 	active := filepath.Join(service.watchDirectory, id+".pending")
 	orphan := filepath.Join(service.watchDirectory, strings.Repeat("f", 32)+".pending")
 	legacy := filepath.Join(service.watchDirectory, ".watch-old")
-	if err := os.WriteFile(legacy, []byte("abandoned"), 0600); err != nil {
+	if err = os.WriteFile(legacy, []byte("abandoned"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-watchSessionTTL - time.Hour)
-	if err := os.Chtimes(legacy, old, old); err != nil {
+	if err = os.Chtimes(legacy, old, old); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := os.WriteFile(active, []byte("partial"), 0600); err != nil {
+	if err = os.WriteFile(active, []byte("partial"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(orphan, []byte("orphan"), 0600); err != nil {
+	if err = os.WriteFile(orphan, []byte("orphan"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, _, otherLock, err := openWatchSession(service.watchDirectory, "", stored.PR, stored.Scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherLock.Close()
-	if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("legacy staging file not reclaimed")
-	}
-	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("orphan staging file not reclaimed")
-	}
-	if _, err := os.Stat(active); err != nil {
-		t.Fatal("active staging file removed")
-	}
-	if err := saveWatchSession(service.watchDirectory, session); err != nil {
+	if err = otherLock.Close(); err != nil {
 		t.Fatal(err)
 	}
-	lock.Close()
-	if _, err := os.Stat(active); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("legacy staging file not reclaimed")
+	}
+	if _, err = os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("orphan staging file not reclaimed")
+	}
+	if _, err = os.Stat(active); err != nil {
+		t.Fatal("active staging file removed")
+	}
+	if err = saveWatchSession(service.watchDirectory, session); err != nil {
+		t.Fatal(err)
+	}
+	if err = lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(active); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("staging file left after recovery")
 	}
 }

@@ -8,10 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func TestOutputJSONSerializesWarningsWithoutHumanOutput(t *testing.T) {
@@ -79,6 +80,10 @@ func TestOutputRecordUpdatePropagatesWriterFailure(t *testing.T) {
 	if err := outputRecordUpdate(command, "abc123"); !errors.Is(err, errWrite) {
 		t.Fatalf("outputRecordUpdate() error = %v", err)
 	}
+}
+
+func outputRecordUpdate(cmd *cobra.Command, rkey string) error {
+	return output(cmd, app.UpdatedRecordResult{Rkey: rkey}, func(app.UpdatedRecordResult) {})
 }
 
 var errWrite = errors.New("write failed")

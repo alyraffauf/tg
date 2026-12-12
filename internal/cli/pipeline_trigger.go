@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newPipelineTriggerCommand(service *app.Service) *cobra.Command {
@@ -41,12 +42,12 @@ the current checkout. Without --repo, tg uses the origin remote.`,
 
 func renderPipelineTrigger(writer io.Writer, result *app.PipelineTriggerResult) {
 	if len(result.Pipelines) == 0 {
-		fmt.Fprintln(writer, "No pipelines were scheduled.")
+		_, _ = fmt.Fprintln(writer, "No pipelines were scheduled.")
 	}
 	for _, pipeline := range result.Pipelines {
-		fmt.Fprintf(writer, "Triggered pipeline %s.\n", pipeline)
+		_, _ = fmt.Fprintf(writer, "Triggered pipeline %s.\n", pipeline)
 	}
 	if result.Message != "" {
-		fmt.Fprintln(writer, result.Message)
+		_, _ = fmt.Fprintln(writer, result.Message)
 	}
 }

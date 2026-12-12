@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/bluesky-social/indigo/atproto/syntax"
+
 	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 // GitPushToken returns credentials for the hosted Git proxy or the current
@@ -21,15 +23,15 @@ func (s *Service) GitPushToken(ctx context.Context, requestedHost string) (*GitC
 // (from Git's credential.useHttpPath), it resolves the repository by path.
 func (s *Service) GitCredential(ctx context.Context, requestedHost, requestedPath string) (*GitCredentialResult, error) {
 	requestedHost = strings.TrimSpace(requestedHost)
-	requestedAuthority, err := knotAuthorityFromHost(requestedHost)
-	if err != nil {
+	requestedAuthority, ok := parseOptionalKnotAuthority(requestedHost)
+	if !ok {
 		return &GitCredentialResult{}, nil
 	}
 	repo, err := s.resolveCredentialRepo(ctx, requestedAuthority, strings.TrimSpace(requestedPath))
 	if err != nil {
 		return nil, err
 	}
-	if err := s.verifyRepositoryClaim(ctx, repo); err != nil {
+	if err = s.verifyRepositoryClaim(ctx, repo); err != nil {
 		return nil, err
 	}
 	host, err := knotAuthorityFromHost(repo.Value.Knot)
@@ -44,7 +46,7 @@ func (s *Service) GitCredential(ctx context.Context, requestedHost, requestedPat
 		return nil, fmt.Errorf("check OAuth push permission: %w", err)
 	}
 	if isOAuth && !hasPushScope {
-		return nil, fmt.Errorf("your OAuth session does not authorize HTTPS pushes; run \"tg auth login\" again")
+		return nil, errors.New("your OAuth session does not authorize HTTPS pushes; run \"tg auth login\" again")
 	}
 	atClient, did, err := s.authenticatedPDS(ctx)
 	if err != nil {
@@ -59,6 +61,14 @@ func (s *Service) GitCredential(ctx context.Context, requestedHost, requestedPat
 		Handle:               s.resolveAuthor(ctx, did).Handle,
 		MatchesRequestedHost: true,
 	}, nil
+}
+
+func parseOptionalKnotAuthority(host string) (string, bool) {
+	authority, err := knotAuthorityFromHost(host)
+	if err != nil {
+		return "", false
+	}
+	return authority, true
 }
 
 func (s *Service) resolveCredentialRepo(ctx context.Context, requestedAuthority, requestedPath string) (*tangled.Repo, error) {

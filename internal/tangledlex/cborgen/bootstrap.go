@@ -20,7 +20,7 @@ func main() {
 	for _, name := range names {
 		fmt.Fprintf(&output, "func(t *%s)MarshalCBOR(io.Writer)error{return nil}\nfunc(t *%s)UnmarshalCBOR(io.Reader)error{return nil}\n", name[1], name[1])
 	}
-	if err := os.WriteFile("cbor_gen.go", []byte(output.String()), 0600); err != nil {
+	if err := os.WriteFile("cbor_gen.go", []byte(output.String()), 0o600); err != nil {
 		panic(err)
 	}
 }

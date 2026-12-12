@@ -84,7 +84,7 @@ func fetchAllPages[T any](ctx context.Context, maximumItems int64, fetch func(ct
 	cursor := ""
 	seen := make(map[string]bool)
 
-	for page := 0; page < maxPaginationPages; page++ {
+	for range maxPaginationPages {
 		items, nextCursor, err := fetch(ctx, cursor)
 		if err != nil {
 			return nil, err

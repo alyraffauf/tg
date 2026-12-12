@@ -18,9 +18,9 @@ func TestListCommentsPagesAndPreservesReplyAndEditor(t *testing.T) {
 			t.Errorf("request=%s", r.URL)
 		}
 		if r.URL.Query().Get("cursor") == "" {
-			fmt.Fprint(w, `{"items":[{"uri":"comment","cid":"cid","subject":{"uri":"subject","cid":"subject-cid"},"replyTo":{"uri":"parent","cid":"parent-cid"},"body":{"text":"reply"},"editor":"did:plc:writer"}],"cursor":"next"}`)
+			_, _ = fmt.Fprint(w, `{"items":[{"uri":"comment","cid":"cid","subject":{"uri":"subject","cid":"subject-cid"},"replyTo":{"uri":"parent","cid":"parent-cid"},"body":{"text":"reply"},"editor":"did:plc:writer"}],"cursor":"next"}`)
 		} else {
-			fmt.Fprint(w, `{"items":[]}`)
+			_, _ = fmt.Fprint(w, `{"items":[]}`)
 		}
 	}))
 	defer server.Close()
@@ -32,7 +32,7 @@ func TestListCommentsPagesAndPreservesReplyAndEditor(t *testing.T) {
 }
 
 func TestListCommentsRejectsIncompletePagination(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"items":[],"cursor":"loop"}`) }))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, `{"items":[],"cursor":"loop"}`) }))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
 	if _, err := client.ListComments(context.Background(), "subject"); err == nil {

@@ -48,7 +48,7 @@ func TestSubscribePipelineLogsSendsBearerAuth(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		header := cborMap([2][]byte{cborString("t"), cborString("#data")})
 		body := cborMap(
 			[2][]byte{cborString("step"), cborInt(0)},

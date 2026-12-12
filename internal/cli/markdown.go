@@ -8,12 +8,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 // outputWithMarkdown dispatches JSON, raw Markdown, or human output. Use it
 // when Markdown needs command-specific context beyond data itself.
+//
+//nolint:forbidigo // generic output boundary forwards domain values to JSON/Markdown/human renderers
 func outputWithMarkdown[T any](cmd *cobra.Command, data T, markdown func(io.Writer, T) error, human func(T)) error {
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	markdownOutput, _ := cmd.Flags().GetBool("markdown")
@@ -23,6 +26,7 @@ func outputWithMarkdown[T any](cmd *cobra.Command, data T, markdown func(io.Writ
 	if jsonOutput {
 		return renderJSON(cmd.OutOrStdout(), data)
 	}
+	//nolint:forbidigo // generic type assertion checks optional MutationWarnings interface
 	if result, ok := any(data).(interface{ MutationWarnings() []string }); ok {
 		renderWarnings(cmd.ErrOrStderr(), result.MutationWarnings())
 	}
@@ -36,154 +40,232 @@ func outputWithMarkdown[T any](cmd *cobra.Command, data T, markdown func(io.Writ
 	return nil
 }
 
+//nolint:forbidigo // type-switched Markdown renderer for domain results
 func renderMarkdownValue(writer io.Writer, data any) error {
+	for _, render := range []func(io.Writer, any) (bool, error){ //nolint:forbidigo // dispatches domain values to grouped Markdown renderers
+		renderViewMarkdownValue,
+		renderAuthMarkdownValue,
+		renderRecordMarkdownValue,
+		renderRepoMarkdownValue,
+		renderPipelineMarkdownValue,
+	} {
+		handled, err := render(writer, data)
+		if handled {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(writer, "%v\n", data)
+	return err
+}
+
+//nolint:forbidigo // type-switched Markdown renderer for view results
+func renderViewMarkdownValue(writer io.Writer, data any) (bool, error) {
 	switch v := data.(type) {
 	case *app.ViewResult:
-		return renderTicketViewMarkdown(writer, v)
-	case []app.Pipeline:
-		return renderPipelineListMarkdown(writer, v)
-	case *app.Pipeline:
-		return renderPipelineViewMarkdown(writer, v)
+		return true, renderTicketViewMarkdown(writer, v)
 	case *app.StringViewResult:
-		return renderStringViewMarkdown(writer, v)
+		return true, renderStringViewMarkdown(writer, v)
+	case *app.PullWatchResult:
+		return true, renderPullWatchMarkdown(writer, v)
+	case app.PullDiffResult:
+		_, err := io.WriteString(writer, markdownCodeBlock("diff", v.Patch))
+		return true, err
+	default:
+		return false, nil
+	}
+}
+
+//nolint:forbidigo // type-switched Markdown renderer for auth and attestation results
+func renderAuthMarkdownValue(writer io.Writer, data any) (bool, error) {
+	switch v := data.(type) {
 	case []app.AuthAccountResult:
-		return renderAuthListMarkdown(writer, v)
+		return true, renderAuthListMarkdown(writer, v)
 	case *app.AuthAccountResult:
-		return renderMarkdownFields(writer, "Active account changed", []detailField{
+		return true, renderMarkdownFields(writer, "Active account changed", []detailField{
 			{"Account", escapeMarkdownInline(v.Handle)},
 			{"DID", markdownCode(v.DID)},
 			{"Method", escapeMarkdownInline(v.Method)},
 		})
 	case *app.AuthStatusResult:
-		return renderAuthStatusMarkdown(writer, v)
+		return true, renderAuthStatusMarkdown(writer, v)
 	case *app.AuthLogoutResult:
-		if v.WasLoggedIn {
-			_, err := io.WriteString(writer, "Logged out.\n")
-			return err
-		}
-		_, err := io.WriteString(writer, "Not logged in.\n")
-		return err
+		return true, renderAuthLogoutMarkdown(writer, v)
 	case app.AccessTokenResult:
 		_, err := io.WriteString(writer, markdownCode(v.Token)+"\n")
-		return err
+		return true, err
 	case *app.AttestationListResult:
-		return renderAttestationListMarkdown(writer, v)
+		return true, renderAttestationListMarkdown(writer, v)
 	case *app.AttestationRetryResult:
-		return renderMarkdownFields(writer, "Attestations", []detailField{
+		return true, renderMarkdownFields(writer, "Attestations", []detailField{
 			{"Retried", strconv.Itoa(v.Retried)},
 			{"Pending", strconv.Itoa(v.Pending)},
 		})
-	case *app.PullWatchResult:
-		return renderPullWatchMarkdown(writer, v)
-	case app.PullDiffResult:
-		_, err := io.WriteString(writer, markdownCodeBlock("diff", v.Patch))
-		return err
+	default:
+		return false, nil
+	}
+}
+
+//nolint:forbidigo // type-switched Markdown renderer for record mutation results
+func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
+	switch v := data.(type) {
 	case *app.CreatedRecordResult:
-		fields := []detailField{{"Rkey", markdownCode(v.Rkey)}}
-		if v.URI != "" {
-			fields = append(fields, detailField{"URI", markdownCode(v.URI)})
-		}
-		if v.CID != "" {
-			fields = append(fields, detailField{"CID", markdownCode(v.CID)})
-		}
-		return renderMarkdownFields(writer, "", fields)
+		return true, renderCreatedRecordMarkdown(writer, v)
 	case *app.UpdatedRecordResult:
-		return renderUpdatedRecordMarkdown(writer, *v)
+		return true, renderUpdatedRecordMarkdown(writer, *v)
 	case app.UpdatedRecordResult:
-		return renderUpdatedRecordMarkdown(writer, v)
+		return true, renderUpdatedRecordMarkdown(writer, v)
 	case *app.DeletedRecordResult:
-		return renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.Rkey)}})
+		return true, renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.Rkey)}})
 	case *app.StateResult:
-		fields := []detailField{
-			{"Rkey", markdownCode(v.Rkey)},
-			{"State", escapeMarkdownInline(v.State)},
-		}
-		if v.URI != "" {
-			fields = append(fields, detailField{"URI", markdownCode(v.URI)})
-		}
-		return renderMarkdownFields(writer, "", fields)
+		return true, renderStateResultMarkdown(writer, v)
 	case *app.MergePullResult:
-		return renderMarkdownFields(writer, "", []detailField{
+		return true, renderMarkdownFields(writer, "", []detailField{
 			{"Rkey", markdownCode(v.Rkey)},
 			{"Merged", strconv.FormatBool(v.Merged)},
 			{"Status Recorded", strconv.FormatBool(v.StatusRecorded)},
 		})
+	case *app.SSHKeyAddResult:
+		return true, renderMarkdownFields(writer, "", []detailField{
+			{"Name", escapeMarkdownInline(v.Name)},
+			{"URI", markdownCode(v.URI)},
+		})
+	default:
+		return false, nil
+	}
+}
+
+//nolint:forbidigo // type-switched Markdown renderer for repository and pull request results
+func renderRepoMarkdownValue(writer io.Writer, data any) (bool, error) {
+	switch v := data.(type) {
 	case *app.RepoCreateResult:
-		return renderRepoCreateMarkdown(writer, v)
+		return true, renderRepoCreateMarkdown(writer, v)
 	case *app.RepoCloneResult:
-		return renderMarkdownFields(writer, "", []detailField{
+		return true, renderMarkdownFields(writer, "", []detailField{
 			{"Repository", escapeMarkdownInline(v.Handle + "/" + v.Repo)},
 			{"Destination", markdownCode(v.Destination)},
 		})
 	case *app.RepoEditResult:
-		fields := []detailField{{"URI", markdownCode(v.URI)}}
-		if v.Description != "" {
-			fields = append(fields, detailField{"Description", escapeMarkdownInline(v.Description)})
-		}
-		return renderMarkdownFields(writer, "", fields)
+		return true, renderRepoEditMarkdown(writer, v)
 	case *app.RepoDeleteResult:
-		return renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.URI)}})
+		return true, renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.URI)}})
 	case *app.RepoDefaultBranchResult:
-		return renderMarkdownFields(writer, "", []detailField{
+		return true, renderMarkdownFields(writer, "", []detailField{
 			{"URI", markdownCode(v.URI)},
 			{"Default Branch", markdownCode(v.Branch)},
 		})
 	case *app.RepoForkResult:
-		return renderRepoForkMarkdown(writer, v)
+		return true, renderRepoForkMarkdown(writer, v)
 	case *app.PRCreateResult:
-		return renderPRCreateMarkdown(writer, v)
+		return true, renderPRCreateMarkdown(writer, v)
 	case *app.PRCheckoutResult:
-		return renderMarkdownFields(writer, "", []detailField{
+		return true, renderMarkdownFields(writer, "", []detailField{
 			{"Rkey", markdownCode(v.Rkey)},
 			{"Branch", markdownCode(v.Branch)},
 		})
-	case *app.SSHKeyAddResult:
-		return renderMarkdownFields(writer, "", []detailField{
-			{"Name", escapeMarkdownInline(v.Name)},
-			{"URI", markdownCode(v.URI)},
-		})
+	default:
+		return false, nil
+	}
+}
+
+//nolint:forbidigo // type-switched Markdown renderer for pipeline results
+func renderPipelineMarkdownValue(writer io.Writer, data any) (bool, error) {
+	switch v := data.(type) {
+	case []app.Pipeline:
+		return true, renderPipelineListMarkdown(writer, v)
+	case *app.Pipeline:
+		return true, renderPipelineViewMarkdown(writer, v)
 	case *app.PipelineCancelResult:
-		fields := []detailField{
-			{"Pipeline", markdownCode(v.Pipeline)},
-			{"Cancellation Requested", strconv.FormatBool(v.CancellationRequested)},
-		}
-		if len(v.Workflows) > 0 {
-			fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(v.Workflows)})
-		}
-		return renderMarkdownFields(writer, "", fields)
+		return true, renderPipelineCancelMarkdown(writer, v)
 	case *app.PipelineTriggerResult:
-		fields := []detailField{{"Commit", markdownCode(v.Commit)}}
-		if v.Pipeline != "" {
-			fields = append(fields, detailField{"Pipeline", markdownCode(v.Pipeline)})
-		}
-		if len(v.Pipelines) > 0 {
-			fields = append(fields, detailField{"Pipelines", joinMarkdownCodeList(v.Pipelines)})
-		}
-		if len(v.Workflows) > 0 {
-			fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(v.Workflows)})
-		}
-		if v.Message != "" {
-			fields = append(fields, detailField{"Message", escapeMarkdownInline(v.Message)})
-		}
-		return renderMarkdownFields(writer, "", fields)
+		return true, renderPipelineTriggerMarkdown(writer, v)
 	case *app.PipelineApproveResult:
-		return renderMarkdownFields(writer, "", []detailField{
+		return true, renderMarkdownFields(writer, "", []detailField{
 			{"Pipeline", markdownCode(v.Pipeline)},
 			{"Approval Requested", strconv.FormatBool(v.ApprovalRequested)},
 		})
 	case *app.PipelineRetryResult:
-		fields := []detailField{
-			{"Pipeline", markdownCode(v.Pipeline)},
-			{"Original Pipeline", markdownCode(v.OriginalPipeline)},
-		}
-		if len(v.Workflows) > 0 {
-			fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(v.Workflows)})
-		}
-		return renderMarkdownFields(writer, "", fields)
+		return true, renderPipelineRetryMarkdown(writer, v)
 	default:
-		_, err := fmt.Fprintf(writer, "%v\n", data)
+		return false, nil
+	}
+}
+
+func renderAuthLogoutMarkdown(writer io.Writer, result *app.AuthLogoutResult) error {
+	if result.WasLoggedIn {
+		_, err := io.WriteString(writer, "Logged out.\n")
 		return err
 	}
+	_, err := io.WriteString(writer, "Not logged in.\n")
+	return err
+}
+
+func renderCreatedRecordMarkdown(writer io.Writer, result *app.CreatedRecordResult) error {
+	fields := []detailField{{"Rkey", markdownCode(result.Rkey)}}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	if result.CID != "" {
+		fields = append(fields, detailField{"CID", markdownCode(result.CID)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderStateResultMarkdown(writer io.Writer, result *app.StateResult) error {
+	fields := []detailField{
+		{"Rkey", markdownCode(result.Rkey)},
+		{"State", escapeMarkdownInline(result.State)},
+	}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderRepoEditMarkdown(writer io.Writer, result *app.RepoEditResult) error {
+	fields := []detailField{{"URI", markdownCode(result.URI)}}
+	if result.Description != "" {
+		fields = append(fields, detailField{"Description", escapeMarkdownInline(result.Description)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderPipelineCancelMarkdown(writer io.Writer, result *app.PipelineCancelResult) error {
+	fields := []detailField{
+		{"Pipeline", markdownCode(result.Pipeline)},
+		{"Cancellation Requested", strconv.FormatBool(result.CancellationRequested)},
+	}
+	if len(result.Workflows) > 0 {
+		fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(result.Workflows)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderPipelineTriggerMarkdown(writer io.Writer, result *app.PipelineTriggerResult) error {
+	fields := []detailField{{"Commit", markdownCode(result.Commit)}}
+	if result.Pipeline != "" {
+		fields = append(fields, detailField{"Pipeline", markdownCode(result.Pipeline)})
+	}
+	if len(result.Pipelines) > 0 {
+		fields = append(fields, detailField{"Pipelines", joinMarkdownCodeList(result.Pipelines)})
+	}
+	if len(result.Workflows) > 0 {
+		fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(result.Workflows)})
+	}
+	if result.Message != "" {
+		fields = append(fields, detailField{"Message", escapeMarkdownInline(result.Message)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderPipelineRetryMarkdown(writer io.Writer, result *app.PipelineRetryResult) error {
+	fields := []detailField{
+		{"Pipeline", markdownCode(result.Pipeline)},
+		{"Original Pipeline", markdownCode(result.OriginalPipeline)},
+	}
+	if len(result.Workflows) > 0 {
+		fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(result.Workflows)})
+	}
+	return renderMarkdownFields(writer, "", fields)
 }
 
 func renderRepoCreateMarkdown(writer io.Writer, repo *app.RepoCreateResult) error {
@@ -327,6 +409,8 @@ func (column listColumn) markdownTableCell(item app.Item) string {
 		return markdownLabelTableCell(item.Labels)
 	case columnBranch:
 		return markdownBranchTableCell(item.SourceBranch, item.TargetBranch)
+	case columnState, columnTitle, columnAuthor, columnUpdated, columnCreated, columnComments:
+		return escapeMarkdownTableProse(column.plainValue(item))
 	default:
 		return escapeMarkdownTableProse(column.plainValue(item))
 	}
@@ -736,7 +820,7 @@ func escapeMarkdownInline(text string) string {
 	cleaned := sanitizeSingleLine(text)
 	var out strings.Builder
 	out.Grow(len(cleaned))
-	for i := 0; i < len(cleaned); i++ {
+	for i := range len(cleaned) {
 		ch := cleaned[i]
 		switch ch {
 		case '\\', '`', '*', '_', '[', ']', '<', '>', '#', '~', '!':
@@ -804,7 +888,7 @@ func markdownCode(text string) string {
 }
 
 func hasNonASCIISpace(text string) bool {
-	for i := 0; i < len(text); i++ {
+	for i := range len(text) {
 		if text[i] != ' ' {
 			return true
 		}
@@ -833,7 +917,7 @@ func markdownCodeBlock(lang, content string) string {
 func maxBacktickRun(text string) int {
 	maxRun := 0
 	run := 0
-	for i := 0; i < len(text); i++ {
+	for i := range len(text) {
 		if text[i] == '`' {
 			run++
 			if run > maxRun {

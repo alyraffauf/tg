@@ -7,6 +7,7 @@ import (
 
 	"charm.land/glamour/v2"
 	"charm.land/lipgloss/v2"
+
 	"github.com/alyraffauf/tg/internal/app"
 )
 
@@ -57,51 +58,9 @@ func renderDetailDocument(writer io.Writer, doc detailDocument) {
 	if summary := formatDetailSummaryLine(doc.state, doc.meta, theme, contentWidth); summary != "" {
 		headerLines = append(headerLines, summary)
 	}
+	headerLines = append(headerLines, renderDetailMetaLines(doc, theme, contentWidth)...)
 
-	// Build secondary metadata lines (fields + labels).
-	metaFields := make([]detailField, 0, len(doc.fields)+1)
-	metaFields = append(metaFields, doc.fields...)
-	if len(doc.labels) > 0 {
-		metaFields = append(metaFields, detailField{label: "Labels"})
-	}
-
-	if len(metaFields) > 0 {
-		keyWidth := labelColumnWidth(metaFields)
-		if keyWidth >= contentWidth {
-			for _, field := range doc.fields {
-				headerLines = append(headerLines, theme.muted.Render(wrapTextHard(field.label+":", contentWidth)))
-				headerLines = append(headerLines, wrapTextHard(field.value, contentWidth))
-			}
-			if len(doc.labels) > 0 {
-				headerLines = append(headerLines, theme.muted.Render(wrapTextHard("Labels:", contentWidth)))
-				headerLines = append(headerLines, theme.renderWrappedLabelBadges(doc.labels, contentWidth, ""))
-			}
-		} else {
-			valueWidth := contentWidth - keyWidth
-			indent := strings.Repeat(" ", keyWidth)
-			labelStyle := theme.muted.Width(keyWidth)
-
-			for _, field := range doc.fields {
-				wrappedValue := wrapDetailValue(field.value, valueWidth, indent)
-				headerLines = append(headerLines, labelStyle.Render(field.label+":")+wrappedValue)
-			}
-			if len(doc.labels) > 0 {
-				badges := theme.renderWrappedLabelBadges(doc.labels, valueWidth, indent)
-				headerLines = append(headerLines, labelStyle.Render("Labels:")+badges)
-			}
-		}
-	}
-
-	blockStyle := lipgloss.NewStyle().
-		Border(lipgloss.ThickBorder(), false, false, false, true).
-		PaddingLeft(1)
-	if caps.colorEnabled {
-		accent := theme.stateColor(doc.state)
-		if accent == nil {
-			accent = theme.accentColor
-		}
-		blockStyle = blockStyle.BorderForeground(accent)
-	}
+	blockStyle := detailBlockStyle(caps, theme, doc.state)
 
 	var out strings.Builder
 	out.WriteString(blockStyle.Render(strings.Join(headerLines, "\n")))
@@ -114,6 +73,67 @@ func renderDetailDocument(writer io.Writer, doc detailDocument) {
 
 	_ = writeStyledWithCaps(writer, caps, "\n"+theme.renderRule(width)+"\n\n")
 	renderMarkdownWithCaps(writer, doc.body, caps)
+}
+
+func renderDetailMetaLines(doc detailDocument, theme uiTheme, contentWidth int) []string {
+	metaFields := make([]detailField, 0, len(doc.fields)+1)
+	metaFields = append(metaFields, doc.fields...)
+	if len(doc.labels) > 0 {
+		metaFields = append(metaFields, detailField{label: "Labels"})
+	}
+	if len(metaFields) == 0 {
+		return nil
+	}
+
+	keyWidth := labelColumnWidth(metaFields)
+	if keyWidth >= contentWidth {
+		return renderStackedDetailMeta(doc, theme, contentWidth)
+	}
+	return renderAlignedDetailMeta(doc, theme, contentWidth, keyWidth)
+}
+
+func renderStackedDetailMeta(doc detailDocument, theme uiTheme, contentWidth int) []string {
+	lines := make([]string, 0, len(doc.fields)*2+2)
+	for _, field := range doc.fields {
+		lines = append(lines, theme.muted.Render(wrapTextHard(field.label+":", contentWidth)))
+		lines = append(lines, wrapTextHard(field.value, contentWidth))
+	}
+	if len(doc.labels) > 0 {
+		lines = append(lines, theme.muted.Render(wrapTextHard("Labels:", contentWidth)))
+		lines = append(lines, theme.renderWrappedLabelBadges(doc.labels, contentWidth, ""))
+	}
+	return lines
+}
+
+func renderAlignedDetailMeta(doc detailDocument, theme uiTheme, contentWidth, keyWidth int) []string {
+	valueWidth := contentWidth - keyWidth
+	indent := strings.Repeat(" ", keyWidth)
+	labelStyle := theme.muted.Width(keyWidth)
+
+	lines := make([]string, 0, len(doc.fields)+1)
+	for _, field := range doc.fields {
+		wrappedValue := wrapDetailValue(field.value, valueWidth, indent)
+		lines = append(lines, labelStyle.Render(field.label+":")+wrappedValue)
+	}
+	if len(doc.labels) > 0 {
+		badges := theme.renderWrappedLabelBadges(doc.labels, valueWidth, indent)
+		lines = append(lines, labelStyle.Render("Labels:")+badges)
+	}
+	return lines
+}
+
+func detailBlockStyle(caps terminalCaps, theme uiTheme, state string) lipgloss.Style {
+	blockStyle := lipgloss.NewStyle().
+		Border(lipgloss.ThickBorder(), false, false, false, true).
+		PaddingLeft(1)
+	if !caps.colorEnabled {
+		return blockStyle
+	}
+	accent := theme.stateColor(state)
+	if accent == nil {
+		accent = theme.accentColor
+	}
+	return blockStyle.BorderForeground(accent)
 }
 
 func formatDetailTitleLine(title, identifier string, theme uiTheme, maxWidth int) string {
@@ -193,14 +213,14 @@ func renderDetail(writer io.Writer, fields []detailField, body string) {
 	if caps.interactive {
 		_ = writeStyledWithCaps(writer, caps, out.String())
 	} else {
-		fmt.Fprint(writer, out.String())
+		_, _ = fmt.Fprint(writer, out.String())
 	}
 
 	if body == "" {
 		return
 	}
 
-	fmt.Fprintln(writer)
+	_, _ = fmt.Fprintln(writer)
 	renderMarkdownWithCaps(writer, body, caps)
 }
 
@@ -218,7 +238,7 @@ func labelColumnWidth(fields []detailField) int {
 
 func renderMarkdownWithCaps(writer io.Writer, body string, caps terminalCaps) {
 	if !caps.interactive || !caps.colorEnabled {
-		fmt.Fprintln(writer, body)
+		_, _ = fmt.Fprintln(writer, body)
 		return
 	}
 
@@ -234,13 +254,13 @@ func renderMarkdownWithCaps(writer io.Writer, body string, caps terminalCaps) {
 
 	renderer, err := glamour.NewTermRenderer(glamour.WithStandardStyle(style), glamour.WithWordWrap(width))
 	if err != nil {
-		fmt.Fprintln(writer, body)
+		_, _ = fmt.Fprintln(writer, body)
 		return
 	}
 
 	rendered, err := renderer.Render(body)
 	if err != nil {
-		fmt.Fprintln(writer, body)
+		_, _ = fmt.Fprintln(writer, body)
 		return
 	}
 

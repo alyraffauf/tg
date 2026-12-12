@@ -3,6 +3,7 @@ package tangled
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -87,7 +88,7 @@ func decodeLabelDefinition(repoDID, uri string, raw json.RawMessage) (LabelDefin
 		return LabelDefinition{}, fmt.Errorf("unexpected record type %q", value.Type)
 	}
 	if value.Name == "" {
-		return LabelDefinition{}, fmt.Errorf("definition has no name")
+		return LabelDefinition{}, errors.New("definition has no name")
 	}
 	return LabelDefinition{URI: uri, Key: parsed.RecordKey().String(), Name: value.Name, Color: value.Color}, nil
 }

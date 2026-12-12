@@ -45,7 +45,9 @@ func (t *transientOutput) Write(p []byte) (int, error) {
 // Tee returns a writer for w whose output also counts toward the erased rows
 // when w is the same terminal as t, such as stderr beside stdout.
 func (t *transientOutput) Tee(w io.Writer) io.Writer {
-	if !sameTerminal(t.out, w) {
+	fileA, okA := t.out.(*os.File)
+	fileB, okB := w.(*os.File)
+	if !okA || !okB || !sameTerminalFiles(fileA, fileB) {
 		return w
 	}
 	return transientTee{t: t, w: w}
@@ -54,7 +56,9 @@ func (t *transientOutput) Tee(w io.Writer) io.Writer {
 // CountEcho wraps input so lines the terminal echoes while the user types
 // them count toward the erased rows.
 func (t *transientOutput) CountEcho(input io.Reader) io.Reader {
-	if !sameTerminal(t.out, input) {
+	fileA, okA := t.out.(*os.File)
+	fileB, okB := input.(*os.File)
+	if !okA || !okB || !sameTerminalFiles(fileA, fileB) {
 		return input
 	}
 	return io.TeeReader(input, transientTee{t: t, w: io.Discard})
@@ -111,12 +115,10 @@ func (tee transientTee) Write(p []byte) (int, error) {
 	return tee.w.Write(p)
 }
 
-// sameTerminal reports whether a and b are the same terminal device, as when
-// stdout and stderr both go to the user's terminal.
-func sameTerminal(a, b any) bool {
-	fileA, okA := a.(*os.File)
-	fileB, okB := b.(*os.File)
-	if !okA || !okB || !isTerminal(fileA) || !isTerminal(fileB) {
+// sameTerminalFiles reports whether fileA and fileB are the same terminal
+// device, as when stdout and stderr both go to the user's terminal.
+func sameTerminalFiles(fileA, fileB *os.File) bool {
+	if !isTerminal(fileA) || !isTerminal(fileB) {
 		return false
 	}
 	infoA, errA := fileA.Stat()

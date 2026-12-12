@@ -8,8 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/viper"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 const (
@@ -75,12 +76,11 @@ func loadConfig(flags flagSettings) (settings, error) {
 	config.SetDefault("request-timeout", app.DefaultRequestTimeout.String())
 
 	if err := config.ReadInConfig(); err != nil {
-		if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); ok {
-			if explicitConfig {
-				return settings{}, fmt.Errorf("read config %q: %w", configPath, err)
-			}
-		} else {
+		if _, notFound := errors.AsType[viper.ConfigFileNotFoundError](err); !notFound {
 			return settings{}, fmt.Errorf("read config: %w", err)
+		}
+		if explicitConfig {
+			return settings{}, fmt.Errorf("read config %q: %w", configPath, err)
 		}
 	}
 	requestTimeout, err := resolveRequestTimeout(config, flags)

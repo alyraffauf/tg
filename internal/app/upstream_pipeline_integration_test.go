@@ -23,11 +23,11 @@ func configureUpstreamPipeline(t *testing.T, service *Service, ctx context.Conte
 		t.Fatalf("configure spindle=%+v err=%v", edited, err)
 	}
 	path := filepath.Join(dir, ".tangled", "workflows", "ci.yml")
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	workflow := "engine: dummy\nwhen:\n  - event: [push, pull_request]\n    branch: [main]\nsteps:\n  - name: verify\n    command: echo verified\n"
-	if err := os.WriteFile(path, []byte(workflow), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(workflow), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stackGit(t, ctx, dir, "add", ".tangled/workflows/ci.yml")

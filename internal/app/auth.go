@@ -42,7 +42,7 @@ func (s *Service) HandleOrSelf(ctx context.Context, handle string) (string, erro
 	did, err := s.auth.CurrentDID(ctx)
 	if err != nil {
 		if errors.Is(err, atproto.ErrNotAuthenticated) {
-			return "", fmt.Errorf("not logged in; provide a handle or run \"tg auth login\"")
+			return "", errors.New("not logged in; provide a handle or run \"tg auth login\"")
 		}
 		return "", fmt.Errorf("resume OAuth session: %w", err)
 	}

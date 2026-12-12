@@ -10,8 +10,9 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/charmbracelet/colorprofile"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func TestParseHexColor(t *testing.T) {
@@ -293,4 +294,11 @@ func TestBackgroundProbeCachedAndSkippedForJSONAndWarnings(t *testing.T) {
 	if caps.darkBackground {
 		t.Fatal("COLORFGBG=0;15 should detect light background")
 	}
+}
+
+func resetTerminalCaches() {
+	terminalCacheMu.Lock()
+	defer terminalCacheMu.Unlock()
+	clear(darkBackgroundCache)
+	clear(colorProfileCache)
 }

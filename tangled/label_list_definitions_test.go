@@ -21,7 +21,7 @@ func TestListLabelDefinitionsFollowsCursorAndSkipsForeignRecords(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if query.Get("cursor") == "" {
-			fmt.Fprint(w, `{"cursor":"next","items":[
+			_, _ = fmt.Fprint(w, `{"cursor":"next","items":[
 				{"uri":"at://did:plc:repo/org.tangled.label.definition/bug","cid":"cid-bug","value":{"$type":"org.tangled.label.definition","name":"bug","color":"#f00","createdAt":"2026-10-01T00:00:00Z"}},
 				{"uri":"at://did:plc:other/org.tangled.label.definition/spoof","value":{"$type":"org.tangled.label.definition","name":"spoof","createdAt":"2026-10-01T00:00:00Z"}}
 			]}`)
@@ -30,7 +30,7 @@ func TestListLabelDefinitionsFollowsCursorAndSkipsForeignRecords(t *testing.T) {
 		if query.Get("cursor") != "next" {
 			t.Errorf("cursor=%q", query.Get("cursor"))
 		}
-		fmt.Fprint(w, `{"items":[{"uri":"at://did:plc:repo/org.tangled.label.definition/docs","value":{"$type":"org.tangled.label.definition","name":"docs","createdAt":"2026-10-01T00:00:00Z"}}]}`)
+		_, _ = fmt.Fprint(w, `{"items":[{"uri":"at://did:plc:repo/org.tangled.label.definition/docs","value":{"$type":"org.tangled.label.definition","name":"docs","createdAt":"2026-10-01T00:00:00Z"}}]}`)
 	}))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
@@ -54,7 +54,7 @@ func TestListLabelDefinitionsFollowsCursorAndSkipsForeignRecords(t *testing.T) {
 func TestDetailedTicketKeepsAppliedLabels(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"uri":"at://did:plc:repo/org.tangled.track.ticket/key","cid":"cid","author":{"did":"did:plc:alice"},"title":{"text":"Title"},"state":"open","tangledLabels":[{"$type":"org.tangled.label.defs#labelToken","key":"bug"}],"createdAt":"2026-10-01T00:00:00Z"}`)
+		_, _ = fmt.Fprint(w, `{"uri":"at://did:plc:repo/org.tangled.track.ticket/key","cid":"cid","author":{"did":"did:plc:alice"},"title":{"text":"Title"},"state":"open","tangledLabels":[{"$type":"org.tangled.label.defs#labelToken","key":"bug"}],"createdAt":"2026-10-01T00:00:00Z"}`)
 	}))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}

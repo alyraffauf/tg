@@ -11,8 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/alyraffauf/tg/knot"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+
+	"github.com/alyraffauf/tg/knot"
 )
 
 // HostedGitHost is Tangled's hosted Git proxy.
@@ -84,9 +85,9 @@ func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext
 	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
 		// A custom transport can use a different configuration. Never run it
 		// just to identify the repository.
-		command, err := c.gitOptionalLines(ctx, "config", "--get", "core.sshCommand")
-		if err != nil {
-			return nil, err
+		command, cmdErr := c.gitOptionalLines(ctx, "config", "--get", "core.sshCommand")
+		if cmdErr != nil {
+			return nil, cmdErr
 		}
 		if len(command) == 0 {
 			aliases := make(sshAliases)
@@ -95,11 +96,11 @@ func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext
 	}
 	var candidates []RepoContext
 	for _, name := range originFirst(remotes) {
-		urls, err := c.gitLines(ctx, "remote", "get-url", "--all", name)
-		if err != nil {
-			return nil, fmt.Errorf("get URLs for remote %q: %w", name, err)
+		remoteURLs, urlErr := c.gitLines(ctx, "remote", "get-url", "--all", name)
+		if urlErr != nil {
+			return nil, fmt.Errorf("get URLs for remote %q: %w", name, urlErr)
 		}
-		for _, raw := range urls {
+		for _, raw := range remoteURLs {
 			if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok {
 				candidates = append(candidates, *candidate)
 			}
@@ -175,20 +176,8 @@ func parseRepoCandidate(raw string, resolveSSH func(*url.URL) string) (*RepoCont
 		return nil, false
 	}
 	hosted := strings.EqualFold(u.Hostname(), HostedGitHost) && (u.Scheme != "https" || u.Port() == "" || u.Port() == "443")
-	if !hosted && u.Scheme != "ssh" && u.Scheme != "https" {
+	if !validateCandidateURL(u, hosted) {
 		return nil, false
-	}
-	if u.Hostname() == "" || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery {
-		return nil, false
-	}
-	if u.Scheme == "https" && u.User != nil {
-		return nil, false
-	}
-	if u.Scheme == "https" && u.Port() != "" {
-		port, err := strconv.Atoi(u.Port())
-		if err != nil || port < 1 || port > 65535 {
-			return nil, false
-		}
 	}
 	path := strings.Trim(strings.TrimPrefix(u.Path, "/"), "/")
 	candidate, ok := splitRepoPath(path)
@@ -207,6 +196,26 @@ func parseRepoCandidate(raw string, resolveSSH func(*url.URL) string) (*RepoCont
 		}
 	}
 	return candidate, true
+}
+
+func validateCandidateURL(u *url.URL, hosted bool) bool {
+	if !hosted && u.Scheme != "ssh" && u.Scheme != "https" {
+		return false
+	}
+	if u.Hostname() == "" || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery {
+		return false
+	}
+	if u.Scheme != "https" {
+		return true
+	}
+	if u.User != nil {
+		return false
+	}
+	if u.Port() == "" {
+		return true
+	}
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port >= 1 && port <= 65535
 }
 
 func splitRepoPath(path string) (*RepoContext, bool) {
@@ -283,7 +292,7 @@ func (c *Client) gitOptionalLines(ctx context.Context, args ...string) ([]string
 // gitLines runs git with the given args and returns non-empty output lines.
 func (c *Client) gitLines(ctx context.Context, args ...string) ([]string, error) {
 	// Output is intentionally captured; diagnostics still go to the client's sink.
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git subprocess with controlled arguments
 	var captured strings.Builder
 	cmd.Stdout = &captured
 	_, stderr := c.writers()

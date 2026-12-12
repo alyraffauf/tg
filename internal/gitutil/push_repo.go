@@ -31,19 +31,15 @@ func (c *Client) PushNewRepo(ctx context.Context, params PushNewRepoParams) erro
 	if err != nil {
 		return err
 	}
-	if err := c.runIn(params.Dir, ctx, "git", "remote", "add", params.RemoteName, remoteURL); err != nil {
+	if err := c.runIn(ctx, params.Dir, "git", "remote", "add", params.RemoteName, remoteURL); err != nil {
 		return fmt.Errorf("add remote %q (already exists? use --remote to pick another name): %w", params.RemoteName, err)
 	}
-	if err := c.runIn(params.Dir, ctx, "git", "push", "-u", params.RemoteName, "HEAD"); err != nil {
+	if err := c.runIn(ctx, params.Dir, "git", "push", "-u", params.RemoteName, "HEAD"); err != nil {
 		pushErr := fmt.Errorf("push to %q: %w", params.RemoteName, err)
-		if rollbackErr := c.runIn(params.Dir, context.WithoutCancel(ctx), "git", "remote", "remove", params.RemoteName); rollbackErr != nil {
-			return fmt.Errorf("%w; remove added remote: %v", pushErr, rollbackErr)
+		if rollbackErr := c.runIn(context.WithoutCancel(ctx), params.Dir, "git", "remote", "remove", params.RemoteName); rollbackErr != nil {
+			return fmt.Errorf("%w; remove added remote: %w", pushErr, rollbackErr)
 		}
 		return pushErr
 	}
 	return nil
-}
-
-func PushNewRepo(ctx context.Context, params PushNewRepoParams) error {
-	return defaultClient.PushNewRepo(ctx, params)
 }

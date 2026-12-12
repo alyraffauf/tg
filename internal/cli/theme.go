@@ -11,11 +11,12 @@ import (
 	"sync"
 
 	"charm.land/lipgloss/v2"
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 	xterm "github.com/charmbracelet/x/term"
 	"github.com/rivo/uniseg"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 // asFile returns w as an *os.File, or nil when w is not backed by a file.
@@ -77,13 +78,6 @@ var (
 	darkBackgroundCache = map[uintptr]bool{}
 	colorProfileCache   = map[uintptr]colorprofile.Profile{}
 )
-
-func resetTerminalCaches() {
-	terminalCacheMu.Lock()
-	defer terminalCacheMu.Unlock()
-	clear(darkBackgroundCache)
-	clear(colorProfileCache)
-}
 
 type terminalCaps struct {
 	interactive    bool
@@ -495,19 +489,10 @@ func (theme uiTheme) renderLabelBadges(labels []app.Label, maxWidth int) string 
 		return ""
 	}
 	if !theme.caps.colorEnabled {
-		joined := labelNames(labels)
-		if maxWidth > 0 {
-			return truncateDisplayWidth(joined, maxWidth)
-		}
-		return joined
+		return renderPlainLabelNames(labels, maxWidth)
 	}
-
 	if maxWidth <= 0 {
-		rendered := make([]string, 0, len(labels))
-		for _, label := range labels {
-			rendered = append(rendered, theme.renderLabelBadge(label, 0))
-		}
-		return strings.Join(rendered, " ")
+		return theme.renderAllLabelBadges(labels)
 	}
 
 	var parts []string
@@ -516,49 +501,78 @@ func (theme uiTheme) renderLabelBadges(labels []app.Label, maxWidth int) string 
 		remainingCount := len(labels) - i - 1
 		badge := theme.renderLabelBadge(label, 0)
 		badgeWidth := lipgloss.Width(badge)
-
 		sepWidth := 0
 		if len(parts) > 0 {
 			sepWidth = 1
 		}
+		overflowReserve := theme.overflowReserveWidth(remainingCount)
 
-		// Reserve space for a "+N" overflow pill if later labels won't fit.
-		overflowReserve := 0
-		if remainingCount > 0 {
-			overflowReserve = 1 + lipgloss.Width(theme.renderOverflowBadge(remainingCount))
-		}
-
-		if used+sepWidth+badgeWidth <= maxWidth && (remainingCount == 0 || used+sepWidth+badgeWidth+overflowReserve <= maxWidth || theme.badgesFit(labels[i:], maxWidth-used-sepWidth)) {
+		if theme.badgeFitsInBudget(labels[i:], used, sepWidth, badgeWidth, remainingCount, overflowReserve, maxWidth) {
 			parts = append(parts, badge)
 			used += sepWidth + badgeWidth
 			continue
 		}
-
 		if len(parts) == 0 {
-			// Fit at least one truncated badge, leaving room for "+N" when it fits.
-			budget := maxWidth
-			if remainingCount > 0 && maxWidth >= overflowReserve+1 {
-				budget = maxWidth - overflowReserve
-			}
-			first := theme.renderLabelBadge(label, budget)
-			parts = append(parts, first)
-			used = lipgloss.Width(first)
-			if remainingCount > 0 {
-				overflow := theme.renderOverflowBadge(remainingCount)
-				if used+1+lipgloss.Width(overflow) <= maxWidth {
-					parts = append(parts, overflow)
-				}
-			}
+			parts = theme.renderFirstTruncatedBadge(label, remainingCount, maxWidth, overflowReserve)
 			break
 		}
-
-		overflow := theme.renderOverflowBadge(len(labels) - i)
-		if used+1+lipgloss.Width(overflow) <= maxWidth {
-			parts = append(parts, overflow)
-		}
+		parts = theme.appendOverflowBadge(parts, used, len(labels)-i, maxWidth)
 		break
 	}
 	return strings.Join(parts, " ")
+}
+
+func renderPlainLabelNames(labels []app.Label, maxWidth int) string {
+	joined := labelNames(labels)
+	if maxWidth > 0 {
+		return truncateDisplayWidth(joined, maxWidth)
+	}
+	return joined
+}
+
+func (theme uiTheme) renderAllLabelBadges(labels []app.Label) string {
+	rendered := make([]string, 0, len(labels))
+	for _, label := range labels {
+		rendered = append(rendered, theme.renderLabelBadge(label, 0))
+	}
+	return strings.Join(rendered, " ")
+}
+
+func (theme uiTheme) overflowReserveWidth(remainingCount int) int {
+	if remainingCount <= 0 {
+		return 0
+	}
+	return 1 + lipgloss.Width(theme.renderOverflowBadge(remainingCount))
+}
+
+func (theme uiTheme) badgeFitsInBudget(rest []app.Label, used, sepWidth, badgeWidth, remainingCount, overflowReserve, maxWidth int) bool {
+	if used+sepWidth+badgeWidth > maxWidth {
+		return false
+	}
+	return remainingCount == 0 ||
+		used+sepWidth+badgeWidth+overflowReserve <= maxWidth ||
+		theme.badgesFit(rest, maxWidth-used-sepWidth)
+}
+
+func (theme uiTheme) renderFirstTruncatedBadge(label app.Label, remainingCount, maxWidth, overflowReserve int) []string {
+	budget := maxWidth
+	if remainingCount > 0 && maxWidth >= overflowReserve+1 {
+		budget = maxWidth - overflowReserve
+	}
+	first := theme.renderLabelBadge(label, budget)
+	parts := []string{first}
+	if remainingCount > 0 {
+		parts = theme.appendOverflowBadge(parts, lipgloss.Width(first), remainingCount, maxWidth)
+	}
+	return parts
+}
+
+func (theme uiTheme) appendOverflowBadge(parts []string, used, count, maxWidth int) []string {
+	overflow := theme.renderOverflowBadge(count)
+	if used+1+lipgloss.Width(overflow) <= maxWidth {
+		return append(parts, overflow)
+	}
+	return parts
 }
 
 func (theme uiTheme) badgesFit(labels []app.Label, budget int) bool {

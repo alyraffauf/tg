@@ -25,7 +25,7 @@ func (s *Service) CancelPipeline(ctx context.Context, target Target, pipelineID 
 	if err != nil {
 		return nil, err
 	}
-	if err := validateSelectedWorkflows(pipeline.Workflows, workflows); err != nil {
+	if err = validateSelectedWorkflows(pipeline.Workflows, workflows); err != nil {
 		return nil, err
 	}
 	cancellableWorkflows := selectCancellableWorkflows(pipeline.Workflows, workflows)

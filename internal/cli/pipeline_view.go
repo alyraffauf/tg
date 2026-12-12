@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newPipelineViewCommand(service *app.Service) *cobra.Command {
@@ -74,7 +75,7 @@ func renderPipelineWorkflows(writer io.Writer, workflows []app.PipelineWorkflow)
 			workflow.Error,
 		})
 	}
-	fmt.Fprintln(writer)
+	_, _ = fmt.Fprintln(writer)
 	renderTable(writer, []string{"WORKFLOW", "STATUS", "STARTED", "FINISHED", "ERROR"}, rows, "No workflows found.")
 }
 

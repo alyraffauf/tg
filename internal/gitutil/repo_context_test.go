@@ -188,6 +188,7 @@ func TestDetectRepoCandidatesFromBranchRemoteSettings(t *testing.T) {
 			// No named remotes: the branch fetches from and pushes to a URL.
 			name: "branch remote is a URL",
 			setup: func(t *testing.T, repoDir string) {
+				t.Helper()
 				runGit(t, repoDir, "config", "branch.main.remote", "git@tangled.org:alice.example.com/project")
 			},
 			want: []RepoContext{{Handle: "alice.example.com", Repo: "project"}},
@@ -195,6 +196,7 @@ func TestDetectRepoCandidatesFromBranchRemoteSettings(t *testing.T) {
 		{
 			name: "branch pushRemote is a URL",
 			setup: func(t *testing.T, repoDir string) {
+				t.Helper()
 				runGit(t, repoDir, "config", "branch.main.pushRemote", "https://tangled.org/alice.example.com/project")
 			},
 			want: []RepoContext{{Handle: "alice.example.com", Repo: "project"}},
@@ -202,6 +204,7 @@ func TestDetectRepoCandidatesFromBranchRemoteSettings(t *testing.T) {
 		{
 			name: "detached HEAD uses remote.pushDefault",
 			setup: func(t *testing.T, repoDir string) {
+				t.Helper()
 				runGit(t, repoDir, "config", "branch.main.remote", "git@tangled.org:alice.example.com/ignored")
 				runGit(t, repoDir, "config", "remote.pushDefault", "git@tangled.org:alice.example.com/project")
 				runGit(t, repoDir, "checkout", "--detach")
@@ -212,6 +215,7 @@ func TestDetectRepoCandidatesFromBranchRemoteSettings(t *testing.T) {
 			// Named remotes keep precedence; a URL setting is appended once.
 			name: "named remotes first, repeated URL once",
 			setup: func(t *testing.T, repoDir string) {
+				t.Helper()
 				runGit(t, repoDir, "remote", "add", "origin", "git@tangled.org:alice.example.com/origin")
 				runGit(t, repoDir, "config", "branch.main.remote", "git@tangled.org:alice.example.com/project")
 				runGit(t, repoDir, "config", "branch.main.pushRemote", "git@tangled.org:alice.example.com/project")
@@ -225,6 +229,7 @@ func TestDetectRepoCandidatesFromBranchRemoteSettings(t *testing.T) {
 			// A setting that names a remote was already scanned via that remote.
 			name: "setting naming a remote is not scanned twice",
 			setup: func(t *testing.T, repoDir string) {
+				t.Helper()
 				runGit(t, repoDir, "remote", "add", "origin", "git@tangled.org:alice.example.com/project")
 				runGit(t, repoDir, "config", "branch.main.remote", "origin")
 				runGit(t, repoDir, "config", "remote.pushDefault", "origin")
@@ -234,6 +239,7 @@ func TestDetectRepoCandidatesFromBranchRemoteSettings(t *testing.T) {
 		{
 			name: "multi-valued key does not fail detection",
 			setup: func(t *testing.T, repoDir string) {
+				t.Helper()
 				runGit(t, repoDir, "config", "--add", "branch.main.pushRemote", "git@tangled.org:alice.example.com/project")
 				runGit(t, repoDir, "config", "--add", "branch.main.pushRemote", "https://example.com/not-tangled.git")
 			},
@@ -302,7 +308,7 @@ func TestDetectSSHRemotesWithUserSpecificHostnames(t *testing.T) {
 	}
 	// Minimal containers without /etc/passwd (such as unsandboxed Nixery
 	// builds) fail OpenSSH's getpwuid startup check before reading any config.
-	if out, err := exec.Command(ssh, "-F", os.DevNull, "-G", "example.com").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), ssh, "-F", os.DevNull, "-G", "example.com").CombinedOutput(); err != nil { //nolint:gosec // probes local OpenSSH binary located via LookPath
 		msg := strings.TrimSpace(string(out))
 		if strings.Contains(msg, "No user exists for uid") || strings.Contains(msg, "You don't exist") {
 			t.Skipf("requires passwd entry for OpenSSH: %s", msg)
@@ -310,8 +316,9 @@ func TestDetectSSHRemotesWithUserSpecificHostnames(t *testing.T) {
 		t.Fatalf("ssh -G probe failed: %v (%s)", err, msg)
 	}
 	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config")
 	t.Setenv("TEST_SSH", ssh)
-	t.Setenv("TEST_SSH_CONFIG", filepath.Join(dir, "config"))
+	t.Setenv("TEST_SSH_CONFIG", configPath)
 	config := `Match originalhost work user git
     HostName tangled.org
 Match originalhost work user mirror exec "test %p = 2222"
@@ -319,10 +326,10 @@ Match originalhost work user mirror exec "test %p = 2222"
 Host tangled.org
     HostName other.example
 `
-	if err := os.WriteFile(os.Getenv("TEST_SSH_CONFIG"), []byte(config), 0600); err != nil {
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nexec \"$TEST_SSH\" -F \"$TEST_SSH_CONFIG\" \"$@\"\n"), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nexec \"$TEST_SSH\" -F \"$TEST_SSH_CONFIG\" \"$@\"\n"), 0o700); err != nil { //nolint:gosec // test ssh wrapper script must be executable
 		t.Fatal(err)
 	}
 	assertResolvedSSHRemotes(t, dir)
@@ -341,7 +348,7 @@ case "$*" in
   *) exit 1 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(stub), 0700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(stub), 0o700); err != nil { //nolint:gosec // test ssh stub script must be executable
 		t.Fatal(err)
 	}
 	assertResolvedSSHRemotes(t, dir)

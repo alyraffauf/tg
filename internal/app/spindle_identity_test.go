@@ -4,9 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/identity"
+
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/identity"
 )
 
 func TestSpindleAuthUsesManifestDIDWhenEndpointIsElsewhere(t *testing.T) {

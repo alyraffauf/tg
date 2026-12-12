@@ -9,14 +9,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
+	"github.com/bluesky-social/indigo/atproto/identity"
+	"github.com/bluesky-social/indigo/atproto/syntax"
+
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/internal/tangledlex"
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
-	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 type testResolver struct {
@@ -41,6 +42,7 @@ func (r testResolver) ResolveDID(_ context.Context, did string) (*identity.Ident
 	}
 	return repositoryIdentity(did, "owner.test", "https://knot.example"), nil
 }
+
 func (r testResolver) ResolvePDS(context.Context, string) (string, error) {
 	if r.pdsURL != "" {
 		return r.pdsURL, nil
@@ -160,7 +162,7 @@ func (p *testPDS) UploadBlob(context.Context, []byte, string) (*atproto.Blob, er
 	return nil, errors.New("not implemented")
 }
 
-func (p *testPDS) GetRecord(_ context.Context, _ string, collection, key string) (*atproto.GetRecordOutput, error) {
+func (p *testPDS) GetRecord(_ context.Context, _, collection, key string) (*atproto.GetRecordOutput, error) {
 	p.getCalls++
 	if p.getRecordHook != nil {
 		return p.getRecordHook(collection, key)
@@ -259,6 +261,7 @@ func (g *testGit) ResolveCommit(_ context.Context, _, revision string) (string, 
 	}
 	return g.commit, nil
 }
+
 func (g *testGit) ResolvePullBase(_ context.Context, _, base string) (gitutil.PullBase, error) {
 	g.pullBaseInputs = append(g.pullBaseInputs, base)
 	resolved, found := g.pullBases[base]
@@ -267,6 +270,7 @@ func (g *testGit) ResolvePullBase(_ context.Context, _, base string) (gitutil.Pu
 	}
 	return resolved, nil
 }
+
 func (g *testGit) DefaultPullBase(context.Context, string) (gitutil.PullBase, error) {
 	resolved, found := g.pullBases[""]
 	if !found {
@@ -274,6 +278,7 @@ func (g *testGit) DefaultPullBase(context.Context, string) (gitutil.PullBase, er
 	}
 	return resolved, nil
 }
+
 func (g *testGit) DetectRepoCandidatesFromCWD(context.Context) ([]gitutil.RepoContext, error) {
 	return g.repoCandidates, g.detectErr
 }
@@ -283,7 +288,7 @@ type testKnotFactory struct {
 	hosts  []string
 }
 
-func (f *testKnotFactory) New(host string, _ string) knotClient {
+func (f *testKnotFactory) New(host, _ string) knotClient {
 	f.hosts = append(f.hosts, host)
 	return f.client
 }
@@ -305,8 +310,6 @@ type testKnot struct {
 	deleteErr             error
 	deleteCalls           int
 	deleteInput           knot.DeleteRepoInput
-	mergeCalls            int
-	mergeErr              error
 	procedureErr          error
 	procedureInputs       []map[string]any
 	procedureMethods      []string
@@ -353,21 +356,25 @@ func (k *testKnot) CreateRepo(_ context.Context, input knot.CreateRepoInput) (st
 	k.createInput = input
 	return "did:plc:repo", k.createErr
 }
+
 func (k *testKnot) DeleteRepo(_ context.Context, input knot.DeleteRepoInput) error {
 	k.deleteCalls++
 	k.deleteInput = input
 	return k.deleteErr
 }
+
 func (k *testKnot) SetDefaultBranch(_ context.Context, input knot.SetDefaultBranchInput) error {
 	k.setDefaultBranchInput = input
 	return k.setDefaultBranchErr
 }
+
 func (k *testKnot) GetDefaultBranch(context.Context, string) (*knot.DefaultBranch, error) {
 	if k.defaultBranch == nil {
 		return &knot.DefaultBranch{Name: "main"}, nil
 	}
 	return k.defaultBranch, nil
 }
+
 func (k *testKnot) DescribeKnot(context.Context) (*knot.Description, error) {
 	caps := k.capabilities
 	if caps == nil {
@@ -375,6 +382,7 @@ func (k *testKnot) DescribeKnot(context.Context) (*knot.Description, error) {
 	}
 	return &knot.Description{DID: "did:web:knot.example", Capabilities: caps, Legacy: k.legacy}, k.probeErr
 }
+
 func (k *testKnot) GetRecord(_ context.Context, repo, collection, rkey string) (*atproto.GetRecordOutput, error) {
 	if k.recordErr != nil {
 		return nil, k.recordErr
@@ -384,8 +392,12 @@ func (k *testKnot) GetRecord(_ context.Context, repo, collection, rkey string) (
 	}
 	return &atproto.GetRecordOutput{URI: "at://" + repo + "/" + collection + "/" + rkey, CID: cidPointer(), Value: map[string]any{"$type": collection, "title": map[string]any{"$type": "org.tangled.markup.markdown#inline", "text": "Original"}, "state": "open", "createdAt": "2026-10-01T00:00:00Z"}}, nil
 }
+
 func (k *testKnot) Procedure(_ context.Context, method string, input, out any) error {
-	data, _ := json.Marshal(input)
+	data, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
 	var body map[string]any
 	_ = json.Unmarshal(data, &body)
 	k.procedureInputs = append(k.procedureInputs, body)
@@ -408,7 +420,10 @@ func (k *testKnot) Procedure(_ context.Context, method string, input, out any) e
 		}
 		receipt = knot.Receipt{URI: "at://did:plc:repo/" + collection + "/" + key, CID: testCID, Change: strings.Repeat("a", 40)}
 	}
-	data, _ = json.Marshal(receipt)
+	data, err = json.Marshal(receipt)
+	if err != nil {
+		return err
+	}
 	if out != nil {
 		return json.Unmarshal(data, out)
 	}
@@ -464,6 +479,7 @@ func (a testAppview) GetRepo(_ context.Context, uri string) (*tangled.Repo, erro
 	}
 	return normalizedTestRepo(a.repo), a.repoErr
 }
+
 func (a testAppview) GetRepoByDID(_ context.Context, repoDID string) (*tangled.Repo, error) {
 	if a.getRepoByDIDHook != nil {
 		a.getRepoByDIDHook(repoDID)
@@ -473,6 +489,7 @@ func (a testAppview) GetRepoByDID(_ context.Context, repoDID string) (*tangled.R
 	}
 	return normalizedTestRepo(a.repo), a.repoErr
 }
+
 func (a testAppview) GetBlob(_ context.Context, repoDID, path string) ([]byte, error) {
 	if a.blobHook != nil {
 		return a.blobHook(repoDID, path)
@@ -482,9 +499,11 @@ func (a testAppview) GetBlob(_ context.Context, repoDID, path string) ([]byte, e
 	}
 	return a.blob, nil
 }
+
 func (testAppview) ListRepos(context.Context, string) (*tangled.RepoList, error) {
 	return nil, errors.New("not implemented")
 }
+
 func (a testAppview) ListIssues(_ context.Context, _ string, options tangled.ListOpts) (*tangled.List, error) {
 	if a.listIssuesHook != nil {
 		return a.listIssuesHook(options)
@@ -504,12 +523,14 @@ func (a testAppview) ListPulls(_ context.Context, _ string, options tangled.List
 	}
 	return a.pulls, nil
 }
+
 func (a testAppview) ListLabelDefinitions(_ context.Context, repoDID string) (*tangled.LabelDefinitionList, error) {
 	if a.labelDefinitionsHook != nil {
 		return a.labelDefinitionsHook(repoDID)
 	}
 	return &tangled.LabelDefinitionList{}, nil
 }
+
 func (a testAppview) Search(context.Context, string, int64) (*tangled.SearchResult, error) {
 	if a.search == nil {
 		return nil, errors.New("not implemented")
@@ -526,6 +547,7 @@ func (a testAppview) CreateViewerToken(context.Context, string) (*tangled.Viewer
 	}
 	return &tangled.ViewerToken{Token: "viewer-token", ExpiresAt: "2099-01-01T00:00:00Z"}, nil
 }
+
 func (a testAppview) GetPocketRecord(_ context.Context, _, collection, rkey string) (*tangled.PocketRecord, error) {
 	if a.pocketGetErr != nil {
 		return nil, a.pocketGetErr
@@ -535,6 +557,7 @@ func (a testAppview) GetPocketRecord(_ context.Context, _, collection, rkey stri
 	}
 	return nil, &atclient.APIError{StatusCode: 400, Name: "RecordNotFound", Message: "could not find that record"}
 }
+
 func (a testAppview) PutPocketRecord(_ context.Context, _, collection, rkey string, record any) error {
 	if a.pocketPutHook != nil {
 		a.pocketPutHook(collection, rkey, record)
@@ -551,6 +574,7 @@ func (a testAppview) PutPocketRecord(_ context.Context, _, collection, rkey stri
 	}
 	return nil
 }
+
 func (a testAppview) DeletePocketRecord(_ context.Context, _, collection, rkey string) error {
 	if a.pocketDeleteHook != nil {
 		a.pocketDeleteHook(collection, rkey)
@@ -570,6 +594,7 @@ func cidPointer() *syntax.CID { value := syntax.CID(testCID); return &value }
 func (p *testPDS) CreateRecord(ctx context.Context, in atproto.PutRecordInput) (string, string, error) {
 	return p.PutRecord(ctx, in)
 }
+
 func (g *testGit) MergeBase(context.Context, string, string, string) (string, error) {
 	return strings.Repeat("b", 40), nil
 }
@@ -583,6 +608,7 @@ func (a testAppview) ListPatches(context.Context, string) ([]tangled.Patch, erro
 	patch.Value.Head.OID = strings.Repeat("a", 40)
 	return []tangled.Patch{patch}, nil
 }
+
 func (a testAppview) FormatPatch(_ context.Context, repo, base, head string) ([]byte, error) {
 	if a.formatHook != nil {
 		a.formatHook(repo, base, head)
@@ -592,6 +618,7 @@ func (a testAppview) FormatPatch(_ context.Context, repo, base, head string) ([]
 	}
 	return []byte("diff --git a/file b/file\n"), nil
 }
+
 func (a testAppview) GetRef(_ context.Context, repo, ref string) (string, error) {
 	if a.refErr != nil {
 		return "", a.refErr
@@ -610,12 +637,14 @@ func (a testAppview) GetRef(_ context.Context, repo, ref string) (string, error)
 	}
 	return strings.Repeat("a", 40), nil
 }
+
 func (a testAppview) Merge(_ context.Context, token string, input any) error {
 	if a.mergeHook != nil {
 		a.mergeHook(token, input)
 	}
 	return a.mergeErr
 }
+
 func (a testAppview) GetTicket(_ context.Context, uri string) (*tangled.ListItem, error) {
 	if a.getTicketHook != nil {
 		return a.getTicketHook(uri)
@@ -625,28 +654,31 @@ func (a testAppview) GetTicket(_ context.Context, uri string) (*tangled.ListItem
 	}
 	return nil, errors.New("not implemented")
 }
+
 func normalizedTestRepo(repo *tangled.Repo) *tangled.Repo {
 	if repo == nil {
 		return nil
 	}
-	copy := *repo
-	if copy.OwnerDID == "" {
-		copy.OwnerDID = "did:plc:owner"
+	cloned := *repo
+	if cloned.OwnerDID == "" {
+		cloned.OwnerDID = "did:plc:owner"
 	}
-	if copy.Value.Name == nil {
-		copy.Value.Name = optionalString("example")
+	if cloned.Value.Name == nil {
+		cloned.Value.Name = optionalString("example")
 	}
-	if copy.Value.RepoDid == nil {
-		copy.Value.RepoDid = optionalString("did:plc:repo")
+	if cloned.Value.RepoDid == nil {
+		cloned.Value.RepoDid = optionalString("did:plc:repo")
 	}
-	if copy.Value.Knot == "" {
-		copy.Value.Knot = "knot.example"
+	if cloned.Value.Knot == "" {
+		cloned.Value.Knot = "knot.example"
 	}
-	return &copy
+	return &cloned
 }
+
 func repositoryIdentity(did, handle, host string) *identity.Identity {
 	return &identity.Identity{DID: syntax.DID(did), Handle: syntax.Handle(handle), Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: host}, "tangled_knot": {Type: "TangledKnot", URL: host + "/repo/tag"}}}
 }
+
 func testService(pds *testPDS, git *testGit, client *testKnot) *Service {
 	if pds == nil {
 		pds = &testPDS{}
@@ -681,11 +713,13 @@ func (k *testKnot) UploadBlob(_ context.Context, data []byte, mimeType string) (
 func (a testAppview) ListComments(context.Context, string) ([]tangled.CommentView, error) {
 	return []tangled.CommentView{}, nil
 }
+
 func (k *testKnot) ListRecordVersions(context.Context, string, string) (*knot.RecordVersions, error) {
-	return nil, fmt.Errorf("history not configured")
+	return nil, errors.New("history not configured")
 }
+
 func (k *testKnot) GetRecordVersion(context.Context, string, string) (json.RawMessage, error) {
-	return nil, fmt.Errorf("history not configured")
+	return nil, errors.New("history not configured")
 }
 
 func (a testAppview) ListCommentsPage(context.Context, string, string) (*tangled.CommentPage, error) {

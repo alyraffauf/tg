@@ -18,12 +18,12 @@ func TestRepositorySearchFiltersBeforeLimitAndFollowsCursor(t *testing.T) {
 			t.Errorf("request=%s", r.URL)
 		}
 		if calls == 1 {
-			fmt.Fprint(w, `{"hits":[{"uri":"first"}],"cursor":"next"}`)
+			_, _ = fmt.Fprint(w, `{"hits":[{"uri":"first"}],"cursor":"next"}`)
 		} else {
 			if r.URL.Query().Get("cursor") != "next" {
 				t.Errorf("cursor=%s", r.URL)
 			}
-			fmt.Fprint(w, `{"hits":[{"uri":"second"},{"uri":"third"}]}`)
+			_, _ = fmt.Fprint(w, `{"hits":[{"uri":"second"},{"uri":"third"}]}`)
 		}
 	}))
 	defer server.Close()

@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 type labelEditRecorder struct {
@@ -31,6 +32,7 @@ func (recorder *labelEditRecorder) EditIssue(_ context.Context, input app.EditTi
 	recorder.labels, recorder.expectedCID = input.Labels, []string{input.ExpectedCID}
 	return &app.UpdatedRecordResult{Rkey: "ticket"}, nil
 }
+
 func (recorder *labelEditRecorder) EditPull(ctx context.Context, input app.EditTicketInput) (*app.UpdatedRecordResult, error) {
 	return recorder.EditIssue(ctx, input)
 }

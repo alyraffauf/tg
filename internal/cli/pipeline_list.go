@@ -6,8 +6,9 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newPipelineListCommand(service *app.Service) *cobra.Command {
@@ -66,6 +67,7 @@ func shortCommit(commit string) string {
 	return commit[:7]
 }
 
+//nolint:forbidigo // app.Pipeline.Trigger is an untyped JSON trigger payload
 func pipelineTrigger(trigger map[string]any) string {
 	triggerType, _ := trigger["$type"].(string)
 	ref, _ := trigger["ref"].(string)

@@ -3,14 +3,16 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/bluesky-social/indigo/atproto/syntax"
+
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/spindle"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 // EditRepoInput configures repository edits. Pointer fields are nil when the
@@ -25,26 +27,18 @@ type EditRepoInput struct {
 	RemoveLabels       []string
 }
 
+type publishDeclarationState struct {
+	createdAt            string
+	hasPublicDeclaration bool
+	hasPocketDeclaration bool
+}
+
 // EditRepo patches repository fields on the authenticated user's repo t.
 func (s *Service) EditRepo(ctx context.Context, t Target, in EditRepoInput) (*RepoEditResult, error) {
-	if in.ContributionPolicy != nil {
-		if err := validateContributionPolicy(*in.ContributionPolicy); err != nil {
-			return nil, err
-		}
+	if err := validateAndNormalizeEditRepoInput(&in); err != nil {
+		return nil, err
 	}
-	if in.Visibility != nil {
-		if err := validateVisibility(*in.Visibility); err != nil {
-			return nil, err
-		}
-	}
-	var normalizedSpindle *string
-	if in.Spindle != nil {
-		value, err := normalizeSpindleValue(*in.Spindle)
-		if err != nil {
-			return nil, err
-		}
-		normalizedSpindle = &value
-	}
+	normalizedSpindle := in.Spindle
 	pds, actor, err := s.authenticatedPDS(ctx)
 	if err != nil {
 		return nil, err
@@ -55,108 +49,223 @@ func (s *Service) EditRepo(ctx context.Context, t Target, in EditRepoInput) (*Re
 		return nil, err
 	}
 	if in.Visibility != nil && *in.Visibility == "private" && !repo.IsPrivate() {
-		return nil, fmt.Errorf("cannot make a public repository private")
+		return nil, errors.New("cannot make a public repository private")
 	}
 
 	key := strings.ToLower(stringValue(repo.Value.Name))
 	repoDID := stringValue(repo.Value.RepoDid)
-	var publishCreatedAt string
-	var hasPublicDeclaration bool
-	var hasPocketDeclaration bool
-	if wantPublish {
-		existingPDS, pdsErr := pds.GetRecord(ctx, actor, tangled.DeclarationCollection, key)
-		if pdsErr == nil {
-			var declaration struct {
-				Repo string `json:"repo"`
-			}
-			data, marshalErr := json.Marshal(existingPDS.Value)
-			if marshalErr != nil {
-				return nil, marshalErr
-			}
-			if unmarshalErr := json.Unmarshal(data, &declaration); unmarshalErr != nil {
-				return nil, unmarshalErr
-			}
-			if declaration.Repo != repoDID {
-				return nil, fmt.Errorf("a public repository named %q already exists in your account", stringValue(repo.Value.Name))
-			}
-			hasPublicDeclaration = true
-		} else if !isRecordNotFound(pdsErr) {
-			return nil, fmt.Errorf("check public repository declaration: %w", pdsErr)
-		}
-
-		pocketDecl, pocketErr := s.getPocketRecord(ctx, pds, tangled.DeclarationCollection, key)
-		if pocketErr == nil {
-			var declaration struct {
-				Repo      string `json:"repo"`
-				CreatedAt string `json:"createdAt"`
-			}
-			if err := json.Unmarshal(pocketDecl.Value, &declaration); err != nil {
-				return nil, err
-			}
-			if declaration.Repo == repoDID {
-				hasPocketDeclaration = true
-				publishCreatedAt = declaration.CreatedAt
-			} else if repo.IsPrivate() || !hasPublicDeclaration {
-				return nil, fmt.Errorf("private repository declaration no longer matches %s", repoDID)
-			}
-		} else if !isRecordNotFound(pocketErr) && (repo.IsPrivate() || !hasPublicDeclaration) {
-			return nil, fmt.Errorf("read private repository declaration before publishing: %w", pocketErr)
-		} else if repo.IsPrivate() && !hasPublicDeclaration {
-			return nil, fmt.Errorf("read private repository declaration before publishing: %w", pocketErr)
-		}
-		if publishCreatedAt == "" {
-			publishCreatedAt = nowString()
-		}
+	publishState, publishing, err := s.preparePublishState(ctx, pds, actor, repo, key, repoDID, wantPublish)
+	if err != nil {
+		return nil, err
 	}
 
-	publishing := wantPublish && (repo.IsPrivate() || hasPocketDeclaration || !hasPublicDeclaration)
-	hasMetadataEdits := in.Description != nil || in.Website != nil || normalizedSpindle != nil || in.ContributionPolicy != nil || len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0
-	var warnings []string
-	if hasMetadataEdits || (publishing && repo.IsPrivate()) {
-		manifestWarnings, err := s.editManifest(ctx, repo, func(record map[string]any) error {
-			if in.Description != nil {
-				setOrDelete(record, "description", *in.Description)
-			}
-			if in.Website != nil {
-				setOrDelete(record, "website", *in.Website)
-			}
-			if normalizedSpindle != nil {
-				setOrDelete(record, "spindle", *normalizedSpindle)
-			}
-			if in.ContributionPolicy != nil {
-				record["contributionPolicy"] = *in.ContributionPolicy
-			}
-			if publishing && repo.IsPrivate() {
-				record["visibility"] = "public"
-				if in.ContributionPolicy == nil {
-					record["contributionPolicy"] = "anyone"
-				}
-			}
-			if len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0 {
-				topics := labelsFromRecord(record["topics"])
-				for _, topic := range in.AddLabels {
-					topics[topic] = true
-				}
-				for _, topic := range in.RemoveLabels {
-					delete(topics, topic)
-				}
-				record["topics"] = labelNames(topics)
-			}
-			delete(record, "defaultBranch")
-			return nil
-		})
+	warnings, err := s.applyRepoManifestEdits(ctx, repo, in, normalizedSpindle, publishing)
+	if err != nil {
+		return nil, err
+	}
+
+	postWarnings, err := s.finalizeRepoEdit(ctx, pds, actor, repo, key, repoDID, normalizedSpindle, publishing, publishState)
+	if err != nil {
+		return nil, err
+	}
+	warnings = append(warnings, postWarnings...)
+
+	result := &RepoEditResult{URI: repo.URI, Warnings: warnings}
+	if in.Description != nil {
+		result.Description = *in.Description
+	}
+	return result, nil
+}
+
+func (s *Service) preparePublishState(
+	ctx context.Context,
+	pds pdsClient,
+	actor string,
+	repo *tangled.Repo,
+	key, repoDID string,
+	wantPublish bool,
+) (publishDeclarationState, bool, error) {
+	if !wantPublish {
+		return publishDeclarationState{}, false, nil
+	}
+	state, err := s.inspectPublishDeclarations(ctx, pds, actor, repo, key, repoDID)
+	if err != nil {
+		return publishDeclarationState{}, false, err
+	}
+	publishing := repo.IsPrivate() || state.hasPocketDeclaration || !state.hasPublicDeclaration
+	return state, publishing, nil
+}
+
+func validateAndNormalizeEditRepoInput(in *EditRepoInput) error {
+	if in.ContributionPolicy != nil {
+		if err := validateContributionPolicy(*in.ContributionPolicy); err != nil {
+			return err
+		}
+	}
+	if in.Visibility != nil {
+		if err := validateVisibility(*in.Visibility); err != nil {
+			return err
+		}
+	}
+	if in.Spindle != nil {
+		value, err := normalizeSpindleValue(*in.Spindle)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		warnings = append(warnings, manifestWarnings...)
+		in.Spindle = &value
 	}
+	return nil
+}
 
+func (s *Service) inspectPublishDeclarations(
+	ctx context.Context,
+	pds pdsClient,
+	actor string,
+	repo *tangled.Repo,
+	key, repoDID string,
+) (publishDeclarationState, error) {
+	var state publishDeclarationState
+	hasPublic, err := checkPublicPublishDeclaration(ctx, pds, actor, stringValue(repo.Value.Name), key, repoDID)
+	if err != nil {
+		return state, err
+	}
+	state.hasPublicDeclaration = hasPublic
+
+	hasPocket, createdAt, err := s.checkPocketPublishDeclaration(ctx, pds, repo, key, repoDID, hasPublic)
+	if err != nil {
+		return state, err
+	}
+	state.hasPocketDeclaration = hasPocket
+	if createdAt == "" {
+		createdAt = nowString()
+	}
+	state.createdAt = createdAt
+	return state, nil
+}
+
+func checkPublicPublishDeclaration(ctx context.Context, pds pdsClient, actor, repoName, key, repoDID string) (bool, error) {
+	existingPDS, err := pds.GetRecord(ctx, actor, tangled.DeclarationCollection, key)
+	if err != nil {
+		if isRecordNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("check public repository declaration: %w", err)
+	}
+	var declaration struct {
+		Repo string `json:"repo"`
+	}
+	data, err := json.Marshal(existingPDS.Value)
+	if err != nil {
+		return false, err
+	}
+	if err = json.Unmarshal(data, &declaration); err != nil {
+		return false, err
+	}
+	if declaration.Repo != repoDID {
+		return false, fmt.Errorf("a public repository named %q already exists in your account", repoName)
+	}
+	return true, nil
+}
+
+func (s *Service) checkPocketPublishDeclaration(
+	ctx context.Context,
+	pds pdsClient,
+	repo *tangled.Repo,
+	key, repoDID string,
+	hasPublicDeclaration bool,
+) (bool, string, error) {
+	pocketDecl, pocketErr := s.getPocketDeclaration(ctx, pds, key)
+	switch {
+	case pocketErr == nil:
+		var declaration struct {
+			Repo      string `json:"repo"`
+			CreatedAt string `json:"createdAt"`
+		}
+		if err := json.Unmarshal(pocketDecl.Value, &declaration); err != nil {
+			return false, "", err
+		}
+		if declaration.Repo == repoDID {
+			return true, declaration.CreatedAt, nil
+		}
+		if repo.IsPrivate() || !hasPublicDeclaration {
+			return false, "", fmt.Errorf("private repository declaration no longer matches %s", repoDID)
+		}
+		return false, "", nil
+	case !isRecordNotFound(pocketErr) && (repo.IsPrivate() || !hasPublicDeclaration):
+		return false, "", fmt.Errorf("read private repository declaration before publishing: %w", pocketErr)
+	case repo.IsPrivate() && !hasPublicDeclaration:
+		return false, "", fmt.Errorf("read private repository declaration before publishing: %w", pocketErr)
+	default:
+		return false, "", nil
+	}
+}
+
+func (s *Service) applyRepoManifestEdits(
+	ctx context.Context,
+	repo *tangled.Repo,
+	in EditRepoInput,
+	normalizedSpindle *string,
+	publishing bool,
+) ([]string, error) {
+	hasMetadataEdits := in.Description != nil || in.Website != nil || normalizedSpindle != nil || in.ContributionPolicy != nil || len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0
+	if !hasMetadataEdits && (!publishing || !repo.IsPrivate()) {
+		return nil, nil
+	}
+	return s.editManifest(ctx, repo, func(record map[string]any) error {
+		applyRepoManifestFields(record, in, normalizedSpindle, publishing && repo.IsPrivate())
+		return nil
+	})
+}
+
+func applyRepoManifestFields(record map[string]any, in EditRepoInput, normalizedSpindle *string, publishPrivate bool) {
+	if in.Description != nil {
+		setOrDelete(record, "description", *in.Description)
+	}
+	if in.Website != nil {
+		setOrDelete(record, "website", *in.Website)
+	}
+	if normalizedSpindle != nil {
+		setOrDelete(record, "spindle", *normalizedSpindle)
+	}
+	if in.ContributionPolicy != nil {
+		record["contributionPolicy"] = *in.ContributionPolicy
+	}
+	if publishPrivate {
+		record["visibility"] = "public"
+		if in.ContributionPolicy == nil {
+			record["contributionPolicy"] = "anyone"
+		}
+	}
+	if len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0 {
+		topics := labelsFromRecord(record["topics"])
+		for _, topic := range in.AddLabels {
+			topics[topic] = true
+		}
+		for _, topic := range in.RemoveLabels {
+			delete(topics, topic)
+		}
+		record["topics"] = labelNames(topics)
+	}
+	delete(record, "defaultBranch")
+}
+
+func (s *Service) finalizeRepoEdit(
+	ctx context.Context,
+	pds pdsClient,
+	actor string,
+	repo *tangled.Repo,
+	key, repoDID string,
+	normalizedSpindle *string,
+	publishing bool,
+	publishState publishDeclarationState,
+) ([]string, error) {
+	var warnings []string
 	if publishing {
-		if !hasPublicDeclaration {
+		if !publishState.hasPublicDeclaration {
 			declRecord := map[string]any{
 				"$type":     tangled.DeclarationCollection,
 				"repo":      repoDID,
-				"createdAt": publishCreatedAt,
+				"createdAt": publishState.createdAt,
 			}
 			declURI, declCID, err := pds.CreateRecord(ctx, atproto.PutRecordInput{
 				Repo: actor, Collection: tangled.DeclarationCollection, Rkey: key, Record: declRecord,
@@ -166,25 +275,23 @@ func (s *Service) EditRepo(ctx context.Context, t Target, in EditRepoInput) (*Re
 			}
 			indexCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 			defer cancel()
-			if err := s.appview.AwaitRecord(indexCtx, declURI, declCID); err != nil {
+			if err = s.appview.AwaitRecord(indexCtx, declURI, declCID); err != nil {
 				warnings = append(warnings, fmt.Sprintf("repository published, but public listing indexing is pending: %v", err))
 			}
 		}
-		if hasPocketDeclaration {
+		if publishState.hasPocketDeclaration {
 			if err := s.deletePocketRecord(ctx, pds, tangled.DeclarationCollection, key); err != nil {
 				warnings = append(warnings, fmt.Sprintf("repository published, but removing old private declaration failed: %v", err))
 			}
 		}
-	} else if repo.IsPrivate() && normalizedSpindle != nil && *normalizedSpindle != "" {
+		return warnings, nil
+	}
+	if repo.IsPrivate() && normalizedSpindle != nil && *normalizedSpindle != "" {
 		if err := s.declarePrivateRepoOnSpindle(ctx, pds, *normalizedSpindle, repoDID); err != nil {
 			warnings = append(warnings, fmt.Sprintf("repository settings saved. Could not register the repository with Spindle: %v", err))
 		}
 	}
-	result := &RepoEditResult{URI: repo.URI, Warnings: warnings}
-	if in.Description != nil {
-		result.Description = *in.Description
-	}
-	return result, nil
+	return warnings, nil
 }
 
 // resolveEditableRepo verifies ownership, allowing a resumed `--visibility public`
@@ -200,7 +307,7 @@ func (s *Service) resolveEditableRepo(ctx context.Context, pds pdsClient, t Targ
 		return nil, err
 	}
 	key := strings.ToLower(stringValue(resolved.Value.Name))
-	claim, pocketErr := s.getPocketRecord(ctx, pds, tangled.DeclarationCollection, key)
+	claim, pocketErr := s.getPocketDeclaration(ctx, pds, key)
 	if pocketErr != nil {
 		return nil, err
 	}
@@ -232,20 +339,20 @@ func normalizeSpindleValue(value string) (string, error) {
 
 func validateVisibility(visibility string) error {
 	if visibility != "public" && visibility != "private" {
-		return fmt.Errorf("visibility must be public or private")
+		return errors.New("visibility must be public or private")
 	}
 	return nil
 }
 
 func validateContributionPolicy(policy string) error {
 	if policy != "" && policy != "anyone" && policy != "members" && policy != "collaborators" {
-		return fmt.Errorf("contribution policy must be anyone, members or collaborators")
+		return errors.New("contribution policy must be anyone, members or collaborators")
 	}
 	return nil
 }
 
 func (s *Service) editManifest(ctx context.Context, repo *tangled.Repo, mutate func(map[string]any) error) ([]string, error) {
-	reader, err := s.knotReader(ctx, repo, "com.atproto.repo.getRecord")
+	reader, err := s.knotReader(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -254,13 +361,13 @@ func (s *Service) editManifest(ctx context.Context, repo *tangled.Repo, mutate f
 		return nil, err
 	}
 	if found.CID == nil {
-		return nil, fmt.Errorf("manifest response omitted CID")
+		return nil, errors.New("manifest response omitted CID")
 	}
 	record, err := repoRecordMap(found.Value)
 	if err != nil {
 		return nil, err
 	}
-	if err := mutate(record); err != nil {
+	if err = mutate(record); err != nil {
 		return nil, err
 	}
 	_, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.putRecord", map[string]any{"collection": tangled.RepoCollection, "rkey": "self", "swapRecord": found.CID.String(), "record": record})
@@ -285,7 +392,7 @@ func repoRecordMap(value any) (map[string]any, error) {
 		return nil, fmt.Errorf("decode repository record: %w", err)
 	}
 	if record == nil {
-		return nil, fmt.Errorf("repository record is not an object")
+		return nil, errors.New("repository record is not an object")
 	}
 	return record, nil
 }

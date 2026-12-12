@@ -1,3 +1,4 @@
+// Package tangled provides a client for the Bobbin appview XRPC API.
 package tangled
 
 import (

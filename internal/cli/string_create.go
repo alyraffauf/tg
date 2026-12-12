@@ -2,15 +2,17 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"unicode/utf8"
 
-	"github.com/alyraffauf/tg/internal/app"
 	xterm "github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 const bytesPerMiB = 1 << 20
@@ -43,57 +45,66 @@ When reading from standard input or $EDITOR, set --filename. Contents must be
 valid UTF-8 and no larger than 100 MiB. Run "tg auth login" first.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			input := cmd.InOrStdin()
-			draft := editedDraft{}
-			var contents, filename string
-			var err error
-			if len(args) == 0 && isTerminalInput(input) {
-				if filenameFlag == "" {
-					return fmt.Errorf("provide --filename when composing in an editor")
-				}
-				draft, err = editDraft(ctx, "string", "tg-string-*", "", input, cmd.OutOrStdout(), cmd.ErrOrStderr())
-				if err != nil {
-					return err
-				}
-				if draft.Contents == "" {
-					removeDraft(draft.Path, "string", cmd.ErrOrStderr())
-					fmt.Fprintln(cmd.ErrOrStderr(), "String creation canceled.")
-					return nil
-				}
-				contents, filename, err = validateStringContents(draft.Contents, filenameFlag)
-			} else {
-				contents, filename, err = stringContents(input, args, filenameFlag)
-			}
+			contents, filename, draftPath, canceled, err := loadStringInput(cmd, args, filenameFlag)
 			if err != nil {
-				if draft.Path != "" {
-					return fmt.Errorf("%w; draft saved to %s", err, draft.Path)
-				}
-				return err
+				return wrapDraftError(err, draftPath)
+			}
+			if canceled {
+				return nil
 			}
 
-			result, err := service.CreateString(ctx, app.CreateStringInput{
+			result, err := service.CreateString(cmd.Context(), app.CreateStringInput{
 				Filename:    filename,
 				Description: description,
 				Contents:    contents,
 			})
 			if err != nil {
-				if draft.Path != "" {
-					return fmt.Errorf("%w; draft saved to %s", err, draft.Path)
-				}
-				return err
+				return wrapDraftError(err, draftPath)
 			}
-			if draft.Path != "" {
-				removeDraft(draft.Path, "string", cmd.ErrOrStderr())
+			if draftPath != "" {
+				removeDraft(draftPath, "string", cmd.ErrOrStderr())
 			}
 			return output(cmd, result, func(result *app.CreatedRecordResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Created string %s\n", result.URI)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created string %s\n", result.URI)
 			})
 		},
 	}
 	command.Flags().StringVarP(&description, "description", "d", "", "String description")
 	command.Flags().StringVarP(&filenameFlag, "filename", "f", "", "Filename (default: source file's name)")
 	return command
+}
+
+func loadStringInput(cmd *cobra.Command, args []string, filenameFlag string) (contents, filename, draftPath string, canceled bool, err error) {
+	input := cmd.InOrStdin()
+	if len(args) == 0 && isTerminalInput(input) {
+		return editStringInput(cmd, filenameFlag)
+	}
+	contents, filename, err = stringContents(input, args, filenameFlag)
+	return contents, filename, "", false, err
+}
+
+func editStringInput(cmd *cobra.Command, filenameFlag string) (contents, filename, draftPath string, canceled bool, err error) {
+	if filenameFlag == "" {
+		return "", "", "", false, errors.New("provide --filename when composing in an editor")
+	}
+	draft, err := editDraft(cmd.Context(), "string", "tg-string-*", "", cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	if err != nil {
+		return "", "", "", false, err
+	}
+	if draft.Contents == "" {
+		removeDraft(draft.Path, "string", cmd.ErrOrStderr())
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "String creation canceled.")
+		return "", "", "", true, nil
+	}
+	contents, filename, err = validateStringContents(draft.Contents, filenameFlag)
+	return contents, filename, draft.Path, false, err
+}
+
+func wrapDraftError(err error, draftPath string) error {
+	if draftPath != "" {
+		return fmt.Errorf("%w; draft saved to %s", err, draftPath)
+	}
+	return err
 }
 
 // stringContents reads string contents from the file named in args (or stdin
@@ -103,7 +114,7 @@ valid UTF-8 and no larger than 100 MiB. Run "tg auth login" first.`,
 func stringContents(stdin io.Reader, args []string, filenameFlag string) (contents, filename string, err error) {
 	if len(args) == 0 || args[0] == "-" {
 		if filenameFlag == "" {
-			return "", "", fmt.Errorf("provide --filename when reading from standard input")
+			return "", "", errors.New("provide --filename when reading from standard input")
 		}
 		data, err := io.ReadAll(io.LimitReader(stdin, maxStringContents+1))
 		if err != nil {
@@ -115,7 +126,7 @@ func stringContents(stdin io.Reader, args []string, filenameFlag string) (conten
 		if err != nil {
 			return "", "", fmt.Errorf("open file %q: %w", args[0], err)
 		}
-		defer source.Close()
+		defer func() { _ = source.Close() }()
 		data, err := io.ReadAll(io.LimitReader(source, maxStringContents+1))
 		if err != nil {
 			return "", "", fmt.Errorf("read file %q: %w", args[0], err)
@@ -131,13 +142,13 @@ func stringContents(stdin io.Reader, args []string, filenameFlag string) (conten
 
 func validateStringContents(contents, filename string) (string, string, error) {
 	if contents == "" {
-		return "", "", fmt.Errorf("contents must not be empty")
+		return "", "", errors.New("contents must not be empty")
 	}
 	if len(contents) > maxStringContents {
 		return "", "", fmt.Errorf("contents exceed the %d MiB limit", maxStringContents/bytesPerMiB)
 	}
 	if !utf8.ValidString(contents) {
-		return "", "", fmt.Errorf("contents must be valid UTF-8")
+		return "", "", errors.New("contents must be valid UTF-8")
 	}
 	return contents, filename, nil
 }

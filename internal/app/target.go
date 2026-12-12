@@ -5,15 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
-	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+
+	"github.com/alyraffauf/tg/tangled"
 )
 
 // Target identifies a repository by owner handle (or DID) and repo name.
@@ -101,6 +100,7 @@ func (s *Service) resolveRepoDID(ctx context.Context, did, remoteHost string) (T
 	target, err := s.targetFromRepoDIDRecord(ctx, did, endpoint.Authority, repo)
 	return target, repo, err
 }
+
 func repositoryKnotServiceURL(ident *identity.Identity) (string, error) {
 	if ident == nil {
 		return "", errors.New("missing repository identity")
@@ -122,40 +122,43 @@ func parseKnotServiceEndpoint(raw string) (knotServiceEndpoint, error) {
 	if err != nil {
 		return knotServiceEndpoint{}, fmt.Errorf("parse service endpoint %q: %w", raw, err)
 	}
-	path := serviceURL.EscapedPath()
-	if serviceURL.Scheme != "https" ||
-		serviceURL.Hostname() == "" ||
-		serviceURL.User != nil ||
-		serviceURL.RawQuery != "" ||
-		serviceURL.ForceQuery ||
-		serviceURL.Fragment != "" ||
-		(path != "" && path != "/") {
+	if !isValidKnotServiceURL(serviceURL) {
 		return knotServiceEndpoint{}, fmt.Errorf("repository DID service endpoint must be an HTTPS Knot URL, got %q", raw)
 	}
 	hostname, err := parseKnotHostname(serviceURL.Hostname())
 	if err != nil {
 		return knotServiceEndpoint{}, err
 	}
-	port := serviceURL.Port()
+	authority, err := formatKnotAuthority(hostname, serviceURL.Port())
+	if err != nil {
+		return knotServiceEndpoint{}, err
+	}
+	return knotServiceEndpoint{Hostname: hostname, Authority: authority}, nil
+}
+
+func isValidKnotServiceURL(serviceURL *url.URL) bool {
+	path := serviceURL.EscapedPath()
+	return serviceURL.Scheme == "https" &&
+		serviceURL.Hostname() != "" &&
+		serviceURL.User == nil &&
+		serviceURL.RawQuery == "" &&
+		!serviceURL.ForceQuery &&
+		serviceURL.Fragment == "" &&
+		(path == "" || path == "/")
+}
+
+func formatKnotAuthority(hostname, port string) (string, error) {
 	if port == "" {
-		return knotServiceEndpoint{Hostname: hostname, Authority: hostname}, nil
+		return hostname, nil
 	}
 	portNumber, err := strconv.Atoi(port)
 	if err != nil || portNumber < 1 || portNumber > 65535 {
-		return knotServiceEndpoint{}, fmt.Errorf("repository DID service endpoint has invalid HTTPS port %q", port)
+		return "", fmt.Errorf("repository DID service endpoint has invalid HTTPS port %q", port)
 	}
 	if portNumber == 443 {
-		return knotServiceEndpoint{Hostname: hostname, Authority: hostname}, nil
+		return hostname, nil
 	}
-	return knotServiceEndpoint{Hostname: hostname, Authority: hostname + ":" + strconv.Itoa(portNumber)}, nil
-}
-
-func knotHostnameFromHost(raw string) (string, error) {
-	hostURL, err := url.Parse("https://" + raw)
-	if err != nil || hostURL.Host != raw || hostURL.Hostname() == "" {
-		return "", fmt.Errorf("invalid Knot host %q", raw)
-	}
-	return parseKnotHostname(hostURL.Hostname())
+	return hostname + ":" + strconv.Itoa(portNumber), nil
 }
 
 func knotAuthorityFromHost(raw string) (string, error) {
@@ -175,16 +178,45 @@ func (s *Service) targetFromRepoDIDRecord(ctx context.Context, did, host string,
 	}
 	return Target{Handle: s.ownerHandle(ctx, repo.OwnerDID), Repo: stringValue(repo.Value.Name), RepoDID: did, ownerDID: repo.OwnerDID}, nil
 }
+
 func (s *Service) resolveRepo(ctx context.Context, t Target) (*tangled.Repo, error) {
+	repo, err := s.fetchAppviewRepo(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	did := stringValue(repo.Value.RepoDid)
+	ident, err := s.resolver.ResolveDID(ctx, did)
+	if err != nil {
+		return nil, fmt.Errorf("resolve repository DID: %w", err)
+	}
+	endpoint, gitURL, err := resolveRepositoryEndpoints(ident, did)
+	if err != nil {
+		return nil, err
+	}
+	if repo.Value.Knot != "" && repo.Value.Knot != endpoint.Hostname && repo.Value.Knot != endpoint.Authority {
+		return nil, errors.New("bobbin Knot does not match repository DID")
+	}
+	repo.RecordURL = "https://" + endpoint.Authority
+	repo.GitURL = gitURL
+	repo.Value.Knot = endpoint.Authority
+	if _, err = syntax.ParseDID(repo.OwnerDID); err != nil {
+		return nil, fmt.Errorf("invalid repository owner: %w", err)
+	}
+	repo.DeclarationURI = "at://" + repo.OwnerDID + "/" + tangled.DeclarationCollection + "/" + strings.ToLower(stringValue(repo.Value.Name))
+	return repo, nil
+}
+
+func (s *Service) fetchAppviewRepo(ctx context.Context, t Target) (*tangled.Repo, error) {
 	var repo *tangled.Repo
 	var err error
 	var expectedOwner string
 	if t.RepoDID != "" {
 		repo, err = s.appview.GetRepoByDID(ctx, t.RepoDID)
 	} else {
-		owner, e := s.targetOwnerDID(ctx, t)
-		if e != nil {
-			return nil, e
+		var owner string
+		owner, err = s.targetOwnerDID(ctx, t)
+		if err != nil {
+			return nil, err
 		}
 		expectedOwner = owner
 		repo, err = s.appview.GetRepo(ctx, "at://"+owner+"/"+tangled.DeclarationCollection+"/"+strings.ToLower(t.Repo))
@@ -198,21 +230,20 @@ func (s *Service) resolveRepo(ctx context.Context, t Target) (*tangled.Repo, err
 	if expectedOwner != "" && (repo.OwnerDID != expectedOwner || !strings.EqualFold(stringValue(repo.Value.Name), t.Repo)) {
 		return nil, errors.New("appview returned a different repository declaration")
 	}
-	did := stringValue(repo.Value.RepoDid)
-	if t.RepoDID != "" && t.RepoDID != did {
+	if t.RepoDID != "" && t.RepoDID != stringValue(repo.Value.RepoDid) {
 		return nil, errors.New("appview returned a different repository DID")
 	}
-	ident, err := s.resolver.ResolveDID(ctx, did)
-	if err != nil {
-		return nil, fmt.Errorf("resolve repository DID: %w", err)
-	}
+	return repo, nil
+}
+
+func resolveRepositoryEndpoints(ident *identity.Identity, did string) (knotServiceEndpoint, string, error) {
 	recordURL, err := repositoryKnotServiceURL(ident)
 	if err != nil {
-		return nil, err
+		return knotServiceEndpoint{}, "", err
 	}
 	endpoint, err := parseKnotServiceEndpoint(recordURL)
 	if err != nil {
-		return nil, err
+		return knotServiceEndpoint{}, "", err
 	}
 	gitService, hasGitService := ident.Services["tangled_knot"]
 	gitEndpoint := gitService.URL
@@ -220,27 +251,17 @@ func (s *Service) resolveRepo(ctx context.Context, t Target) (*tangled.Repo, err
 		// Legacy repository DIDs identify their Knot only through atproto_pds.
 		gitEndpoint = "https://" + endpoint.Authority + "/" + did
 	} else if gitService.Type != "TangledKnot" || gitEndpoint == "" {
-		return nil, errors.New("repository DID has no TangledKnot endpoint")
+		return knotServiceEndpoint{}, "", errors.New("repository DID has no TangledKnot endpoint")
 	}
 	gitURL, err := url.Parse(gitEndpoint)
 	if err != nil || gitURL.Scheme != "https" || gitURL.User != nil || gitURL.RawQuery != "" || gitURL.ForceQuery || gitURL.Fragment != "" {
-		return nil, fmt.Errorf("invalid or mismatched repository Git endpoint %q", gitEndpoint)
+		return knotServiceEndpoint{}, "", fmt.Errorf("invalid or mismatched repository Git endpoint %q", gitEndpoint)
 	}
 	gitAuthority, err := knotAuthorityFromHost(gitURL.Host)
 	if err != nil || gitAuthority != endpoint.Authority {
-		return nil, fmt.Errorf("invalid or mismatched repository Git endpoint %q", gitEndpoint)
+		return knotServiceEndpoint{}, "", fmt.Errorf("invalid or mismatched repository Git endpoint %q", gitEndpoint)
 	}
-	if repo.Value.Knot != "" && repo.Value.Knot != endpoint.Hostname && repo.Value.Knot != endpoint.Authority {
-		return nil, errors.New("Bobbin Knot does not match repository DID")
-	}
-	repo.RecordURL = "https://" + endpoint.Authority
-	repo.GitURL = gitURL.String()
-	repo.Value.Knot = endpoint.Authority
-	if _, err := syntax.ParseDID(repo.OwnerDID); err != nil {
-		return nil, fmt.Errorf("invalid repository owner: %w", err)
-	}
-	repo.DeclarationURI = "at://" + repo.OwnerDID + "/" + tangled.DeclarationCollection + "/" + strings.ToLower(stringValue(repo.Value.Name))
-	return repo, nil
+	return endpoint, gitURL.String(), nil
 }
 
 func (s *Service) verifyRepositoryClaim(ctx context.Context, repo *tangled.Repo) error {
@@ -279,14 +300,15 @@ func (s *Service) verifyPrivateRepositoryClaim(ctx context.Context, repo *tangle
 		return err
 	}
 	if actor == repo.OwnerDID {
-		claim, err := s.getPocketRecord(ctx, pds, tangled.DeclarationCollection, strings.ToLower(name))
+		var claim *tangled.PocketRecord
+		claim, err = s.getPocketDeclaration(ctx, pds, strings.ToLower(name))
 		if err != nil {
 			return fmt.Errorf("verify private repository declaration: %w", err)
 		}
 		var declaration struct {
 			Repo string `json:"repo"`
 		}
-		if err := json.Unmarshal(claim.Value, &declaration); err != nil {
+		if err = json.Unmarshal(claim.Value, &declaration); err != nil {
 			return err
 		}
 		if declaration.Repo != did {
@@ -296,7 +318,7 @@ func (s *Service) verifyPrivateRepositoryClaim(ctx context.Context, repo *tangle
 	}
 	// Collaborators cannot read the owner's Pocket. Verify the manifest on the
 	// repository's Knot.
-	client, err := s.knotReader(ctx, repo, "com.atproto.repo.getRecord")
+	client, err := s.knotReader(ctx, repo)
 	if err != nil {
 		return err
 	}
@@ -309,7 +331,7 @@ func (s *Service) verifyPrivateRepositoryClaim(ctx context.Context, repo *tangle
 		return err
 	}
 	var manifest tangled.Manifest
-	if err := json.Unmarshal(data, &manifest); err != nil {
+	if err = json.Unmarshal(data, &manifest); err != nil {
 		return err
 	}
 	if manifest.Declaration.Owner != repo.OwnerDID || !strings.EqualFold(manifest.Declaration.Name, name) {
@@ -328,6 +350,7 @@ func (s *Service) resolveVerifiedRepo(ctx context.Context, t Target) (*tangled.R
 	}
 	return repo, nil
 }
+
 func (s *Service) targetOwnerDID(ctx context.Context, t Target) (string, error) {
 	if t.ownerDID != "" {
 		return t.ownerDID, nil
@@ -341,6 +364,7 @@ func (s *Service) targetOwnerDID(ctx context.Context, t Target) (string, error) 
 	}
 	return ident.DID.String(), nil
 }
+
 func (s *Service) repoDID(ctx context.Context, t Target) (string, error) {
 	repo, err := s.resolveRepo(ctx, t)
 	if err != nil {
@@ -348,6 +372,7 @@ func (s *Service) repoDID(ctx context.Context, t Target) (string, error) {
 	}
 	return stringValue(repo.Value.RepoDid), nil
 }
+
 func (s *Service) requireOwnedRepo(ctx context.Context, t Target, did string) (*tangled.Repo, error) {
 	repo, err := s.resolveVerifiedRepo(ctx, t)
 	if err != nil {
@@ -357,10 +382,6 @@ func (s *Service) requireOwnedRepo(ctx context.Context, t Target, did string) (*
 		return nil, fmt.Errorf("repository %q is not owned by the active account", t.String())
 	}
 	return repo, nil
-}
-func isDescribeRepoUnsupported(err error) bool {
-	var e *atclient.APIError
-	return errors.As(err, &e) && ((e.StatusCode == http.StatusNotFound && (e.Name == "XRPCNotSupported" || e.Name == "MethodNotFound")) || (e.StatusCode == http.StatusNotImplemented && e.Name == "MethodNotImplemented"))
 }
 
 func (s *Service) repositoryHost(ctx context.Context, did string) (string, error) {

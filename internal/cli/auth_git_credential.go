@@ -6,8 +6,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newAuthGitCredentialCommand(service *app.Service) *cobra.Command {
@@ -57,11 +58,15 @@ func gitCredentialGet(cmd *cobra.Command, service *app.Service) error {
 	}
 	out := cmd.OutOrStdout()
 	if credentials.Handle != "" {
-		fmt.Fprintf(out, "username=%s\n", credentials.Handle)
+		if _, err = fmt.Fprintf(out, "username=%s\n", credentials.Handle); err != nil {
+			return err
+		}
 	}
-	fmt.Fprintf(out, "password=%s\n", credentials.Token)
-	fmt.Fprintln(out)
-	return nil
+	if _, err = fmt.Fprintf(out, "password=%s\n", credentials.Token); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out)
+	return err
 }
 
 // readCredentialInput parses git's key=value credential attributes from stdin,

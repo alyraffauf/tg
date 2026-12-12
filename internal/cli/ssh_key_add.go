@@ -6,8 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newSSHKeyAddCommand(service *app.Service) *cobra.Command {
@@ -35,6 +36,7 @@ The key file defaults to ~/.ssh/id_ed25519.pub. Run "tg auth login" first.`,
 				keyPath = filepath.Join(home, keyPath[2:])
 			}
 
+			//nolint:gosec // reads user-specified SSH public key file path
 			keyBytes, err := os.ReadFile(keyPath)
 			if err != nil {
 				return fmt.Errorf("read key file %q: %w", keyPath, err)
@@ -54,7 +56,7 @@ The key file defaults to ~/.ssh/id_ed25519.pub. Run "tg auth login" first.`,
 				return err
 			}
 			return output(cmd, result, func(added *app.SSHKeyAddResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Added SSH key %q (%s)\n", added.Name, added.URI)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Added SSH key %q (%s)\n", added.Name, added.URI)
 			})
 		},
 	}

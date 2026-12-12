@@ -9,8 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alyraffauf/tg/tangled"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+
+	"github.com/alyraffauf/tg/tangled"
 )
 
 const testAttestationActor = "did:plc:owner"
@@ -24,10 +25,10 @@ type attestationQueue struct {
 
 func writeQueueFile(t *testing.T, dir, name string, data []byte) {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

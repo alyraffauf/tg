@@ -1,0 +1,248 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - canonicalheader
+    - contextcheck
+    - copyloopvar
+    - depguard
+    - dupword
+    - embeddedstructfieldcheck
+    - errchkjson
+    - errname
+    - errorlint
+    - exhaustive
+    - fatcontext
+    - forbidigo
+    - forcetypeassert
+    - gocognit
+    - gocritic
+    - gocyclo
+    - gomoddirectives
+    - gosec
+    - intrange
+    - iotamixing
+    - mirror
+    - misspell
+    - modernize
+    - musttag
+    - nakedret
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - noctx
+    - nolintlint
+    - perfsprint
+    - predeclared
+    - reassign
+    - recvcheck
+    - revive
+    - thelper
+    - tparallel
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+    - whitespace
+  settings:
+    depguard:
+      rules:
+        leaf-layer:
+          files:
+            - "**/internal/fsutil/**"
+            - "**/internal/tangledlex/**"
+            - "**/spindle/**"
+          deny:
+            - pkg: github.com/alyraffauf/tg/atproto
+              desc: "leaf packages must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/knot
+              desc: "leaf packages must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/tangled
+              desc: "leaf packages must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/gitutil
+              desc: "leaf packages must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/app
+              desc: "leaf packages must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/cli
+              desc: "leaf packages must not import higher layers"
+        atproto-layer:
+          files:
+            - "**/atproto/**"
+          deny:
+            - pkg: github.com/alyraffauf/tg/knot
+              desc: "atproto must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/spindle
+              desc: "atproto must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/tangled
+              desc: "atproto must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/gitutil
+              desc: "atproto must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/app
+              desc: "atproto must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/cli
+              desc: "atproto must not import higher layers"
+        knot-layer:
+          files:
+            - "**/knot/**"
+          deny:
+            - pkg: github.com/alyraffauf/tg/spindle
+              desc: "knot must not import sibling or higher layers"
+            - pkg: github.com/alyraffauf/tg/tangled
+              desc: "knot must not import sibling or higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/gitutil
+              desc: "knot must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/app
+              desc: "knot must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/cli
+              desc: "knot must not import higher layers"
+        tangled-layer:
+          files:
+            - "**/tangled/**"
+          deny:
+            - pkg: github.com/alyraffauf/tg/knot
+              desc: "tangled must not import sibling or higher layers"
+            - pkg: github.com/alyraffauf/tg/spindle
+              desc: "tangled must not import sibling or higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/gitutil
+              desc: "tangled must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/app
+              desc: "tangled must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/cli
+              desc: "tangled must not import higher layers"
+        gitutil-layer:
+          files:
+            - "**/internal/gitutil/**"
+          deny:
+            - pkg: github.com/alyraffauf/tg/spindle
+              desc: "gitutil must not import sibling or higher layers"
+            - pkg: github.com/alyraffauf/tg/tangled
+              desc: "gitutil must not import sibling or higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/app
+              desc: "gitutil must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/internal/cli
+              desc: "gitutil must not import higher layers"
+        app-layer:
+          files:
+            - "**/internal/app/**"
+          deny:
+            - pkg: github.com/alyraffauf/tg/internal/cli
+              desc: "app must not import cli"
+        cli-layer:
+          files:
+            - "**/internal/cli/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: github.com/alyraffauf/tg/atproto
+              desc: "cli must go through internal/app rather than importing atproto directly"
+            - pkg: github.com/alyraffauf/tg/knot
+              desc: "cli must go through internal/app rather than importing knot directly"
+            - pkg: github.com/alyraffauf/tg/spindle
+              desc: "cli must go through internal/app rather than importing spindle directly"
+            - pkg: github.com/alyraffauf/tg/tangled
+              desc: "cli must go through internal/app rather than importing tangled directly"
+            - pkg: github.com/alyraffauf/tg/internal/fsutil
+              desc: "cli must go through internal/app rather than importing internal/fsutil directly"
+            - pkg: github.com/alyraffauf/tg/internal/gitutil
+              desc: "cli must go through internal/app rather than importing internal/gitutil directly"
+            - pkg: github.com/alyraffauf/tg/internal/tangledlex
+              desc: "cli must go through internal/app rather than importing internal/tangledlex directly"
+    exhaustive:
+      default-signifies-exhaustive: false
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: "^any$"
+          msg: "avoid untyped any outside documented JSON payload boundaries"
+    gocognit:
+      min-complexity: 20
+    gocritic:
+      enabled-checks:
+        - boolExprSimplify
+        - deferInLoop
+        - emptyFallthrough
+        - emptyStringTest
+        - equalFold
+        - httpNoBody
+        - nestingReduce
+        - nilValReturn
+        - paramTypeCombine
+        - sliceClear
+        - unnecessaryBlock
+        - unnecessaryDefer
+        - yodaStyleExpr
+    gocyclo:
+      min-complexity: 15
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+    nakedret:
+      max-func-lines: 0
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: blank-imports
+        - name: bool-literal-in-expr
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: defer
+        - name: dot-imports
+        - name: early-return
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: identical-branches
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: superfluous-else
+        - name: time-equal
+        - name: unnecessary-stmt
+        - name: unreachable-code
+        - name: use-any
+        - name: useless-break
+        - name: var-declaration
+        - name: var-naming
+    staticcheck:
+      checks:
+        - all
+  exclusions:
+    generated: strict
+    rules:
+      - path: '.*_test\.go$'
+        linters:
+          - forbidigo
+          - forcetypeassert
+          - gocognit
+          - gocyclo
+      - path-except: "(^|/)internal/(cli|fsutil|gitutil)/"
+        linters:
+          - forbidigo
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    gofumpt:
+      module-path: github.com/alyraffauf/tg
+      extra:
+        group-params: true
+        clothe-returns: true
+    goimports:
+      local-prefixes:
+        - github.com/alyraffauf/tg
+  exclusions:
+    generated: strict

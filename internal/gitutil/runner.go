@@ -1,3 +1,4 @@
+// Package gitutil runs local git commands and parses Tangled repository remotes.
 package gitutil
 
 import (
@@ -36,20 +37,20 @@ func (c *Client) writers() (io.Writer, io.Writer) {
 
 // run executes a command in the foreground, connected to the client's sinks.
 func (c *Client) run(ctx context.Context, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // executes git subprocess with validated arguments
 	cmd.Stdout, cmd.Stderr = c.writers()
 	return cmd.Run()
 }
 
 func (c *Client) runWithEnv(ctx context.Context, env []string, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // executes git subprocess with validated arguments
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = c.writers()
 	return cmd.Run()
 }
 
-func (c *Client) runInWithEnv(dir string, ctx context.Context, env []string, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
+func (c *Client) runInWithEnv(ctx context.Context, dir string, env []string, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // executes git subprocess with validated arguments
 	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = c.writers()
@@ -79,19 +80,11 @@ func appendGitConfigEnv(base []string, key, value string) []string {
 }
 
 // runIn is like run but sets the working directory to dir.
-func (c *Client) runIn(dir string, ctx context.Context, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
+func (c *Client) runIn(ctx context.Context, dir, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // executes git subprocess with validated arguments
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = c.writers()
 	return cmd.Run()
 }
 
 var defaultClient = NewClient(nil, nil)
-
-func run(ctx context.Context, name string, args ...string) error {
-	return defaultClient.run(ctx, name, args...)
-}
-
-func runIn(dir string, ctx context.Context, name string, args ...string) error {
-	return defaultClient.runIn(dir, ctx, name, args...)
-}

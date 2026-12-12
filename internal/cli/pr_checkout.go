@@ -3,8 +3,9 @@ package cli
 import (
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newPRCheckoutCommand(service *app.Service) *cobra.Command {
@@ -24,11 +25,9 @@ func newPRCheckoutCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			var target *app.Target
-			if repository != "" {
-				parsedTarget, err := app.ParseTarget(repository)
-				if err != nil {
-					return err
-				}
+			if parsedTarget, ok, parseErr := parseOptionalTarget(repository); parseErr != nil {
+				return parseErr
+			} else if ok {
 				target = &parsedTarget
 			}
 			result, err := service.CheckoutPull(ctx, app.CheckoutPullInput{
@@ -42,7 +41,7 @@ func newPRCheckoutCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(result *app.PRCheckoutResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Checked out pull request %s as branch %s\n", result.Rkey, result.Branch)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Checked out pull request %s as branch %s\n", result.Rkey, result.Branch)
 			})
 		},
 	}

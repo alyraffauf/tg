@@ -9,11 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
+
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/spindle"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
 )
 
 type viewerTokenCache struct {
@@ -37,7 +38,7 @@ func (s *Service) clearViewerTokenCache() {
 func (s *Service) appviewServiceDID() (string, error) {
 	raw := strings.TrimSpace(s.appviewHost)
 	if raw == "" {
-		return "", fmt.Errorf("appview host is empty")
+		return "", errors.New("appview host is empty")
 	}
 	if !strings.Contains(raw, "://") {
 		raw = "https://" + raw
@@ -53,40 +54,59 @@ func (s *Service) appviewServiceDID() (string, error) {
 // an empty string when unauthenticated, when an older OAuth session lacks the
 // required grants, or when the appview does not support viewer tokens.
 func (s *Service) viewerToken(ctx context.Context) (string, error) {
-	activeDID := ""
-	if peeker, ok := s.sessions.(viewerAuthPeeker); ok {
-		did, err := peeker.PeekViewerAuthReady(ctx)
-		if err != nil || did == "" {
-			return "", nil
-		}
-		activeDID = did
+	activeDID, ready := s.activeViewerDID(ctx)
+	if !ready {
+		return "", nil
 	}
 
 	started := s.watchTime()
-	s.viewerMu.Lock()
-	gen := s.viewerCache.generation
-	if s.viewerCache.unsupported {
-		s.viewerMu.Unlock()
+	token, gen, cached, unsupported := s.cachedViewerToken(activeDID, started)
+	if unsupported {
 		return "", nil
 	}
-	if s.viewerCache.token != "" && (activeDID == "" || s.viewerCache.did == activeDID) && started.Add(time.Minute).Before(s.viewerCache.expiresAt) {
-		token := s.viewerCache.token
-		s.viewerMu.Unlock()
+	if cached {
 		return token, nil
 	}
-	s.viewerMu.Unlock()
+	return s.mintViewerToken(ctx, activeDID, started, gen), nil
+}
 
+func (s *Service) activeViewerDID(ctx context.Context) (string, bool) {
+	peeker, ok := s.sessions.(viewerAuthPeeker)
+	if !ok {
+		return "", true
+	}
+	did, err := peeker.PeekViewerAuthReady(ctx)
+	if err != nil || did == "" {
+		return "", false
+	}
+	return did, true
+}
+
+func (s *Service) cachedViewerToken(activeDID string, started time.Time) (token string, gen uint64, cached, unsupported bool) {
+	s.viewerMu.Lock()
+	defer s.viewerMu.Unlock()
+	gen = s.viewerCache.generation
+	if s.viewerCache.unsupported {
+		return "", gen, false, true
+	}
+	if s.viewerCache.token != "" && (activeDID == "" || s.viewerCache.did == activeDID) && started.Add(time.Minute).Before(s.viewerCache.expiresAt) {
+		return s.viewerCache.token, gen, true, false
+	}
+	return "", gen, false, false
+}
+
+func (s *Service) mintViewerToken(ctx context.Context, activeDID string, started time.Time, gen uint64) string {
 	pds, did, err := s.authenticatedPDS(ctx)
 	if err != nil || (activeDID != "" && did != activeDID) {
-		return "", nil
+		return ""
 	}
 	aud, err := s.appviewServiceDID()
 	if err != nil {
-		return "", nil
+		return ""
 	}
 	serviceToken, err := pds.GetServiceAuth(ctx, aud, "org.tangled.temp.viewer.createToken")
 	if err != nil {
-		return "", nil
+		return ""
 	}
 	minted, err := s.appview.CreateViewerToken(ctx, serviceToken)
 	if err != nil {
@@ -97,16 +117,16 @@ func (s *Service) viewerToken(ctx context.Context) (string, error) {
 			}
 			s.viewerMu.Unlock()
 		}
-		return "", nil
+		return ""
 	}
 	expiresAt, ok := viewerTokenExpiry(started, minted)
 	if !ok {
-		return "", nil
+		return ""
 	}
 	s.viewerMu.Lock()
+	defer s.viewerMu.Unlock()
 	if s.viewerCache.generation != gen {
-		s.viewerMu.Unlock()
-		return "", nil
+		return ""
 	}
 	s.viewerCache = viewerTokenCache{
 		generation: gen,
@@ -114,8 +134,7 @@ func (s *Service) viewerToken(ctx context.Context) (string, error) {
 		token:      minted.Token,
 		expiresAt:  expiresAt,
 	}
-	s.viewerMu.Unlock()
-	return minted.Token, nil
+	return minted.Token
 }
 
 // viewerTokenExpiry computes the local expiry time for a minted viewer token.
@@ -169,8 +188,7 @@ func isPermissionError(err error) bool {
 	if errors.Is(err, atproto.ErrOAuthScopeMismatch) || errors.Is(err, ErrNotAuthenticated) {
 		return true
 	}
-	var apiErr *atclient.APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*atclient.APIError](err); ok {
 		return apiErr.StatusCode == http.StatusUnauthorized ||
 			apiErr.StatusCode == http.StatusForbidden ||
 			apiErr.Name == "InvalidToken" ||
@@ -180,12 +198,12 @@ func isPermissionError(err error) bool {
 	return false
 }
 
-func (s *Service) getPocketRecord(ctx context.Context, pds pdsClient, collection, rkey string) (*tangled.PocketRecord, error) {
+func (s *Service) getPocketDeclaration(ctx context.Context, pds pdsClient, rkey string) (*tangled.PocketRecord, error) {
 	token, err := pds.GetServiceAuth(ctx, tangled.DefaultPocketAudience, "com.bad-example.pocket.getRecord")
 	if err != nil {
 		return nil, wrapPrivateAuthError("could not authorize reading from Pocket", err)
 	}
-	return s.appview.GetPocketRecord(ctx, token, collection, rkey)
+	return s.appview.GetPocketRecord(ctx, token, tangled.DeclarationCollection, rkey)
 }
 
 func (s *Service) putPocketRecord(ctx context.Context, pds pdsClient, collection, rkey string, record any) error {
@@ -210,8 +228,8 @@ func (s *Service) deletePocketRecord(ctx context.Context, pds pdsClient, collect
 
 // knotReader returns a public Knot client for public repositories and a
 // repo-addressed service-auth client for private repositories.
-func (s *Service) knotReader(ctx context.Context, repo *tangled.Repo, method string) (knotClient, error) {
-	return s.knotReaderForHost(ctx, repo.Value.Knot, stringValue(repo.Value.RepoDid), repo.IsPrivate(), method)
+func (s *Service) knotReader(ctx context.Context, repo *tangled.Repo) (knotClient, error) {
+	return s.knotReaderForHost(ctx, repo.Value.Knot, stringValue(repo.Value.RepoDid), repo.IsPrivate(), "com.atproto.repo.getRecord")
 }
 
 func (s *Service) knotReaderForHost(ctx context.Context, host, repoDID string, private bool, method string) (knotClient, error) {
@@ -256,7 +274,7 @@ func (s *Service) requirePrivateReposCapability(ctx context.Context, host string
 		return fmt.Errorf("check private repository support on Knot %q: %w", host, err)
 	}
 	if !description.HasCapability(knot.CapabilityPrivateRepos) {
-		return fmt.Errorf("Knot %q does not support private repositories; choose a Knot with the %s capability", host, knot.CapabilityPrivateRepos)
+		return fmt.Errorf("knot %q does not support private repositories; choose a Knot with the %s capability", host, knot.CapabilityPrivateRepos)
 	}
 	return nil
 }
@@ -273,21 +291,16 @@ func (s *Service) refreshPrivateLease(ctx context.Context, pds pdsClient, knotHo
 // AwaitRecord cannot watch a private repository until Bobbin indexes it for the
 // first time.
 func (s *Service) awaitPrivateRepoIndexed(ctx context.Context, repoDID string) error {
-	var lastErr error
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if _, err := s.appview.GetRepoByDID(ctx, repoDID); err == nil {
+		_, err := s.appview.GetRepoByDID(ctx, repoDID)
+		if err == nil {
 			return nil
-		} else {
-			lastErr = err
 		}
 		select {
 		case <-ctx.Done():
-			if lastErr != nil {
-				return lastErr
-			}
-			return ctx.Err()
+			return err
 		case <-ticker.C:
 		}
 	}
@@ -310,7 +323,7 @@ func (s *Service) declarePrivateRepoOnSpindle(ctx context.Context, pds pdsClient
 		}
 		service := ident.Services["tangled_spindle"]
 		if service.Type != "TangledSpindle" || service.URL == "" {
-			return fmt.Errorf("Spindle DID has no TangledSpindle service")
+			return errors.New("spindle DID has no TangledSpindle service")
 		}
 		resolvedHost = service.URL
 	}

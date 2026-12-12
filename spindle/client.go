@@ -2,6 +2,7 @@
 package spindle
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -47,7 +48,7 @@ func ServiceDID(host string) (string, error) {
 func parseServiceURL(host string) (*url.URL, error) {
 	host = strings.TrimSpace(host)
 	if host == "" {
-		return nil, fmt.Errorf("spindle host is empty")
+		return nil, errors.New("spindle host is empty")
 	}
 	if !strings.HasPrefix(host, "http://") && !strings.HasPrefix(host, "https://") {
 		host = "https://" + host
@@ -63,7 +64,7 @@ type bearerAuth string
 
 func (b bearerAuth) DoWithAuth(client *http.Client, request *http.Request, _ syntax.NSID) (*http.Response, error) {
 	request.Header.Set("Authorization", "Bearer "+string(b))
-	return client.Do(request)
+	return client.Do(request) //nolint:gosec // spindle host URL is configured by the caller or repo record
 }
 
 // Workflow is one workflow executed by a pipeline.

@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
 
 	"github.com/alyraffauf/tg/tangled"
@@ -10,7 +10,7 @@ import (
 
 func (s *Service) CreateIssue(ctx context.Context, t Target, title, body string, imageDirs ...string) (*CreatedRecordResult, error) {
 	if strings.TrimSpace(title) == "" {
-		return nil, fmt.Errorf("title must not be empty")
+		return nil, errors.New("title must not be empty")
 	}
 	repo, err := s.resolveRepo(ctx, t)
 	if err != nil {
@@ -26,7 +26,6 @@ func (s *Service) CreateIssue(ctx context.Context, t Target, title, body string,
 		return nil, err
 	}
 	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.createRecord", map[string]any{"collection": tangled.IssueCollection, "record": record})
-
 	if err != nil {
 		return nil, err
 	}

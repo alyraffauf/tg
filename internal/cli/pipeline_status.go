@@ -3,8 +3,9 @@ package cli
 import (
 	"errors"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 var errPipelineFailed = errors.New("pipeline failed")

@@ -8,6 +8,8 @@ _: {
     devShells.default = pkgs.mkShell {
       packages =
         (with pkgs; [
+          golangci-lint
+          gotools
           just
           python314
           uv

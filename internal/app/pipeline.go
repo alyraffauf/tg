@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -83,7 +84,7 @@ func (s *Service) pipelineRepoTarget(ctx context.Context, target Target, repo *t
 		}
 		service := ident.Services["tangled_spindle"]
 		if service.Type != "TangledSpindle" || service.URL == "" {
-			return "", "", fmt.Errorf("spindle DID has no TangledSpindle service")
+			return "", "", errors.New("spindle DID has no TangledSpindle service")
 		}
 		spindleHost = service.URL
 	}
@@ -153,7 +154,7 @@ func (s *Service) spindleTokenForRepo(ctx context.Context, repo *tangled.Repo, p
 			return "", err
 		}
 		if out.Token == "" {
-			return "", fmt.Errorf("knot returned an empty repository token")
+			return "", errors.New("knot returned an empty repository token")
 		}
 		return out.Token, nil
 	}

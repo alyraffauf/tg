@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 type pullWatchService interface {
@@ -46,51 +47,9 @@ Without --repo, tg uses the origin remote in the current directory.`,
 			}
 			input := app.PullWatchInput{Target: target, Rkey: args[0], Cursor: cursor, Timeout: timeout, Interval: interval, MaxEvents: maxEvents, MaxBytes: maxBytes}
 			if batch {
-				result, err := service.WatchPullBatch(cmd.Context(), input)
-				if err != nil {
-					return err
-				}
-				return output(cmd, result, func(result *app.PullWatchResult) {
-					for _, event := range result.Events {
-						fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", event.ObservedAt, event.Type, event.Source)
-					}
-					fmt.Fprintf(cmd.OutOrStdout(), "Cursor: %s\n", result.Cursor)
-				})
+				return runPRWatchBatch(cmd, service, input)
 			}
-			jsonOutput, _ := cmd.Flags().GetBool("json")
-			markdownOutput, _ := cmd.Flags().GetBool("markdown")
-			if jsonOutput && markdownOutput {
-				return errConflictingOutputFormats
-			}
-			encoder := json.NewEncoder(cmd.OutOrStdout())
-			for {
-				result, err := service.WatchPullBatch(cmd.Context(), input)
-				if err != nil {
-					return err
-				}
-				for _, event := range result.Events {
-					switch {
-					case jsonOutput:
-						if err := encoder.Encode(event); err != nil {
-							return err
-						}
-					case markdownOutput:
-						if _, err := fmt.Fprintf(cmd.OutOrStdout(), "- %s **%s** (%s) %s\n", markdownCode(event.ObservedAt), event.Type, markdownCode(event.Source), markdownCode(string(event.Data))); err != nil {
-							return err
-						}
-					default:
-						if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s %s\n", event.ObservedAt, event.Type, event.Source, event.Data); err != nil {
-							return err
-						}
-					}
-				}
-				for _, failure := range result.Errors {
-					if failure.Code == "event_too_large" {
-						return fmt.Errorf("event_too_large: %s (%s); resume with --cursor %s", failure.Message, failure.EventID, result.Cursor)
-					}
-				}
-				input.Cursor = result.Cursor
-			}
+			return runPRWatchStream(cmd, service, input)
 		},
 	}
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
@@ -101,4 +60,66 @@ Without --repo, tg uses the origin remote in the current directory.`,
 	command.Flags().IntVar(&maxEvents, "max-events", 100, "Maximum events per batch (up to 10000)")
 	command.Flags().IntVar(&maxBytes, "max-bytes", 1<<20, "Maximum encoded event bytes per batch (up to 16777216)")
 	return command
+}
+
+func runPRWatchBatch(cmd *cobra.Command, service pullWatchService, input app.PullWatchInput) error {
+	result, err := service.WatchPullBatch(cmd.Context(), input)
+	if err != nil {
+		return err
+	}
+	return output(cmd, result, func(result *app.PullWatchResult) {
+		for _, event := range result.Events {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", event.ObservedAt, event.Type, event.Source)
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Cursor: %s\n", result.Cursor)
+	})
+}
+
+func runPRWatchStream(cmd *cobra.Command, service pullWatchService, input app.PullWatchInput) error {
+	jsonOutput, _ := cmd.Flags().GetBool("json")
+	markdownOutput, _ := cmd.Flags().GetBool("markdown")
+	if jsonOutput && markdownOutput {
+		return errConflictingOutputFormats
+	}
+	encoder := json.NewEncoder(cmd.OutOrStdout())
+	for {
+		result, err := service.WatchPullBatch(cmd.Context(), input)
+		if err != nil {
+			return err
+		}
+		if err = writePRWatchEvents(cmd, encoder, result.Events, jsonOutput, markdownOutput); err != nil {
+			return err
+		}
+		if err = checkPRWatchErrors(result); err != nil {
+			return err
+		}
+		input.Cursor = result.Cursor
+	}
+}
+
+func writePRWatchEvents(cmd *cobra.Command, encoder *json.Encoder, events []app.PullWatchEvent, jsonOutput, markdownOutput bool) error {
+	for _, event := range events {
+		var err error
+		switch {
+		case jsonOutput:
+			err = encoder.Encode(event)
+		case markdownOutput:
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "- %s **%s** (%s) %s\n", markdownCode(event.ObservedAt), event.Type, markdownCode(event.Source), markdownCode(string(event.Data)))
+		default:
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s %s\n", event.ObservedAt, event.Type, event.Source, event.Data)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkPRWatchErrors(result *app.PullWatchResult) error {
+	for _, failure := range result.Errors {
+		if failure.Code == "event_too_large" {
+			return fmt.Errorf("event_too_large: %s (%s); resume with --cursor %s", failure.Message, failure.EventID, result.Cursor)
+		}
+	}
+	return nil
 }

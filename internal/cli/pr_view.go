@@ -2,8 +2,11 @@ package cli
 
 import (
 	"fmt"
-	"github.com/alyraffauf/tg/internal/app"
+	"strconv"
+
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newPRViewCommand(service *app.Service) *cobra.Command {
@@ -29,7 +32,7 @@ Without --repo, tg uses the origin remote in the current directory.`,
 			return output(cmd, view, func(view *app.ViewResult) {
 				out := cmd.OutOrStdout()
 				branch := view.SourceBranch + " → " + view.TargetBranch
-				round := fmt.Sprintf("%d", view.RoundCount)
+				round := strconv.Itoa(view.RoundCount)
 				if view.Head != "" {
 					round += fmt.Sprintf(" (head %.7s)", view.Head)
 				}

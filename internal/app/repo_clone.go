@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+
+	"github.com/alyraffauf/tg/internal/gitutil"
+	"github.com/alyraffauf/tg/tangled"
 )
 
 // CloneRepoInput configures a repository clone.
@@ -34,7 +36,7 @@ func (s *Service) CloneRepo(ctx context.Context, in CloneRepoInput) (*RepoCloneR
 			in.SSHPort = 22
 		}
 		if in.SSHPort < 1 || in.SSHPort > 65535 {
-			return nil, fmt.Errorf("SSH port must be between 1 and 65535")
+			return nil, errors.New("SSH port must be between 1 and 65535")
 		}
 	}
 	if in.RepoDID != "" && (in.Handle != "" || in.Repo != "") {
@@ -67,67 +69,93 @@ func (s *Service) resolveCloneRepo(ctx context.Context, in CloneRepoInput) (reso
 		KnotHost: in.KnotHost, SSHPort: in.SSHPort, Protocol: in.Protocol,
 		Handle: in.Handle, Repo: in.Repo, RepoDID: in.RepoDID, Destination: in.Destination,
 	}
-	var warnings []string
+	var err error
 	if in.RepoDID != "" {
-		target, repo, err := s.resolveRepoDID(ctx, in.RepoDID, in.KnotHost)
-		if err != nil {
-			return resolvedCloneRepoInput{}, err
-		}
-		resolved.Handle = target.Handle
-		resolved.Repo = target.Repo
-		if repo.IsPrivate() {
-			resolved.Private = true
-			if resolved.KnotHost == "" {
-				resolved.KnotHost = repo.Value.Knot
-			}
-		}
+		err = s.resolveCloneByDID(ctx, in, &resolved)
 	} else {
-		repo, err := s.resolveRepo(ctx, Target{Handle: in.Handle, Repo: in.Repo})
-		if err != nil {
-			if in.Protocol != "ssh" {
-				return resolvedCloneRepoInput{}, fmt.Errorf("resolve repository Knot: %w", err)
-			}
-			warnings = append(warnings, fmt.Sprintf("could not resolve repository DID. Using handle-based remote: %v", err))
-		} else {
-			resolved.RepoDID = stringValue(repo.Value.RepoDid)
-			if repo.IsPrivate() {
-				resolved.Private = true
-				verifiedAuthority, err := knotAuthorityFromHost(repo.Value.Knot)
-				if err != nil {
-					return resolvedCloneRepoInput{}, fmt.Errorf("verify private repository Knot: %w", err)
-				}
-				if resolved.KnotHost != "" {
-					requestedAuthority, err := knotAuthorityFromHost(resolved.KnotHost)
-					if err != nil {
-						return resolvedCloneRepoInput{}, fmt.Errorf("invalid Knot host %q: %w", resolved.KnotHost, err)
-					}
-					if requestedAuthority != verifiedAuthority {
-						return resolvedCloneRepoInput{}, fmt.Errorf("Knot host %q does not match repository's verified Knot %q", resolved.KnotHost, verifiedAuthority)
-					}
-				}
-				resolved.KnotHost = verifiedAuthority
-			}
-			if resolved.RepoDID == "" {
-				warnings = append(warnings, "repository record has no repository DID. Using handle-based remote")
-			} else if _, err := syntax.ParseDID(resolved.RepoDID); err != nil {
-				return resolvedCloneRepoInput{}, fmt.Errorf("invalid repository DID %q: %w", resolved.RepoDID, err)
-			}
-			if in.Protocol == "https" && resolved.RepoDID == "" {
-				resolved.KnotHost, err = parseKnotHostname(repo.Value.Knot)
-				if err != nil {
-					return resolvedCloneRepoInput{}, err
-				}
-			}
-		}
+		err = s.resolveCloneByTarget(ctx, in, &resolved)
+	}
+	if err != nil {
+		return resolvedCloneRepoInput{}, err
 	}
 	if resolved.Destination == "" {
 		resolved.Destination = resolved.Repo
-		if err := validateDefaultCloneDestination(resolved.Destination); err != nil {
+		if err = validateDefaultCloneDestination(resolved.Destination); err != nil {
 			return resolvedCloneRepoInput{}, err
 		}
 	}
-	resolved.Warnings = warnings
 	return resolved, nil
+}
+
+func (s *Service) resolveCloneByDID(ctx context.Context, in CloneRepoInput, resolved *resolvedCloneRepoInput) error {
+	target, repo, err := s.resolveRepoDID(ctx, in.RepoDID, in.KnotHost)
+	if err != nil {
+		return err
+	}
+	resolved.Handle = target.Handle
+	resolved.Repo = target.Repo
+	if repo.IsPrivate() {
+		resolved.Private = true
+		if resolved.KnotHost == "" {
+			resolved.KnotHost = repo.Value.Knot
+		}
+	}
+	return nil
+}
+
+func (s *Service) resolveCloneByTarget(ctx context.Context, in CloneRepoInput, resolved *resolvedCloneRepoInput) error {
+	repo, err := s.resolveRepo(ctx, Target{Handle: in.Handle, Repo: in.Repo})
+	if err != nil {
+		if in.Protocol != "ssh" {
+			return fmt.Errorf("resolve repository Knot: %w", err)
+		}
+		resolved.Warnings = append(resolved.Warnings, fmt.Sprintf("could not resolve repository DID. Using handle-based remote: %v", err))
+		return nil
+	}
+	return applyResolvedCloneRepo(in.Protocol, repo, resolved)
+}
+
+func applyResolvedCloneRepo(protocol string, repo *tangled.Repo, resolved *resolvedCloneRepoInput) error {
+	resolved.RepoDID = stringValue(repo.Value.RepoDid)
+	if repo.IsPrivate() {
+		if err := applyPrivateCloneKnot(repo.Value.Knot, resolved); err != nil {
+			return err
+		}
+	}
+	if resolved.RepoDID == "" {
+		resolved.Warnings = append(resolved.Warnings, "repository record has no repository DID. Using handle-based remote")
+		if protocol == "https" {
+			host, err := parseKnotHostname(repo.Value.Knot)
+			if err != nil {
+				return err
+			}
+			resolved.KnotHost = host
+		}
+		return nil
+	}
+	if _, err := syntax.ParseDID(resolved.RepoDID); err != nil {
+		return fmt.Errorf("invalid repository DID %q: %w", resolved.RepoDID, err)
+	}
+	return nil
+}
+
+func applyPrivateCloneKnot(repoKnot string, resolved *resolvedCloneRepoInput) error {
+	resolved.Private = true
+	verifiedAuthority, err := knotAuthorityFromHost(repoKnot)
+	if err != nil {
+		return fmt.Errorf("verify private repository Knot: %w", err)
+	}
+	if resolved.KnotHost != "" {
+		requestedAuthority, err := knotAuthorityFromHost(resolved.KnotHost)
+		if err != nil {
+			return fmt.Errorf("invalid Knot host %q: %w", resolved.KnotHost, err)
+		}
+		if requestedAuthority != verifiedAuthority {
+			return fmt.Errorf("knot host %q does not match repository's verified Knot %q", resolved.KnotHost, verifiedAuthority)
+		}
+	}
+	resolved.KnotHost = verifiedAuthority
+	return nil
 }
 
 func validateDefaultCloneDestination(destination string) error {

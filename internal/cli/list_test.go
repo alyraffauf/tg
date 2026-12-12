@@ -2,14 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"reflect"
 	"strings"
 	"testing"
 
 	"charm.land/lipgloss/v2"
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func TestParseListColumns(t *testing.T) {
@@ -125,7 +127,7 @@ func TestRenderListResponsiveWidths(t *testing.T) {
 	}
 
 	for _, cols := range []int{40, 80, 120} {
-		t.Run("width_"+string(rune('0'+cols/100))+string(rune('0'+(cols/10)%10))+string(rune('0'+cols%10)), func(t *testing.T) {
+		t.Run(fmt.Sprintf("width_%03d", cols), func(t *testing.T) {
 			terminalWidth = func(io.Writer) int { return cols }
 			var buf bytes.Buffer
 			renderList(&buf, items, "empty")
@@ -254,4 +256,8 @@ func TestCompleteListColumns(t *testing.T) {
 			t.Fatalf("completeListColumns(id,) should exclude already-selected rkey: %v", afterID)
 		}
 	}
+}
+
+func renderList(writer io.Writer, items []app.Item, emptyMessage string) {
+	renderListWithColumns(writer, items, nil, emptyMessage)
 }

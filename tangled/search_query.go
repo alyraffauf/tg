@@ -2,6 +2,7 @@ package tangled
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -25,7 +26,7 @@ type SearchResult struct {
 // Search queries repository manifests, applying the type filter before the result limit.
 func (t *Tangled) Search(ctx context.Context, query string, limit int64) (*SearchResult, error) {
 	if limit < 0 {
-		return nil, fmt.Errorf("search limit cannot be negative")
+		return nil, errors.New("search limit cannot be negative")
 	}
 	pageLimit := int64(100)
 	if limit > 0 && limit < pageLimit {

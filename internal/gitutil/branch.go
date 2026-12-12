@@ -35,10 +35,6 @@ func (c *Client) CurrentBranch(ctx context.Context, dir string) (string, error) 
 	return branch, nil
 }
 
-func CurrentBranch(ctx context.Context, dir string) (string, error) {
-	return defaultClient.CurrentBranch(ctx, dir)
-}
-
 // ResolveCommit resolves revision to its full commit SHA.
 func (c *Client) ResolveCommit(ctx context.Context, dir, revision string) (string, error) {
 	commit, err := c.gitOutput(ctx, dir, "rev-parse", "--verify", revision+"^{commit}")
@@ -111,7 +107,7 @@ func (c *Client) remoteBranch(ctx context.Context, dir, remoteAndBranch string) 
 		return "", fmt.Errorf("list Git remotes: %w", err)
 	}
 	branch := ""
-	for _, remote := range strings.Fields(string(output)) {
+	for remote := range strings.FieldsSeq(string(output)) {
 		candidate, found := strings.CutPrefix(remoteAndBranch, remote+"/")
 		if !found || candidate == "" {
 			continue

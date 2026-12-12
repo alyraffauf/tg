@@ -22,7 +22,7 @@ func (t *Tangled) GetBlob(ctx context.Context, repoDID, path string) ([]byte, er
 	if err != nil {
 		return nil, fmt.Errorf("get blob %q: %w", path, err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		var body atclient.ErrorBody

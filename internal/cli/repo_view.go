@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newRepoViewCommand(service *app.Service) *cobra.Command {
@@ -24,62 +26,67 @@ func newRepoViewCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if status, err := service.PipelineStatus(ctx, target); err == nil {
+			if status, statusErr := service.PipelineStatus(ctx, target); statusErr == nil {
 				item.Pipeline = status.Pipeline
 			} else {
-				renderWarning(cmd.ErrOrStderr(), fmt.Sprintf("pipeline status unavailable: %v", err))
+				renderWarning(cmd.ErrOrStderr(), fmt.Sprintf("pipeline status unavailable: %v", statusErr))
 			}
 			return outputWithMarkdown(cmd, item, func(w io.Writer, item *app.RepoItem) error {
-				readme, err := service.RepoReadme(ctx, target)
-				if err != nil {
-					renderWarning(cmd.ErrOrStderr(), fmt.Sprintf("readme unavailable: %v", err))
-				}
+				readme := loadRepoReadme(ctx, service, target, cmd.ErrOrStderr())
 				return renderRepoViewMarkdown(w, item, readme)
 			}, func(item *app.RepoItem) {
-				out := cmd.OutOrStdout()
-				plainFields := []detailField{
-					{"Name", item.Name},
-					{"Description", item.Description},
-					{"URI", item.URI},
-					{"Knot", item.Knot},
-					{"Created", localTimestamp(item.CreatedAt)},
-				}
-				fields := []detailField{
-					{"Knot", item.Knot},
-					{"URI", item.URI},
-					{"Created", localTimestamp(item.CreatedAt)},
-				}
-				if item.Private {
-					plainFields = append(plainFields, detailField{"Visibility", "private"})
-					fields = append(fields, detailField{"Visibility", "private"})
-				}
-				if labels := labelNames(item.Labels); labels != "" {
-					plainFields = append(plainFields, detailField{"Labels", labels})
-				}
-				if item.RepoDid != "" {
-					plainFields = append(plainFields, detailField{"Repo DID", item.RepoDid})
-					fields = append(fields, detailField{"Repo DID", item.RepoDid})
-				}
-				if item.Pipeline != nil {
-					summary := pipelineStatusSummary(out, item.Pipeline.Workflows)
-					plainFields = append(plainFields, detailField{"Pipeline", summary})
-					fields = append(fields, detailField{"Pipeline", summary})
-				}
-				readme, err := service.RepoReadme(ctx, target)
-				if err != nil {
-					renderWarning(cmd.ErrOrStderr(), fmt.Sprintf("readme unavailable: %v", err))
-				}
-				renderDetailDocument(out, detailDocument{
-					title:       item.Name,
-					identifier:  item.Author,
-					subtitle:    item.Description,
-					fields:      fields,
-					labels:      item.Labels,
-					body:        readme,
-					plainFields: plainFields,
-				})
+				readme := loadRepoReadme(ctx, service, target, cmd.ErrOrStderr())
+				renderRepoViewDetail(cmd.OutOrStdout(), item, readme)
 			})
 		},
 	}
 	return command
+}
+
+func loadRepoReadme(ctx context.Context, service *app.Service, target app.Target, errOut io.Writer) string {
+	readme, err := service.RepoReadme(ctx, target)
+	if err != nil {
+		renderWarning(errOut, fmt.Sprintf("readme unavailable: %v", err))
+	}
+	return readme
+}
+
+func renderRepoViewDetail(out io.Writer, item *app.RepoItem, readme string) {
+	plainFields := []detailField{
+		{"Name", item.Name},
+		{"Description", item.Description},
+		{"URI", item.URI},
+		{"Knot", item.Knot},
+		{"Created", localTimestamp(item.CreatedAt)},
+	}
+	fields := []detailField{
+		{"Knot", item.Knot},
+		{"URI", item.URI},
+		{"Created", localTimestamp(item.CreatedAt)},
+	}
+	if item.Private {
+		plainFields = append(plainFields, detailField{"Visibility", "private"})
+		fields = append(fields, detailField{"Visibility", "private"})
+	}
+	if labels := labelNames(item.Labels); labels != "" {
+		plainFields = append(plainFields, detailField{"Labels", labels})
+	}
+	if item.RepoDid != "" {
+		plainFields = append(plainFields, detailField{"Repo DID", item.RepoDid})
+		fields = append(fields, detailField{"Repo DID", item.RepoDid})
+	}
+	if item.Pipeline != nil {
+		summary := pipelineStatusSummary(out, item.Pipeline.Workflows)
+		plainFields = append(plainFields, detailField{"Pipeline", summary})
+		fields = append(fields, detailField{"Pipeline", summary})
+	}
+	renderDetailDocument(out, detailDocument{
+		title:       item.Name,
+		identifier:  item.Author,
+		subtitle:    item.Description,
+		fields:      fields,
+		labels:      item.Labels,
+		body:        readme,
+		plainFields: plainFields,
+	})
 }

@@ -4,14 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
-	"github.com/alyraffauf/tg/internal/tangledlex"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+
+	"github.com/alyraffauf/tg/internal/tangledlex"
 )
 
 // ATProto wraps an atproto PDS client. The client may be authenticated (from
@@ -107,7 +109,7 @@ func (a *ATProto) UploadBlob(ctx context.Context, data []byte, mimeType string) 
 	if err != nil {
 		return nil, fmt.Errorf("upload blob: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		const maxDiagnosticBytes = 64 << 10
@@ -203,7 +205,7 @@ func (a *ATProto) CreateRecord(ctx context.Context, in PutRecordInput) (string, 
 		return "", "", err
 	}
 	if out.URI == "" || out.CID == "" {
-		return "", "", fmt.Errorf("create record accepted without receipt; inspect before retrying")
+		return "", "", errors.New("create record accepted without receipt; inspect before retrying")
 	}
 	return out.URI, out.CID, nil
 }

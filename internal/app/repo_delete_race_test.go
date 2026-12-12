@@ -9,6 +9,7 @@ import (
 
 type changingDeclarationPDS struct {
 	*testPDS
+
 	reads int
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+
 	"github.com/alyraffauf/tg/internal/app"
 )
 
@@ -98,7 +99,7 @@ func completeListColumns(toComplete string) []string {
 	if idx := strings.LastIndex(toComplete, ","); idx >= 0 {
 		prefix = toComplete[:idx+1]
 		current = toComplete[idx+1:]
-		for _, part := range strings.Split(toComplete[:idx], ",") {
+		for part := range strings.SplitSeq(toComplete[:idx], ",") {
 			name := strings.ToLower(strings.TrimSpace(part))
 			if name == "id" {
 				name = string(columnRkey)
@@ -164,18 +165,13 @@ func itemBranchSummary(item app.Item) string {
 	return item.TargetBranch
 }
 
-// renderList renders issue or pull-request items using default columns.
-func renderList(writer io.Writer, items []app.Item, emptyMessage string) {
-	renderListWithColumns(writer, items, nil, emptyMessage)
-}
-
 // renderListWithColumns renders issue or pull-request items. Interactive
 // terminals use tg's ruled table layout with semantic state indicators,
 // colored label badges, and width-aware column sizing; piped output uses
 // plain tab-aligned columns.
 func renderListWithColumns(writer io.Writer, items []app.Item, columns []listColumn, emptyMessage string) {
 	if len(items) == 0 {
-		fmt.Fprintln(writer, emptyMessage)
+		_, _ = fmt.Fprintln(writer, emptyMessage)
 		return
 	}
 
@@ -425,33 +421,40 @@ func renderNarrowSecondaryLine(item app.Item, theme uiTheme, budget int) string 
 }
 
 func computeListColumnWidths(items []app.Item, columns []listColumn, theme uiTheme, maxWidth int) []int {
-	natural := make([]int, len(columns))
-	for colIndex, column := range columns {
-		natural[colIndex] = lipgloss.Width(column.header())
-		for _, item := range items {
-			w := naturalCellWidth(item, column, theme)
-			if w > natural[colIndex] {
-				natural[colIndex] = w
-			}
-		}
-	}
-
-	widths := slices.Clone(natural)
+	widths := naturalListColumnWidths(items, columns, theme)
 	if maxWidth <= 0 {
 		return widths
 	}
 
 	totalGaps := listColumnGap * max(0, len(columns)-1)
 	available := maxWidth - totalGaps
-	if available <= 0 {
+	if available <= 0 || sumInts(widths) <= available {
 		return widths
 	}
 
-	if sumInts(widths) <= available {
-		return widths
-	}
+	capListColumnWidths(columns, widths)
+	balanceTitleAndLabelWidths(columns, widths, available)
+	trimTitleColumnWidth(columns, widths, available)
+	shrinkFlexibleListColumns(columns, widths, available)
+	trimWidestListColumns(widths, available)
+	return widths
+}
 
-	// 1. Cap long author and branch handles before squeezing titles or labels.
+func naturalListColumnWidths(items []app.Item, columns []listColumn, theme uiTheme) []int {
+	natural := make([]int, len(columns))
+	for colIndex, column := range columns {
+		natural[colIndex] = lipgloss.Width(column.header())
+		for _, item := range items {
+			if w := naturalCellWidth(item, column, theme); w > natural[colIndex] {
+				natural[colIndex] = w
+			}
+		}
+	}
+	return natural
+}
+
+// capListColumnWidths caps long author and branch handles before squeezing titles or labels.
+func capListColumnWidths(columns []listColumn, widths []int) {
 	for colIndex, column := range columns {
 		switch column {
 		case columnAuthor:
@@ -462,32 +465,43 @@ func computeListColumnWidths(items []app.Item, columns []listColumn, theme uiThe
 			if widths[colIndex] > maxBranchColumnWidth {
 				widths[colIndex] = maxBranchColumnWidth
 			}
+		case columnRkey, columnState, columnTitle, columnUpdated, columnCreated, columnLabels, columnComments:
 		}
 	}
+}
 
-	// 2. Balance title and labels so title stays readable and badges stay intact.
+// balanceTitleAndLabelWidths balances title and labels so titles stay readable and badges stay intact.
+func balanceTitleAndLabelWidths(columns []listColumn, widths []int, available int) {
 	titleIdx := slices.Index(columns, columnTitle)
 	labelsIdx := slices.Index(columns, columnLabels)
-	if sumInts(widths) > available && labelsIdx >= 0 && titleIdx >= 0 {
-		otherWidth := sumInts(widths) - widths[titleIdx] - widths[labelsIdx]
-		shared := available - otherWidth
-		if shared > 0 {
-			maxLabels := max(16, shared*2/5)
-			if widths[labelsIdx] > maxLabels {
-				widths[labelsIdx] = maxLabels
-			}
-		}
+	if sumInts(widths) <= available || labelsIdx < 0 || titleIdx < 0 {
+		return
 	}
-
-	// 3. Trim title down to its minimum comfortable width.
-	if excess := sumInts(widths) - available; excess > 0 && titleIdx >= 0 {
-		reducible := widths[titleIdx] - minTitleColumnWidth
-		if reducible > 0 {
-			widths[titleIdx] -= min(excess, reducible)
-		}
+	otherWidth := sumInts(widths) - widths[titleIdx] - widths[labelsIdx]
+	shared := available - otherWidth
+	if shared <= 0 {
+		return
 	}
+	maxLabels := max(16, shared*2/5)
+	if widths[labelsIdx] > maxLabels {
+		widths[labelsIdx] = maxLabels
+	}
+}
 
-	// 4. Shrink flexible columns in priority order while protecting rkey and state.
+// trimTitleColumnWidth trims title down to its minimum comfortable width.
+func trimTitleColumnWidth(columns []listColumn, widths []int, available int) {
+	titleIdx := slices.Index(columns, columnTitle)
+	excess := sumInts(widths) - available
+	if excess <= 0 || titleIdx < 0 {
+		return
+	}
+	if reducible := widths[titleIdx] - minTitleColumnWidth; reducible > 0 {
+		widths[titleIdx] -= min(excess, reducible)
+	}
+}
+
+// shrinkFlexibleListColumns shrinks flexible columns in priority order while protecting rkey and state.
+func shrinkFlexibleListColumns(columns []listColumn, widths []int, available int) {
 	for _, candidate := range []listColumn{columnLabels, columnBranch, columnAuthor, columnTitle} {
 		excess := sumInts(widths) - available
 		if excess <= 0 {
@@ -501,13 +515,14 @@ func computeListColumnWidths(items []app.Item, columns []listColumn, theme uiThe
 		if candidate == columnTitle {
 			floor = 14
 		}
-		reducible := widths[idx] - floor
-		if reducible > 0 {
+		if reducible := widths[idx] - floor; reducible > 0 {
 			widths[idx] -= min(excess, reducible)
 		}
 	}
+}
 
-	// 5. Final safety pass so every line strictly fits maxWidth.
+// trimWidestListColumns performs a final safety pass so every line strictly fits available width.
+func trimWidestListColumns(widths []int, available int) {
 	for sumInts(widths) > available {
 		widest := 0
 		for i := 1; i < len(widths); i++ {
@@ -520,8 +535,6 @@ func computeListColumnWidths(items []app.Item, columns []listColumn, theme uiThe
 		}
 		widths[widest]--
 	}
-
-	return widths
 }
 
 func naturalCellWidth(item app.Item, column listColumn, theme uiTheme) int {
@@ -530,6 +543,8 @@ func naturalCellWidth(item app.Item, column listColumn, theme uiTheme) int {
 		return lipgloss.Width(theme.renderLabelBadges(item.Labels, 0))
 	case columnState:
 		return lipgloss.Width(stateLabelWithSymbol(sanitizeSingleLine(item.State)))
+	case columnRkey, columnTitle, columnAuthor, columnUpdated, columnCreated, columnComments, columnBranch:
+		return lipgloss.Width(column.plainValue(item))
 	default:
 		return lipgloss.Width(column.plainValue(item))
 	}
@@ -548,18 +563,14 @@ func renderListCell(item app.Item, column listColumn, theme uiTheme, width int) 
 			return lipgloss.NewStyle().Foreground(stateColor).Render(label)
 		}
 		return theme.muted.Render(label)
-	}
-
-	raw := truncateDisplayWidth(column.plainValue(item), width)
-	switch column {
 	case columnRkey:
-		return theme.identifier.Render(raw)
+		return theme.identifier.Render(truncateDisplayWidth(column.plainValue(item), width))
 	case columnTitle:
-		return theme.title.Render(raw)
+		return theme.title.Render(truncateDisplayWidth(column.plainValue(item), width))
 	case columnAuthor, columnUpdated, columnCreated, columnComments, columnBranch:
-		return theme.muted.Render(raw)
+		return theme.muted.Render(truncateDisplayWidth(column.plainValue(item), width))
 	default:
-		return raw
+		return truncateDisplayWidth(column.plainValue(item), width)
 	}
 }
 

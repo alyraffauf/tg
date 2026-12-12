@@ -2,6 +2,7 @@ package spindle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -18,7 +19,7 @@ func (c *Client) RetryPipeline(ctx context.Context, input RetryPipelineInput) (*
 		return nil, fmt.Errorf("retry pipeline: %w", err)
 	}
 	if output.Pipeline == "" {
-		return nil, fmt.Errorf("retry accepted without a pipeline ID; inspect the repository's pipelines before retrying")
+		return nil, errors.New("retry accepted without a pipeline ID; inspect the repository's pipelines before retrying")
 	}
 	return &output, nil
 }

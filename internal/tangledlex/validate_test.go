@@ -33,6 +33,7 @@ func TestValidatePinnedRecords(t *testing.T) {
 		})
 	}
 }
+
 func TestGeneratedRecordRoundTrip(t *testing.T) {
 	original := RepoDeclaration{LexiconTypeID: "org.tangled.repo.declaration", Repo: "did:plc:repository", CreatedAt: "2026-10-01T00:00:00Z"}
 	var data bytes.Buffer

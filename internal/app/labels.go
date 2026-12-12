@@ -152,7 +152,7 @@ func appliedLabelKeys(tokens []tangled.LabelToken) []string {
 }
 
 func unresolvedLabelMessage(keys []string) string {
-	return fmt.Sprintf("applied label definitions not found: %s", strings.Join(keys, ", "))
+	return "applied label definitions not found: " + strings.Join(keys, ", ")
 }
 
 // filterKeySets resolves filter names to the definition keys that satisfy
@@ -285,7 +285,9 @@ func normalizeTicketLabelTokens(record map[string]any) {
 	entries, _ := record["tangledLabels"].([]any)
 	for _, entry := range entries {
 		if _, known := labelTokenKey(entry); known {
-			entry.(map[string]any)["$type"] = tangled.LabelTokenType
+			if token, ok := entry.(map[string]any); ok {
+				token["$type"] = tangled.LabelTokenType
+			}
 		}
 	}
 }

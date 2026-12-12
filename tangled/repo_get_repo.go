@@ -99,9 +99,3 @@ func (t *Tangled) GetRepoByDID(ctx context.Context, did string) (*Repo, error) {
 	}
 	return &result, nil
 }
-func dereference(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
-}

@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+
+	"github.com/bluesky-social/indigo/atproto/atclient"
 
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
 )
-
-const maxPullPatchSize = 100 << 20
 
 type PullPatch struct {
 	URI          string
@@ -30,6 +28,7 @@ func (s *Service) PullPatch(ctx context.Context, t Target, rkey string) (*PullPa
 	}
 	return s.pullPatch(ctx, repo, rkey)
 }
+
 func (s *Service) pullPatch(ctx context.Context, repo *tangled.Repo, rkey string) (*PullPatch, error) {
 	did := stringValue(repo.Value.RepoDid)
 	item, ticket, err := s.readTicket(ctx, repo, rkey, true)
@@ -41,7 +40,7 @@ func (s *Service) pullPatch(ctx context.Context, repo *tangled.Repo, rkey string
 		return nil, err
 	}
 	if len(patches) == 0 {
-		return nil, fmt.Errorf("pull request has no patch rounds")
+		return nil, errors.New("pull request has no patch rounds")
 	}
 	last := patches[len(patches)-1]
 	source := did
@@ -73,11 +72,4 @@ func explainMirrorError(err error) error {
 		return fmt.Errorf("the Git mirror has not caught up with this PR's commits; wait a moment and retry: %w", err)
 	}
 	return err
-}
-func readLimited(reader io.Reader, limit int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("response exceeds %d bytes", limit)
-	}
-	return data, err
 }

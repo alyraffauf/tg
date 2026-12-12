@@ -105,8 +105,8 @@ func (s *KeyringStore) getSecret(key string, target any) error {
 		return err
 	}
 	decoded := []byte(data)
-	if strings.HasPrefix(data, compressedSecretPrefix) {
-		compressed, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(data, compressedSecretPrefix))
+	if after, ok := strings.CutPrefix(data, compressedSecretPrefix); ok {
+		compressed, err := base64.StdEncoding.DecodeString(after)
 		if err != nil {
 			return fmt.Errorf("decode compressed secret %q: %w", key, err)
 		}
@@ -174,8 +174,8 @@ func (s *KeyringStore) migrateLegacyLocked() (accountIndex, error) {
 	var oauthSession oauth.ClientSessionData
 	if err := s.getSecret(currentSessionKey, &oauthSession); err == nil {
 		did := oauthSession.AccountDID.String()
-		if err := s.saveSecret(sessionKey(did), oauthSession); err != nil {
-			return accountIndex{}, err
+		if saveErr := s.saveSecret(sessionKey(did), oauthSession); saveErr != nil {
+			return accountIndex{}, saveErr
 		}
 		index.Accounts = append(index.Accounts, Account{DID: did, Method: AuthMethodOAuth})
 		index.ActiveDID = did
@@ -186,8 +186,8 @@ func (s *KeyringStore) migrateLegacyLocked() (accountIndex, error) {
 	var passwordSession atclient.PasswordSessionData
 	if err := s.getSecret(currentPasswordKey, &passwordSession); err == nil {
 		did := passwordSession.AccountDID.String()
-		if err := s.saveSecret(passwordKey(did), passwordSession); err != nil {
-			return accountIndex{}, err
+		if saveErr := s.saveSecret(passwordKey(did), passwordSession); saveErr != nil {
+			return accountIndex{}, saveErr
 		}
 		if !slices.ContainsFunc(index.Accounts, func(a Account) bool { return a.DID == did }) {
 			index.Accounts = append(index.Accounts, Account{DID: did, Method: AuthMethodPassword})
@@ -220,19 +220,20 @@ func (s *KeyringStore) saveIndexLocked(index accountIndex) error {
 
 func (s *KeyringStore) upsertAccountLocked(index *accountIndex, account Account) {
 	for i := range index.Accounts {
-		if index.Accounts[i].DID == account.DID {
-			if account.Handle == "" {
-				account.Handle = index.Accounts[i].Handle
-			}
-			if account.CallbackURL == "" {
-				account.CallbackURL = index.Accounts[i].CallbackURL
-			}
-			if account.ClientID == "" {
-				account.ClientID = index.Accounts[i].ClientID
-			}
-			index.Accounts[i] = account
-			return
+		if index.Accounts[i].DID != account.DID {
+			continue
 		}
+		if account.Handle == "" {
+			account.Handle = index.Accounts[i].Handle
+		}
+		if account.CallbackURL == "" {
+			account.CallbackURL = index.Accounts[i].CallbackURL
+		}
+		if account.ClientID == "" {
+			account.ClientID = index.Accounts[i].ClientID
+		}
+		index.Accounts[i] = account
+		return
 	}
 	index.Accounts = append(index.Accounts, account)
 	if index.ActiveDID == "" {

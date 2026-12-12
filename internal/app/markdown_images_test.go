@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/yuin/goldmark"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yuin/goldmark"
 
 	"github.com/alyraffauf/tg/tangled"
 )
@@ -31,7 +32,7 @@ func TestUploadMarkdownImages(t *testing.T) {
 	service, _, remote := migrationService(t)
 	dir := t.TempDir()
 	// DetectContentType recognizes this PNG signature.
-	if err := os.WriteFile(filepath.Join(dir, "screen.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "screen.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	repo, err := service.resolveRepo(context.Background(), migrationTarget())
@@ -54,7 +55,7 @@ func TestUploadMarkdownImages(t *testing.T) {
 func TestMarkdownImageValidationPrecedesUploadsAndTicketCreation(t *testing.T) {
 	service, _, remote := migrationService(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "screen.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "screen.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := service.CreateIssue(context.Background(), migrationTarget(), "Title", "![ok](screen.png) ![missing](missing.png)", dir)
@@ -69,7 +70,7 @@ func TestMarkdownImageValidationPrecedesUploadsAndTicketCreation(t *testing.T) {
 func TestReadMarkdownImageRejectsOversizedAndNonImageFiles(t *testing.T) {
 	for _, data := range [][]byte{[]byte("plain text"), make([]byte, maxMarkdownImageBytes+1)} {
 		path := filepath.Join(t.TempDir(), "image.png")
-		if err := os.WriteFile(path, data, 0600); err != nil {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := readMarkdownImage(path); err == nil {
@@ -83,7 +84,7 @@ func TestCreateTicketsIncludeUploadedMarkdownImages(t *testing.T) {
 		t.Run(map[bool]string{false: "issue", true: "pull"}[pull], func(t *testing.T) {
 			service, _, remote := migrationService(t)
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "image.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "image.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			body := "Text ![image](image.png) text"
@@ -124,7 +125,7 @@ func TestImageUploadFailureDoesNotCreateTicket(t *testing.T) {
 	service, _, remote := migrationService(t)
 	remote.uploadErr = errors.New("upload unavailable")
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "image.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "image.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := service.CreateIssue(context.Background(), migrationTarget(), "Title", "![image](image.png)", dir)
@@ -157,7 +158,7 @@ func TestMarkdownImagesVerifyOwnershipBeforeUploading(t *testing.T) {
 	}
 	pds.claims = map[string]string{"example": "did:plc:someoneelse"}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "image.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0600); err != nil {
+	if err = os.WriteFile(filepath.Join(dir, "image.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err = service.uploadMarkdownImages(context.Background(), repo, &tangled.Markdown{Text: "![x](image.png)"}, dir)

@@ -3,7 +3,7 @@ package knot
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"strings"
 
 	lexutil "github.com/bluesky-social/indigo/lex/util"
@@ -31,10 +31,10 @@ func (c *Client) GetDefaultBranch(ctx context.Context, repo string) (*DefaultBra
 		return nil, err
 	}
 	if refs.DefaultBranch == "" || refs.Refs == nil {
-		return nil, fmt.Errorf("Git refs record omitted its default branch or refs bytes")
+		return nil, errors.New("git refs record omitted its default branch or refs bytes")
 	}
 	hash := ""
-	for _, line := range strings.Split(string(refs.Refs), "\n") {
+	for line := range strings.SplitSeq(string(refs.Refs), "\n") {
 		oid, ref, found := strings.Cut(line, " ")
 		if found && ref == "refs/heads/"+refs.DefaultBranch {
 			hash = oid

@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
+
+	"github.com/alyraffauf/tg/tangled"
 )
 
 type UpdatePullRoundInput struct {
@@ -27,30 +29,12 @@ func (s *Service) UpdatePullRound(ctx context.Context, in UpdatePullRoundInput) 
 	if err != nil {
 		return nil, err
 	}
-	source := in.Source
-	if source == nil && len(patches) > 0 {
-		last := patches[len(patches)-1]
-		if last.Value.Source != nil {
-			source = &Target{RepoDID: last.Value.Source.Repo}
-			if in.Head == "" {
-				in.Head = last.Value.Source.Branch
-			}
-		}
+	source, head := inferPullRoundSource(patches, in.Source, in.Head)
+	base, err := s.resolvePullRoundBase(ctx, repo, source, in.Base, ticket.TargetBranch)
+	if err != nil {
+		return nil, err
 	}
-	base := in.Base
-	if base == "" {
-		if source != nil {
-			resolved, err := s.resolveRepo(ctx, *source)
-			if err != nil {
-				return nil, err
-			}
-			if stringValue(resolved.Value.RepoDid) != stringValue(repo.Value.RepoDid) {
-				return nil, errForkPullBaseRequired
-			}
-		}
-		base = "origin/" + ticket.TargetBranch
-	}
-	change, err := s.resolvePullRange(ctx, CreatePullInput{RepoDir: in.RepoDir, Base: base, Head: in.Head, Source: source}, repo)
+	change, err := s.resolvePullRange(ctx, CreatePullInput{RepoDir: in.RepoDir, Base: base, Head: head, Source: source}, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -62,4 +46,35 @@ func (s *Service) UpdatePullRound(ctx context.Context, in UpdatePullRoundInput) 
 		return nil, err
 	}
 	return &UpdatedRecordResult{Rkey: in.Rkey, URI: receipt.URI, CID: receipt.CID, Warnings: warnings}, nil
+}
+
+func inferPullRoundSource(patches []tangled.Patch, source *Target, head string) (*Target, string) {
+	if source != nil || len(patches) == 0 {
+		return source, head
+	}
+	last := patches[len(patches)-1]
+	if last.Value.Source == nil {
+		return nil, head
+	}
+	inferred := &Target{RepoDID: last.Value.Source.Repo}
+	if head == "" {
+		head = last.Value.Source.Branch
+	}
+	return inferred, head
+}
+
+func (s *Service) resolvePullRoundBase(ctx context.Context, repo *tangled.Repo, source *Target, base, targetBranch string) (string, error) {
+	if base != "" {
+		return base, nil
+	}
+	if source != nil {
+		resolved, err := s.resolveRepo(ctx, *source)
+		if err != nil {
+			return "", err
+		}
+		if stringValue(resolved.Value.RepoDid) != stringValue(repo.Value.RepoDid) {
+			return "", errForkPullBaseRequired
+		}
+	}
+	return "origin/" + targetBranch, nil
 }

@@ -10,7 +10,7 @@ import (
 func renderError(writer io.Writer, err error) {
 	theme := themeFor(writer)
 	if !theme.caps.colorEnabled {
-		fmt.Fprintf(writer, "Error: %s\n", err)
+		_, _ = fmt.Fprintf(writer, "Error: %s\n", err)
 		return
 	}
 

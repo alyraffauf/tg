@@ -10,9 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
+
 	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
 )
 
 func publishedForkService(t *testing.T) (*Service, *testKnot, Target) {
@@ -32,7 +33,8 @@ func forkPullHistory(t *testing.T) (dir, targetTip, head string) {
 	dir = t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
-		command := exec.Command("git", args...)
+		//nolint:gosec // test helper invokes git with fixed arguments inside t.TempDir().
+		command := exec.CommandContext(t.Context(), "git", args...)
 		command.Dir = dir
 		command.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 		output, err := command.CombinedOutput()
@@ -53,7 +55,7 @@ func forkPullHistory(t *testing.T) (dir, targetTip, head string) {
 	git("switch", "-c", "feature")
 	git("commit", "--allow-empty", "-m", "proposal")
 	head = git("rev-parse", "HEAD")
-	return
+	return dir, targetTip, head
 }
 
 func TestForkPullUsesPublishedTargetTipDespiteStaleLocalMain(t *testing.T) {

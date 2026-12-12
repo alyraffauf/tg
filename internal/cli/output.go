@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 var errConflictingOutputFormats = errors.New("--json and --markdown cannot be used together")
@@ -46,10 +47,8 @@ func renderRecordWarnings(writer io.Writer, warnings []app.RecordWarning) {
 
 // output dispatches structured data to JSON (when --json is set), raw Markdown
 // (when --markdown is set), or a human-readable renderer.
+//
+//nolint:forbidigo // generic output boundary forwards domain values to JSON/Markdown/human renderers
 func output[T any](cmd *cobra.Command, data T, human func(T)) error {
 	return outputWithMarkdown(cmd, data, nil, human)
-}
-
-func outputRecordUpdate(cmd *cobra.Command, rkey string) error {
-	return output(cmd, app.UpdatedRecordResult{Rkey: rkey}, func(app.UpdatedRecordResult) {})
 }

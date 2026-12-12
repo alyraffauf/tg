@@ -354,7 +354,7 @@ func TestPasswordLogoutClearsLocalOn401(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
+		_, _ = w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
 	}))
 	defer server.Close()
 
@@ -434,7 +434,7 @@ func TestLogoutAllClearsAllDespiteServerFailures(t *testing.T) {
 		if requests == 2 {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
+			_, _ = w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -559,7 +559,7 @@ func TestSessionStatusExpiredPassword(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
+		_, _ = w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
 	}))
 	defer server.Close()
 
@@ -586,12 +586,12 @@ func TestSessionStatusExpiredPasswordRefreshDead(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/xrpc/com.atproto.server.getSession" {
 			w.WriteHeader(http.StatusBadRequest)
-			w.Write([]byte(`{"error":"ExpiredToken","message":"access token expired"}`))
+			_, _ = w.Write([]byte(`{"error":"ExpiredToken","message":"access token expired"}`))
 			return
 		}
 		if r.URL.Path == "/xrpc/com.atproto.server.refreshSession" {
 			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
+			_, _ = w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
 			return
 		}
 		t.Errorf("unexpected path %q", r.URL.Path)
@@ -677,7 +677,7 @@ func TestSessionStatusExpiredOAuth(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
+		_, _ = w.Write([]byte(`{"error":"AuthenticationFailed","message":"Authentication failed"}`))
 	}))
 	defer server.Close()
 
@@ -728,12 +728,12 @@ func TestSessionStatusDistinguishesRefreshFailures(t *testing.T) {
 							t.Error(err)
 							return
 						}
-						connection.Close()
+						_ = connection.Close()
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(test.status)
-					w.Write([]byte(test.body))
+					_, _ = w.Write([]byte(test.body))
 				default:
 					t.Errorf("unexpected path %q", r.URL.Path)
 				}
@@ -832,5 +832,13 @@ func TestStartLoginRejectsUnavailableKeyringBeforeAuthorization(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "--insecure") {
 		t.Fatalf("missing recovery guidance: %v", err)
+	}
+}
+
+func TestNewAuthManagerUsesDefaultHTTPClient(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	manager := NewAuthManager()
+	if manager == nil || manager.client != http.DefaultClient {
+		t.Fatalf("NewAuthManager() = %+v", manager)
 	}
 }

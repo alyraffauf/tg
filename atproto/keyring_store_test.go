@@ -286,7 +286,7 @@ func TestKeyringStore_MigratesLegacySingleton(t *testing.T) {
 	backend := newFakeKeyring()
 	store := testKeyringStore(backend)
 	did := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
-	legacy, err := json.Marshal(sampleSession(did))
+	legacy, err := json.Marshal(sampleSession(did)) //nolint:gosec // test fixture marshaling fake OAuth session
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestAuthManager_LogoutDeletionErrorPropagates(t *testing.T) {
 // dropped or mis-serialized.
 func fullyPopulatedSession(t *testing.T, did syntax.DID) oauth.ClientSessionData {
 	t.Helper()
-	return oauth.ClientSessionData{
+	return oauth.ClientSessionData{ //nolint:gosec // synthetic test credentials
 		AccountDID:                   did,
 		SessionID:                    "session-1",
 		HostURL:                      "https://pds.example.com",
@@ -503,7 +503,7 @@ func TestKeyringStore_AuthRequestRoundTrip_FullyPopulated(t *testing.T) {
 	ctx := context.Background()
 	did := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
 
-	want := oauth.AuthRequestData{
+	want := oauth.AuthRequestData{ //nolint:gosec // synthetic test auth request
 		State:                        "state-1",
 		AuthServerURL:                "https://auth.example.com",
 		AccountDID:                   &did,
@@ -530,7 +530,7 @@ func TestKeyringStore_AuthRequestRoundTrip_FullyPopulated(t *testing.T) {
 	wantNil := want
 	wantNil.State = "state-2"
 	wantNil.AccountDID = nil
-	if err := store.SaveAuthRequestInfo(ctx, wantNil); err != nil {
+	if err = store.SaveAuthRequestInfo(ctx, wantNil); err != nil {
 		t.Fatalf("SaveAuthRequestInfo (nil DID): %v", err)
 	}
 	gotNil, err := store.GetAuthRequestInfo(ctx, "state-2")
@@ -565,11 +565,14 @@ func TestKeyringStore_GetSessionMalformedJSON(t *testing.T) {
 	store := testKeyringStore(backend)
 	did := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
 	index := accountIndex{ActiveDID: did.String(), Accounts: []Account{{DID: did.String(), Method: AuthMethodOAuth}}}
-	data, _ := json.Marshal(index)
+	data, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
 	backend.secrets[backendKey(keyringService, accountIndexKey)] = string(data)
 	backend.secrets[backendKey(keyringService, sessionKey(did.String()))] = "not-json{"
 
-	_, err := store.GetSession(context.Background(), did, "")
+	_, err = store.GetSession(context.Background(), did, "")
 	if err == nil {
 		t.Fatal("expected error for corrupt session, got nil")
 	}
@@ -592,9 +595,7 @@ func TestKeyringStore_ConcurrentAccess(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 16 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 50 {
 				if err := store.SaveSession(ctx, session); err != nil {
 					t.Errorf("SaveSession: %v", err)
@@ -605,7 +606,7 @@ func TestKeyringStore_ConcurrentAccess(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }
@@ -724,7 +725,7 @@ func TestKeyringStore_SetAccountOAuthClient(t *testing.T) {
 		t.Errorf("ClientID = %q, want %q", account.ClientID, clientID)
 	}
 
-	if err := store.SaveSession(ctx, sampleSession(did)); err != nil {
+	if err = store.SaveSession(ctx, sampleSession(did)); err != nil {
 		t.Fatalf("SaveSession refresh: %v", err)
 	}
 	account, err = store.Account(did.String())

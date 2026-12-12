@@ -10,11 +10,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
+
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
 )
 
 type Service struct {
@@ -48,14 +49,6 @@ type Options struct {
 	Stdout         io.Writer
 	Stderr         io.Writer
 	RequestTimeout time.Duration
-}
-
-// New returns a Service with production defaults: the default atproto
-// identity directory and the given appview host. The OAuth loopback redirect
-// URI is configured per login (see SetOAuthCallbackURL) using an ephemeral
-// port allocated when the callback server is bound.
-func New(appviewHost string) *Service {
-	return NewWithStreams(appviewHost, os.Stdout, os.Stderr)
 }
 
 // NewWithStreams creates production dependencies with configurable command

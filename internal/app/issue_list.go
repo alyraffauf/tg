@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/alyraffauf/tg/tangled"
@@ -44,7 +45,8 @@ func (s *Service) listTickets(ctx context.Context, t Target, options ListOptions
 		if err != nil {
 			return nil, fmt.Errorf("read label definitions for %q: %w", t.Repo, err)
 		}
-		requiredKeySets, err := catalog.filterKeySets(options.Labels)
+		var requiredKeySets [][]string
+		requiredKeySets, err = catalog.filterKeySets(options.Labels)
 		if err != nil {
 			return nil, err
 		}
@@ -131,10 +133,5 @@ func (s *Service) resolveAuthorFilter(ctx context.Context, author string) (strin
 }
 
 func isAllowedValue(value string, allowed []string) bool {
-	for _, candidate := range allowed {
-		if value == candidate {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowed, value)
 }

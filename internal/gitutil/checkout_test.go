@@ -79,7 +79,7 @@ func TestGenerateAndCheckoutPatch(t *testing.T) {
 	if branch := gitOutputForTest(t, repoDir, "branch", "--show-current"); branch != "review" {
 		t.Fatalf("checked out branch = %q, want review", branch)
 	}
-	contents, err := os.ReadFile(filepath.Join(repoDir, "message.txt"))
+	contents, err := os.ReadFile(filepath.Join(repoDir, "message.txt")) //nolint:gosec // reads test fixture inside t.TempDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestValidateBranchDoesNotStreamStdout(t *testing.T) {
 
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // test helper invokes git with test arguments
 	cmd.Dir = dir
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, output)
@@ -151,7 +151,7 @@ func runGit(t *testing.T, dir string, args ...string) {
 
 func gitOutputForTest(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", args...)
+	cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // test helper invokes git with test arguments
 	cmd.Dir = dir
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -173,7 +173,7 @@ func decompressTestPatch(t *testing.T, compressed []byte) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	patch, err := io.ReadAll(reader)
 	if err != nil {
 		t.Fatal(err)

@@ -28,13 +28,7 @@ func TestPullCreateOpensEditorWhenTitleAndBodyAreOmitted(t *testing.T) {
 	if service.input.Title != "Pull title" || service.input.Body != "Pull details" {
 		t.Fatalf("CreatePull() input = %+v", service.input)
 	}
-	pathBytes, err := os.ReadFile(pathLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(string(pathBytes)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("submitted draft still exists: %v", err)
-	}
+	assertDraftRemoved(t, pathLog)
 }
 
 func TestPullCreateAllowsEmptyEditorBody(t *testing.T) {
@@ -94,15 +88,7 @@ func TestPullCreateRetainsDraftWhenSubmissionFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "network unavailable; draft saved to") {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	pathBytes, readError := os.ReadFile(pathLog)
-	if readError != nil {
-		t.Fatal(readError)
-	}
-	path := string(pathBytes)
-	t.Cleanup(func() { _ = os.Remove(path) })
-	if _, statError := os.Stat(path); statError != nil {
-		t.Fatalf("saved draft %q: %v", path, statError)
-	}
+	assertDraftRetained(t, pathLog)
 }
 
 type testPullCreateService struct {
@@ -128,7 +114,7 @@ func TestPullCreateResolvesImagesFromBodyFileDirectory(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "body.md")
 	body := "Before ![screen](screen.png) after"
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	service := &testPullCreateService{}

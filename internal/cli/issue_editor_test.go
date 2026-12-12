@@ -3,10 +3,10 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -100,27 +100,13 @@ func TestEditIssueDraftLifecycle(t *testing.T) {
 				t.Fatalf("editTitledDraft() = %+v, want title %q and body %q", draft, test.wantTitle, test.wantBody)
 			}
 
-			pathBytes, err := os.ReadFile(pathLog)
-			if err != nil {
-				t.Fatal(err)
-			}
-			path := string(pathBytes)
-			_, statError := os.Stat(path)
-			if test.wantSaved && statError != nil {
-				t.Fatalf("saved draft %q: %v", path, statError)
-			}
-			if !test.wantSaved && !errors.Is(statError, os.ErrNotExist) {
-				t.Fatalf("canceled draft %q still exists", path)
-			}
 			if test.wantSaved {
-				t.Cleanup(func() { _ = os.Remove(path) })
-				info, err := os.Stat(path)
-				if err != nil {
-					t.Fatal(err)
-				}
+				info := assertDraftRetained(t, pathLog)
 				if permissions := info.Mode().Perm(); permissions != 0o600 {
 					t.Fatalf("draft permissions = %o, want 600", permissions)
 				}
+			} else {
+				assertDraftRemoved(t, pathLog)
 			}
 		})
 	}
@@ -140,15 +126,7 @@ func TestIssueCreateRetainsEditedDraftWhenSubmissionFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "network unavailable; draft saved to") {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	pathBytes, readError := os.ReadFile(pathLog)
-	if readError != nil {
-		t.Fatal(readError)
-	}
-	path := string(pathBytes)
-	t.Cleanup(func() { _ = os.Remove(path) })
-	if _, statError := os.Stat(path); statError != nil {
-		t.Fatalf("saved draft %q: %v", path, statError)
-	}
+	assertDraftRetained(t, pathLog)
 	if service.title != "Bug report" || service.body != "Details" {
 		t.Fatalf("submission = (%q, %q)", service.title, service.body)
 	}
@@ -167,13 +145,7 @@ func TestIssueCreateRemovesEditedDraftAfterSubmission(t *testing.T) {
 	if err := command.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	pathBytes, err := os.ReadFile(pathLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(string(pathBytes)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("submitted draft still exists: %v", err)
-	}
+	assertDraftRemoved(t, pathLog)
 }
 
 func TestIssueCreateExplicitInvocationDoesNotOpenEditor(t *testing.T) {
@@ -245,11 +217,40 @@ func writeDraftEditor(t *testing.T, pathLog, document string, exitStatus int) st
 	contents := "#!/bin/sh\n" +
 		"printf '%s' \"$1\" > " + shellQuote(pathLog) + "\n" +
 		"cat > \"$1\" <<'TG_ISSUE_DRAFT'\n" + document + "TG_ISSUE_DRAFT\n" +
-		"exit " + fmt.Sprint(exitStatus) + "\n"
-	if err := os.WriteFile(script, []byte(contents), 0o700); err != nil {
+		"exit " + strconv.Itoa(exitStatus) + "\n"
+	if err := os.WriteFile(script, []byte(contents), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return script
+	return "sh " + script
+}
+
+func readLoggedDraftPath(t *testing.T, pathLog string) string {
+	t.Helper()
+	//nolint:gosec // reads test temp file recorded by fake editor
+	pathBytes, err := os.ReadFile(pathLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pathBytes)
+}
+
+func assertDraftRemoved(t *testing.T, pathLog string) {
+	t.Helper()
+	path := readLoggedDraftPath(t, pathLog)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("draft %q still exists: %v", path, err)
+	}
+}
+
+func assertDraftRetained(t *testing.T, pathLog string) os.FileInfo {
+	t.Helper()
+	path := readLoggedDraftPath(t, pathLog)
+	t.Cleanup(func() { _ = os.Remove(path) })
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("saved draft %q: %v", path, err)
+	}
+	return info
 }
 
 func shellQuote(value string) string {

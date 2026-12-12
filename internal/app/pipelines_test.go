@@ -288,7 +288,7 @@ func (f testSpindleFactory) NewWithToken(string, string) (pipelineClient, error)
 	return f.client, nil
 }
 
-func (c *testPipelineClient) QueryPipelines(_ context.Context, _ string, cursor string, _ ...string) (*spindle.QueryPipelinesOutput, error) {
+func (c *testPipelineClient) QueryPipelines(_ context.Context, _, cursor string, _ ...string) (*spindle.QueryPipelinesOutput, error) {
 	c.cursors = append(c.cursors, cursor)
 	if c.err != nil {
 		return nil, c.err
@@ -312,6 +312,7 @@ func (c *testPipelineClient) ApprovePipeline(_ context.Context, input spindle.Ap
 	c.approveInput = input
 	return c.err
 }
+
 func (c *testPipelineClient) RetryPipeline(_ context.Context, input spindle.RetryPipelineInput) (*spindle.RetryPipelineOutput, error) {
 	c.retryInput = input
 	return c.retryOutput, c.err

@@ -3,8 +3,9 @@ package cli
 import (
 	"io"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newAuthListCommand(service *app.Service) *cobra.Command {

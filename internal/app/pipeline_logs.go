@@ -21,7 +21,7 @@ func (s *Service) PipelineLogs(ctx context.Context, target Target, pipelineID st
 	if err != nil {
 		return err
 	}
-	if _, err := fetchOwnedPipeline(ctx, client, target, repoDID, pipelineID); err != nil {
+	if _, err = fetchOwnedPipeline(ctx, client, target, repoDID, pipelineID); err != nil {
 		return err
 	}
 	logClient := client

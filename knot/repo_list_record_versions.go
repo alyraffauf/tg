@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
+	"net/http"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/atdata"
@@ -38,7 +41,7 @@ func (c *Client) ListRecordVersions(ctx context.Context, uri, cursor string) (*R
 		return nil, err
 	}
 	if page.URI != uri {
-		return nil, fmt.Errorf("history returned a different record URI")
+		return nil, errors.New("history returned a different record URI")
 	}
 	return &page, nil
 }
@@ -61,8 +64,8 @@ func (c *Client) GetRecordVersion(ctx context.Context, uri, versionCID string) (
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("get historical block: HTTP %d", resp.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
@@ -70,7 +73,7 @@ func (c *Client) GetRecordVersion(ctx context.Context, uri, versionCID string) (
 		return nil, err
 	}
 	if len(raw) > 4<<20 {
-		return nil, fmt.Errorf("historical CAR exceeds 4 MiB")
+		return nil, errors.New("historical CAR exceeds 4 MiB")
 	}
 	reader := bytes.NewReader(raw)
 	// CARv1 starts with a length-delimited header, then length-delimited blocks.
@@ -95,7 +98,7 @@ func (c *Client) GetRecordVersion(ctx context.Context, uri, versionCID string) (
 			return nil, err
 		}
 		if !actual.Equals(expected) {
-			return nil, fmt.Errorf("historical block hash mismatch")
+			return nil, errors.New("historical block hash mismatch")
 		}
 		value, err := atdata.UnmarshalCBOR(block)
 		if err != nil {
@@ -104,7 +107,7 @@ func (c *Client) GetRecordVersion(ctx context.Context, uri, versionCID string) (
 
 		return json.Marshal(value)
 	}
-	return nil, fmt.Errorf("historical block missing from CAR")
+	return nil, errors.New("historical block missing from CAR")
 }
 
 func readCARSection(reader *bytes.Reader) ([]byte, error) {
@@ -112,8 +115,9 @@ func readCARSection(reader *bytes.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if size == 0 || size > uint64(reader.Len()) {
-		return nil, fmt.Errorf("invalid CAR section length")
+	remaining := reader.Len()
+	if remaining <= 0 || size == 0 || size > math.MaxInt || size > uint64(remaining) {
+		return nil, errors.New("invalid CAR section length")
 	}
 	section := make([]byte, int(size))
 	_, err = io.ReadFull(reader, section)

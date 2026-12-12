@@ -30,64 +30,78 @@ func (s *Service) buildItems(ctx context.Context, items []tangled.ListItem, pull
 	var warnings []RecordWarning
 
 	for _, listItem := range items {
-		ticket, err := decodeTicket(listItem.Value, pull)
-		if err != nil {
-			warnings = append(warnings, RecordWarning{URI: listItem.URI, Error: fmt.Sprintf("decode record: %v", err)})
-			continue
+		item, itemWarnings, ok := s.buildItem(ctx, listItem, pull, catalog)
+		warnings = append(warnings, itemWarnings...)
+		if ok {
+			result = append(result, item)
 		}
-
-		updated := listItem.StateUpdatedAt
-		if updated == "" {
-			updated = ticket.CreatedAt
-		}
-
-		sourceBranch := ""
-		var head string
-		var roundCount int
-		if pull {
-			patches, err := s.appview.ListPatches(ctx, listItem.URI)
-			if err != nil {
-				warnings = append(warnings, RecordWarning{URI: listItem.URI, Error: fmt.Sprintf("read patch source: %v", err)})
-			} else {
-				roundCount = len(patches)
-				if roundCount > 0 {
-					latest := patches[roundCount-1]
-					head = latest.Value.Head.OID
-					if latest.Value.Source != nil {
-						sourceBranch = latest.Value.Source.Branch
-					}
-				}
-			}
-		}
-
-		labels, unresolvedKeys := catalog.appliedLabels(ticket.TangledLabels)
-		if len(unresolvedKeys) > 0 {
-			warnings = append(warnings, RecordWarning{URI: listItem.URI, Error: unresolvedLabelMessage(unresolvedKeys)})
-		}
-
-		title := ticket.Title.Text
-		if title == "" {
-			title = "(no title)"
-		}
-
-		result = append(result, Item{
-			Rkey:         extractRKey(listItem.URI),
-			URI:          listItem.URI,
-			Title:        title,
-			State:        listItem.State,
-			Author:       s.resolveAuthor(ctx, listItem.Author),
-			CreatedAt:    ticket.CreatedAt,
-			UpdatedAt:    updated,
-			CommentCount: listItem.CommentCount,
-			SourceBranch: sourceBranch,
-			Head:         head,
-			RoundCount:   roundCount,
-			TargetBranch: ticket.TargetBranch,
-			Labels:       labels,
-		})
 	}
 
 	return result, warnings
+}
+
+func (s *Service) buildItem(ctx context.Context, listItem tangled.ListItem, pull bool, catalog labelCatalog) (Item, []RecordWarning, bool) {
+	ticket, err := decodeTicket(listItem.Value, pull)
+	if err != nil {
+		return Item{}, []RecordWarning{{URI: listItem.URI, Error: fmt.Sprintf("decode record: %v", err)}}, false
+	}
+
+	updated := listItem.StateUpdatedAt
+	if updated == "" {
+		updated = ticket.CreatedAt
+	}
+
+	var warnings []RecordWarning
+	sourceBranch, head, roundCount, patchWarning := s.pullPatchSummary(ctx, listItem.URI, pull)
+	if patchWarning != nil {
+		warnings = append(warnings, *patchWarning)
+	}
+
+	labels, unresolvedKeys := catalog.appliedLabels(ticket.TangledLabels)
+	if len(unresolvedKeys) > 0 {
+		warnings = append(warnings, RecordWarning{URI: listItem.URI, Error: unresolvedLabelMessage(unresolvedKeys)})
+	}
+
+	title := ticket.Title.Text
+	if title == "" {
+		title = "(no title)"
+	}
+
+	return Item{
+		Rkey:         extractRKey(listItem.URI),
+		URI:          listItem.URI,
+		Title:        title,
+		State:        listItem.State,
+		Author:       s.resolveAuthor(ctx, listItem.Author),
+		CreatedAt:    ticket.CreatedAt,
+		UpdatedAt:    updated,
+		CommentCount: listItem.CommentCount,
+		SourceBranch: sourceBranch,
+		Head:         head,
+		RoundCount:   roundCount,
+		TargetBranch: ticket.TargetBranch,
+		Labels:       labels,
+	}, warnings, true
+}
+
+func (s *Service) pullPatchSummary(ctx context.Context, uri string, pull bool) (sourceBranch, head string, roundCount int, warning *RecordWarning) {
+	if !pull {
+		return "", "", 0, nil
+	}
+	patches, err := s.appview.ListPatches(ctx, uri)
+	if err != nil {
+		return "", "", 0, &RecordWarning{URI: uri, Error: fmt.Sprintf("read patch source: %v", err)}
+	}
+	roundCount = len(patches)
+	if roundCount == 0 {
+		return "", "", 0, nil
+	}
+	latest := patches[roundCount-1]
+	head = latest.Value.Head.OID
+	if latest.Value.Source != nil {
+		sourceBranch = latest.Value.Source.Branch
+	}
+	return sourceBranch, head, roundCount, nil
 }
 
 func recordWarnings(warnings []tangled.RecordWarning) []RecordWarning {
@@ -105,8 +119,8 @@ func extractDID(uri string) string {
 }
 
 func extractRKey(uri string) string {
-	if idx := strings.LastIndex(uri, "/"); idx != -1 {
-		return uri[idx+1:]
+	if _, after, ok := strings.CutLast(uri, "/"); ok {
+		return after
 	}
 	return uri
 }

@@ -3,8 +3,9 @@ package cli
 import (
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newPRMarkMergedCommand(service *app.Service) *cobra.Command {
@@ -24,7 +25,7 @@ func newPRMarkMergedCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(result *app.StateResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s recorded as merged\n", result.Rkey)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s recorded as merged\n", result.Rkey)
 			})
 		},
 	}

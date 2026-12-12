@@ -8,6 +8,6 @@ func FuzzDecodeLogEvent(f *testing.F) {
 		if len(data) > maxPipelineLogMessageBytes {
 			t.Skip()
 		}
-		_, _ = decodeLogEvent(data)
+		_, _, _ = decodeLogEvent(data)
 	})
 }

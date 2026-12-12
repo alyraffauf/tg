@@ -3,8 +3,9 @@ package cli
 import (
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newStringViewCommand(service *app.Service) *cobra.Command {
@@ -44,7 +45,7 @@ Without a handle, tg uses your account.`,
 					meta:        []string{view.Author.Handle, localTimestamp(view.CreatedAt)},
 					plainFields: plainFields,
 				})
-				fmt.Fprintf(out, "\n%s\n", view.Contents)
+				_, _ = fmt.Fprintf(out, "\n%s\n", view.Contents)
 			})
 		},
 	}

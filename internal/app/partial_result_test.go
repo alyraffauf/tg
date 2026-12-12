@@ -5,14 +5,16 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/alyraffauf/tg/tangled"
 	"github.com/bluesky-social/indigo/atproto/atclient"
+
+	"github.com/alyraffauf/tg/tangled"
 )
 
 // methodFailingKnot fails selected Knot procedures after recording them, so a
 // multi-step write can succeed in its first step and fail in a later one.
 type methodFailingKnot struct {
 	*testKnot
+
 	failures map[string]error
 }
 

@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/syntax"
+
 	"github.com/alyraffauf/tg/atproto"
 	currentlex "github.com/alyraffauf/tg/internal/tangledlex"
-	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 // AddSSHKey writes a new org.tangled.key.sshKey record.

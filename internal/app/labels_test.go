@@ -243,7 +243,6 @@ func listedTicket(t *testing.T, key string, labelKeys ...string) tangled.ListIte
 func TestLabelFilterMatchesEveryNameAndForwardsLimit(t *testing.T) {
 	for _, pull := range []bool{false, true} {
 		t.Run(ticketKindPlural(pull), func(t *testing.T) {
-
 			// "bug" names two definitions; a filter accepts either of them.
 			definitions := []tangled.LabelDefinition{labelDefinition("bug", "bug", "#f00"), labelDefinition("bug-2", "bug", ""), labelDefinition("docs", "docs", "")}
 			service, _, _ := labelService(t, definitions, storedTicket())
@@ -309,7 +308,6 @@ func TestLabelFilterMatchesEveryNameAndForwardsLimit(t *testing.T) {
 			if _, err := list(context.Background(), migrationTarget(), ListOptions{Labels: []string{"wontfix"}}); !errors.Is(err, ErrUnknownLabel) {
 				t.Fatalf("unknown filter err=%v", err)
 			}
-
 		})
 	}
 }

@@ -3,6 +3,8 @@ package spindle
 import (
 	"bytes"
 	"context"
+	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,10 +18,13 @@ func cborString(s string) []byte {
 	switch {
 	case l < 24:
 		return append([]byte{0x60 | byte(l)}, s...)
-	case l < 256:
+	case l <= math.MaxUint8:
 		return append([]byte{0x78, byte(l)}, s...)
+	case l <= math.MaxUint16:
+		u := uint16(l)
+		return append([]byte{0x79, byte(u >> 8), byte(u & 0xff)}, s...)
 	default:
-		return append([]byte{0x79, byte(l), byte(l >> 8)}, s...)
+		panic("cborString test helper length exceeds uint16")
 	}
 }
 
@@ -28,18 +33,28 @@ func cborInt(n int) []byte {
 		if n < 24 {
 			return []byte{byte(n)}
 		}
-		return []byte{0x18, byte(n)}
+		if n <= math.MaxUint8 {
+			return []byte{0x18, byte(n)}
+		}
+		panic("cborInt test helper value exceeds uint8")
 	}
 	v := -n - 1
 	if v < 24 {
 		return []byte{0x20 | byte(v)}
 	}
-	return []byte{0x38, byte(v)}
+	if v <= math.MaxUint8 {
+		return []byte{0x38, byte(v)}
+	}
+	panic("cborInt test helper negative magnitude exceeds uint8")
 }
 
 func cborMap(pairs ...[2][]byte) []byte {
+	n := len(pairs)
+	if n > 23 {
+		panic("cborMap test helper supports at most 23 pairs")
+	}
 	var buf bytes.Buffer
-	buf.WriteByte(0xa0 | byte(len(pairs)))
+	buf.WriteByte(0xa0 | byte(n))
 	for _, p := range pairs {
 		buf.Write(p[0])
 		buf.Write(p[1])
@@ -61,12 +76,12 @@ func TestDecodeLogEventControl(t *testing.T) {
 		[2][]byte{cborString("content"), cborString("Pull image")},
 		[2][]byte{cborString("workflow"), cborString("build.yml")},
 	)
-	event, err := decodeLogEvent(append(header, body...))
+	event, ok, err := decodeLogEvent(append(header, body...))
 	if err != nil {
 		t.Fatalf("decodeLogEvent() error = %v", err)
 	}
-	if event.Type != "control" || event.Control == nil {
-		t.Fatalf("decodeLogEvent() = %+v, want control event", event)
+	if !ok || event.Type != "control" || event.Control == nil {
+		t.Fatalf("decodeLogEvent() = %+v (ok=%v), want control event", event, ok)
 	}
 	if event.Control.Workflow != "build.yml" || event.Control.Step != -1 || event.Control.Outcome != "failed" {
 		t.Fatalf("control = %+v", event.Control)
@@ -88,12 +103,12 @@ func TestDecodeLogEventData(t *testing.T) {
 		[2][]byte{cborString("content"), cborString("hint: Using 'master'")},
 		[2][]byte{cborString("workflow"), cborString("build.yml")},
 	)
-	event, err := decodeLogEvent(append(header, body...))
+	event, ok, err := decodeLogEvent(append(header, body...))
 	if err != nil {
 		t.Fatalf("decodeLogEvent() error = %v", err)
 	}
-	if event.Type != "data" || event.Data == nil {
-		t.Fatalf("decodeLogEvent() = %+v, want data event", event)
+	if !ok || event.Type != "data" || event.Data == nil {
+		t.Fatalf("decodeLogEvent() = %+v (ok=%v), want data event", event, ok)
 	}
 	if event.Data.Stream != "stderr" || event.Data.Workflow != "build.yml" {
 		t.Fatalf("data = %+v", event.Data)
@@ -106,12 +121,12 @@ func TestDecodeLogEventData(t *testing.T) {
 func TestDecodeLogEventPreservesPositiveStep(t *testing.T) {
 	header := cborMap([2][]byte{cborString("t"), cborString("#data")})
 	body := cborMap([2][]byte{cborString("step"), cborInt(42)})
-	event, err := decodeLogEvent(append(header, body...))
+	event, ok, err := decodeLogEvent(append(header, body...))
 	if err != nil {
 		t.Fatalf("decodeLogEvent() error = %v", err)
 	}
-	if event.Data == nil || event.Data.Step != 42 {
-		t.Fatalf("decodeLogEvent() = %+v", event)
+	if !ok || event.Data == nil || event.Data.Step != 42 {
+		t.Fatalf("decodeLogEvent() = %+v (ok=%v)", event, ok)
 	}
 }
 
@@ -119,7 +134,7 @@ func TestDecodeLogEventRejectsIntegerOverflow(t *testing.T) {
 	header := cborMap([2][]byte{cborString("t"), cborString("#data")})
 	overflow := []byte{0x1b, 0x80, 0, 0, 0, 0, 0, 0, 0}
 	body := cborMap([2][]byte{cborString("step"), overflow})
-	if _, err := decodeLogEvent(append(header, body...)); err == nil {
+	if _, _, err := decodeLogEvent(append(header, body...)); err == nil {
 		t.Fatal("decodeLogEvent() accepted an overflowing integer")
 	}
 }
@@ -139,12 +154,12 @@ func TestDecodeLogEventUnknownType(t *testing.T) {
 		[2][]byte{cborString("t"), cborString("#unknown")},
 		[2][]byte{cborString("op"), cborInt(1)},
 	)
-	event, err := decodeLogEvent(append(header, cborMap()...))
+	event, ok, err := decodeLogEvent(append(header, cborMap()...))
 	if err != nil {
 		t.Fatalf("decodeLogEvent() error = %v", err)
 	}
-	if event != nil {
-		t.Fatalf("decodeLogEvent() = %+v, want nil for unknown type", event)
+	if ok {
+		t.Fatalf("decodeLogEvent() = %+v, want skipped unknown type", event)
 	}
 }
 
@@ -164,7 +179,7 @@ func TestSubscribePipelineLogsStreamsEventsAndCloses(t *testing.T) {
 		if err != nil {
 			t.Fatalf("upgrade: %v", err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		header := cborMap(
 			[2][]byte{cborString("t"), cborString("#data")},
 			[2][]byte{cborString("op"), cborInt(1)},
@@ -209,7 +224,7 @@ func TestSubscribePipelineLogsHonorsCancellation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("upgrade: %v", err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		close(upgraded)
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
@@ -233,7 +248,7 @@ func TestSubscribePipelineLogsHonorsCancellation(t *testing.T) {
 	cancel()
 	select {
 	case err := <-done:
-		if err != context.Canceled {
+		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("SubscribePipelineLogs() error = %v, want context.Canceled", err)
 		}
 	case <-time.After(5 * time.Second):
@@ -251,7 +266,7 @@ func TestSubscribePipelineLogsRejectsUnconfirmedCompletion(t *testing.T) {
 		}
 		// Upstream currently closes this way even after delivering the archived logs.
 		// A truncated stream has the same close code and must remain an error.
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		frame := append(cborMap([2][]byte{cborString("t"), cborString("#data")}), cborMap([2][]byte{cborString("content"), cborString("partial")})...)
 		if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
 			t.Error(err)

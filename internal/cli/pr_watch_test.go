@@ -16,6 +16,7 @@ type watchCommandService struct{ inputs []app.PullWatchInput }
 func (*watchCommandService) TargetFromCWD(context.Context) (app.Target, error) {
 	return app.Target{}, errors.New("unexpected target detection")
 }
+
 func (service *watchCommandService) WatchPullBatch(_ context.Context, input app.PullWatchInput) (*app.PullWatchResult, error) {
 	service.inputs = append(service.inputs, input)
 	if len(service.inputs) > 1 {
@@ -23,6 +24,7 @@ func (service *watchCommandService) WatchPullBatch(_ context.Context, input app.
 	}
 	return &app.PullWatchResult{Events: []app.PullWatchEvent{{ID: "one", Type: "ticket.updated", Data: json.RawMessage(`{"title":"edited"}`), Cursor: "next"}, {ID: "two", Type: "round.discovered", Data: json.RawMessage(`{"head":"abc"}`), Cursor: "last"}}, Cursor: "last", Errors: []app.PullWatchError{}, Coverage: map[string]string{}}, nil
 }
+
 func TestPRWatchStreamsNDJSONAndContinuesFromDeliveredCursor(t *testing.T) {
 	service := &watchCommandService{}
 	command := newPRWatchCommand(service)
@@ -49,6 +51,7 @@ func TestPRWatchStreamsNDJSONAndContinuesFromDeliveredCursor(t *testing.T) {
 		t.Fatalf("inputs=%+v", service.inputs)
 	}
 }
+
 func TestPRWatchBatchReturnsOneEnvelope(t *testing.T) {
 	service := &watchCommandService{}
 	command := newPRWatchCommand(service)

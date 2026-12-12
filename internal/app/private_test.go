@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
+	"github.com/bluesky-social/indigo/atproto/identity"
+	"github.com/bluesky-social/indigo/atproto/syntax"
+
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/spindle"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
-	"github.com/bluesky-social/indigo/atproto/identity"
-	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 func privateTestRepo() *tangled.Repo {
@@ -538,6 +539,7 @@ func TestDeletePrivateRepoRecoversDanglingPocketDeclaration(t *testing.T) {
 
 type peekingTestSessions struct {
 	testSessions
+
 	peekDID string
 }
 
@@ -561,7 +563,7 @@ func (s *peekingTestSessions) PeekViewerAuthReady(context.Context) (string, erro
 
 func TestViewerTokenCacheIsolatesAccountsAndValidatesExpiry(t *testing.T) {
 	pds := &testPDS{}
-	sessions := &peekingTestSessions{testSessions: testSessions{pds: pds}, peekDID: "did:plc:alice"}
+	sessions := &peekingTestSessions{pds: pds, peekDID: "did:plc:alice"}
 	service := testService(pds, &testGit{}, &testKnot{})
 	service.appviewHost = "https://api.tangled.org"
 	service.sessions = sessions
@@ -595,7 +597,7 @@ func TestViewerTokenCacheIsolatesAccountsAndValidatesExpiry(t *testing.T) {
 func TestViewerTokenUsesIssuedAtLifetimeUnderClockSkew(t *testing.T) {
 	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
 	pds := &testPDS{}
-	sessions := &peekingTestSessions{testSessions: testSessions{pds: pds}, peekDID: "did:plc:alice"}
+	sessions := &peekingTestSessions{pds: pds, peekDID: "did:plc:alice"}
 	service := testService(pds, &testGit{}, &testKnot{})
 	service.appviewHost = "https://api.tangled.org"
 	service.sessions = sessions
@@ -603,6 +605,7 @@ func TestViewerTokenUsesIssuedAtLifetimeUnderClockSkew(t *testing.T) {
 
 	// Server clock is 2 hours behind local clock, issuing a 1-hour token whose
 	// expiresAt looks expired on the local wall clock.
+	//nolint:gosec // synthetic test viewer token literal.
 	service.appview = testAppview{viewerToken: &tangled.ViewerToken{
 		Token:     "skew-behind-tok",
 		IssuedAt:  now.Add(-2 * time.Hour).Format(time.RFC3339),
@@ -706,7 +709,7 @@ func TestWriteTokenAudienceFollowsRepoWriteTokensCapability(t *testing.T) {
 
 func TestPrivateWatchRejectsReplayForDifferentAccountOrRevokedAccess(t *testing.T) {
 	pds := &testPDS{}
-	sessions := &peekingTestSessions{testSessions: testSessions{pds: pds}, peekDID: "did:plc:owner"}
+	sessions := &peekingTestSessions{pds: pds, peekDID: "did:plc:owner"}
 	pocket := map[string]json.RawMessage{
 		tangled.DeclarationCollection + "/secret": json.RawMessage(`{"$type":"org.tangled.repo.declaration","repo":"did:plc:repo","createdAt":"2026-12-03T00:00:00Z"}`),
 	}

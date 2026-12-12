@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -11,7 +12,7 @@ import (
 // ApprovePipeline releases the workflows waiting for approval in a pipeline.
 func (s *Service) ApprovePipeline(ctx context.Context, target Target, pipelineID string) (*PipelineApproveResult, error) {
 	if strings.TrimSpace(pipelineID) == "" {
-		return nil, fmt.Errorf("pipeline ID is required")
+		return nil, errors.New("pipeline ID is required")
 	}
 	client, repoDID, err := s.authenticatedPipelineClient(ctx, target, "org.tangled.ci.approvePipeline")
 	if err != nil {
@@ -26,7 +27,7 @@ func (s *Service) ApprovePipeline(ctx context.Context, target Target, pipelineID
 // RetryPipeline creates a new pipeline from the original run's stored specification.
 func (s *Service) RetryPipeline(ctx context.Context, target Target, pipelineID string, workflows []string) (*PipelineRetryResult, error) {
 	if strings.TrimSpace(pipelineID) == "" {
-		return nil, fmt.Errorf("pipeline ID is required")
+		return nil, errors.New("pipeline ID is required")
 	}
 	client, repoDID, err := s.authenticatedPipelineClient(ctx, target, "org.tangled.ci.retryPipeline")
 	if err != nil {

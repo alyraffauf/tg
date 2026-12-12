@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
+
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
 )
 
 func TestRecordNotFoundResponses(t *testing.T) {

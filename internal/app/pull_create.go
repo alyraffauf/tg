@@ -47,81 +47,111 @@ type pullRange struct {
 }
 
 func (s *Service) resolvePullRange(ctx context.Context, in CreatePullInput, target *tangled.Repo) (pullRange, error) {
-	source := target
-	var err error
-	if in.Source != nil {
-		source, err = s.resolveRepo(ctx, *in.Source)
-		if err != nil {
-			return pullRange{}, err
-		}
-	}
-	head := in.Head
-	if head == "" {
-		head, err = s.git.CurrentBranch(ctx, in.RepoDir)
-		if err != nil {
-			return pullRange{}, err
-		}
-	}
-	headOID, err := s.git.ResolveCommit(ctx, in.RepoDir, head)
+	source, err := s.resolvePullSourceRepo(ctx, in.Source, target)
 	if err != nil {
 		return pullRange{}, err
 	}
-	var base gitutil.PullBase
-	if in.Base != "" {
-		base, err = s.git.ResolvePullBase(ctx, in.RepoDir, in.Base)
-	} else {
-		if stringValue(source.Value.RepoDid) != stringValue(target.Value.RepoDid) {
-			return pullRange{}, errForkPullBaseRequired
-		}
-		base, err = s.git.DefaultPullBase(ctx, in.RepoDir)
-	}
+	head, headOID, err := s.resolvePullHead(ctx, in.RepoDir, in.Head)
 	if err != nil {
 		return pullRange{}, err
 	}
-	targetTip, err := s.appview.GetRef(ctx, stringValue(target.Value.RepoDid), "refs/heads/"+base.Branch)
+	base, targetTip, err := s.resolvePublishedPullBase(ctx, in, source, target)
 	if err != nil {
-		return pullRange{}, fmt.Errorf("confirm published target branch %s: %w", base.Branch, explainMirrorError(err))
-	}
-	if targetTip != base.Revision {
-		if _, err := s.git.ResolveCommit(ctx, in.RepoDir, targetTip); err != nil {
-			return pullRange{}, &PullBaseUnavailableError{Branch: base.Branch, LocalCommit: base.Revision, PublishedCommit: targetTip, Err: err}
-		}
+		return pullRange{}, err
 	}
 	mergeBase, err := s.git.MergeBase(ctx, in.RepoDir, targetTip, headOID)
 	if err != nil {
 		return pullRange{}, err
 	}
 	if mergeBase == headOID {
-		return pullRange{}, fmt.Errorf("no commits to propose")
+		return pullRange{}, errors.New("no commits to propose")
 	}
-	sourceBranch := strings.TrimPrefix(head, "refs/heads/")
-	remoteHead, err := s.appview.GetRef(ctx, stringValue(source.Value.RepoDid), "refs/heads/"+sourceBranch)
+	sourceBranch, err := s.verifyPublishedPullSource(ctx, source, head, headOID)
 	if err != nil {
-		return pullRange{}, fmt.Errorf("confirm published source branch %s: %w; retry once the source repository is available in the Git mirror", sourceBranch, err)
-	}
-	if remoteHead != headOID {
-		return pullRange{}, fmt.Errorf("source commit %s is not the published tip of %s; push that branch to the source Tangled repository and wait for the Git mirror before submitting the PR", headOID, sourceBranch)
+		return pullRange{}, err
 	}
 	change := pullRange{Base: mergeBase, Head: headOID, Branch: base.Branch, SourceBranch: sourceBranch, SourceRepo: stringValue(source.Value.RepoDid)}
-	if _, err := s.formatPullPatch(ctx, change); err != nil {
+	if _, err = s.formatPullPatch(ctx, change); err != nil {
 		return pullRange{}, err
 	}
 	return change, nil
 }
+
+func (s *Service) resolvePullSourceRepo(ctx context.Context, sourceTarget *Target, target *tangled.Repo) (*tangled.Repo, error) {
+	if sourceTarget == nil {
+		return target, nil
+	}
+	return s.resolveRepo(ctx, *sourceTarget)
+}
+
+func (s *Service) resolvePullHead(ctx context.Context, repoDir, head string) (string, string, error) {
+	var err error
+	if head == "" {
+		head, err = s.git.CurrentBranch(ctx, repoDir)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	headOID, err := s.git.ResolveCommit(ctx, repoDir, head)
+	if err != nil {
+		return "", "", err
+	}
+	return head, headOID, nil
+}
+
+func (s *Service) resolvePublishedPullBase(ctx context.Context, in CreatePullInput, source, target *tangled.Repo) (gitutil.PullBase, string, error) {
+	var base gitutil.PullBase
+	var err error
+	if in.Base != "" {
+		base, err = s.git.ResolvePullBase(ctx, in.RepoDir, in.Base)
+	} else {
+		if stringValue(source.Value.RepoDid) != stringValue(target.Value.RepoDid) {
+			return gitutil.PullBase{}, "", errForkPullBaseRequired
+		}
+		base, err = s.git.DefaultPullBase(ctx, in.RepoDir)
+	}
+	if err != nil {
+		return gitutil.PullBase{}, "", err
+	}
+	targetTip, err := s.appview.GetRef(ctx, stringValue(target.Value.RepoDid), "refs/heads/"+base.Branch)
+	if err != nil {
+		return gitutil.PullBase{}, "", fmt.Errorf("confirm published target branch %s: %w", base.Branch, explainMirrorError(err))
+	}
+	if targetTip != base.Revision {
+		if _, err = s.git.ResolveCommit(ctx, in.RepoDir, targetTip); err != nil {
+			return gitutil.PullBase{}, "", &PullBaseUnavailableError{Branch: base.Branch, LocalCommit: base.Revision, PublishedCommit: targetTip, Err: err}
+		}
+	}
+	return base, targetTip, nil
+}
+
+func (s *Service) verifyPublishedPullSource(ctx context.Context, source *tangled.Repo, head, headOID string) (string, error) {
+	sourceBranch := strings.TrimPrefix(head, "refs/heads/")
+	remoteHead, err := s.appview.GetRef(ctx, stringValue(source.Value.RepoDid), "refs/heads/"+sourceBranch)
+	if err != nil {
+		return "", fmt.Errorf("confirm published source branch %s: %w; retry once the source repository is available in the Git mirror", sourceBranch, err)
+	}
+	if remoteHead != headOID {
+		return "", fmt.Errorf("source commit %s is not the published tip of %s; push that branch to the source Tangled repository and wait for the Git mirror before submitting the PR", headOID, sourceBranch)
+	}
+	return sourceBranch, nil
+}
+
 func (s *Service) submitPullPatch(ctx context.Context, repo *tangled.Repo, ticket string, change pullRange) (*knot.Receipt, []string, error) {
 	patch := map[string]any{"ticket": extractRKey(ticket), "base": map[string]string{"oid": change.Base}, "head": map[string]string{"oid": change.Head}, "sourceRepo": change.SourceRepo, "sourceBranch": change.SourceBranch}
 	receipt, warnings, err := s.socialProcedure(ctx, repo, "org.tangled.review.submitPatch", map[string]any{"patch": patch})
 	return receipt, warnings, err
 }
+
 func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreateResult, error) {
 	if strings.TrimSpace(in.Title) == "" {
-		return nil, fmt.Errorf("title must not be empty")
+		return nil, errors.New("title must not be empty")
 	}
 	repo, err := s.resolveRepo(ctx, in.Target)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireNative(ctx, repo); err != nil {
+	if err = s.requireNative(ctx, repo); err != nil {
 		return nil, err
 	}
 	change, err := s.resolvePullRange(ctx, in, repo)
@@ -150,8 +180,7 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 	}
 	if cleanupErr := s.eraseSocial(ctx, repo, *receipt); cleanupErr != nil {
 		result.PatchStatus = PatchRejected
-		return result, fmt.Errorf("submit patch for %s: %w; the ticket could not be removed: %v", receipt.URI, err, cleanupErr)
+		return result, fmt.Errorf("submit patch for %s: %w; the ticket could not be removed: %w", receipt.URI, err, cleanupErr)
 	}
 	return nil, fmt.Errorf("submit patch: %w; ticket %s was removed", err, receipt.URI)
 }
-func atURIPrefix(uri string) bool { return strings.HasPrefix(uri, "at://") }

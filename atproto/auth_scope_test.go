@@ -2,14 +2,13 @@ package atproto
 
 import (
 	"context"
+	"slices"
 	"testing"
 )
 
 func TestDefaultScopesIncludeFeedComment(t *testing.T) {
-	for _, scope := range DefaultScopes {
-		if scope == "rpc:com.atproto.repo.createRecord?aud=*" {
-			return
-		}
+	if slices.Contains(DefaultScopes, "rpc:com.atproto.repo.createRecord?aud=*") {
+		return
 	}
 	t.Fatal("DefaultScopes does not include rpc:com.atproto.repo.createRecord?aud=*")
 }

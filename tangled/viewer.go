@@ -2,6 +2,7 @@ package tangled
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -20,7 +21,7 @@ func NewViewerHTTPClient(base *http.Client) *http.Client {
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) > 0 {
 			origin := via[0]
-			hasAuth := origin.Header.Get("x-tangled-viewer") != "" || origin.Header.Get("Authorization") != ""
+			hasAuth := origin.Header.Get("X-Tangled-Viewer") != "" || origin.Header.Get("Authorization") != ""
 			if hasAuth {
 				if !strings.EqualFold(origin.URL.Scheme, req.URL.Scheme) || !strings.EqualFold(origin.URL.Host, req.URL.Host) {
 					return fmt.Errorf("refusing cross-origin redirect with authentication from %s://%s to %s://%s", origin.URL.Scheme, origin.URL.Host, req.URL.Scheme, req.URL.Host)
@@ -31,7 +32,7 @@ func NewViewerHTTPClient(base *http.Client) *http.Client {
 			return prev(req, via)
 		}
 		if len(via) >= 10 {
-			return fmt.Errorf("stopped after 10 redirects")
+			return errors.New("stopped after 10 redirects")
 		}
 		return nil
 	}
@@ -55,7 +56,7 @@ func (t *Tangled) CreateViewerToken(ctx context.Context, serviceToken string) (*
 		return nil, err
 	}
 	if out.Token == "" {
-		return nil, fmt.Errorf("Bobbin returned an empty viewer token")
+		return nil, errors.New("bobbin returned an empty viewer token")
 	}
 	return &out, nil
 }
@@ -69,8 +70,8 @@ type ViewerAuth struct {
 func (a ViewerAuth) DoWithAuth(c *http.Client, req *http.Request, _ syntax.NSID) (*http.Response, error) {
 	if req.Method == http.MethodGet && req.Header.Get("Authorization") == "" && a.Token != nil {
 		if token, err := a.Token(req.Context()); err == nil && token != "" {
-			req.Header.Set("x-tangled-viewer", token)
+			req.Header.Set("X-Tangled-Viewer", token)
 		}
 	}
-	return c.Do(req)
+	return c.Do(req) //nolint:gosec // appview host URL is configured by the caller
 }

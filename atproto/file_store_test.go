@@ -97,7 +97,7 @@ func TestFileStore_FilePermissions(t *testing.T) {
 func TestFileStore_TightensExistingDirectoryPermissions(t *testing.T) {
 	dataHome := t.TempDir()
 	directory := filepath.Join(dataHome, "tg")
-	if err := os.Mkdir(directory, 0o755); err != nil {
+	if err := os.Mkdir(directory, 0o755); err != nil { //nolint:gosec // intentionally broad permissions to verify tightening to 0700
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_DATA_HOME", dataHome)
@@ -391,7 +391,7 @@ func TestAccountSelectionPersistsAcrossStoresAndRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := restored.insecureStore.SavePasswordSession(handle, *session); err != nil {
+		if err = restored.insecureStore.SavePasswordSession(handle, *session); err != nil {
 			t.Fatal(err)
 		}
 		got, err = restored.CurrentDID(context.Background())
@@ -416,7 +416,7 @@ func TestCorruptOptionalCredentialsDoNotBlockKeyringRecovery(t *testing.T) {
 	if err != nil || got != did {
 		t.Fatalf("implicit account=%s err=%v", got, err)
 	}
-	if _, err := manager.SelectAccount(did.String()); err != nil {
+	if _, err = manager.SelectAccount(did.String()); err != nil {
 		t.Fatal(err)
 	}
 	restored := newAuthManagerForTest("", manager.store)
@@ -425,16 +425,16 @@ func TestCorruptOptionalCredentialsDoNotBlockKeyringRecovery(t *testing.T) {
 	if err != nil || got != did {
 		t.Fatalf("restored account=%s err=%v", got, err)
 	}
-	if _, err := restored.SelectAccount("did:plc:111111111111111111111111"); err == nil || !strings.Contains(err.Error(), manager.insecureStore.path) {
+	if _, err = restored.SelectAccount("did:plc:111111111111111111111111"); err == nil || !strings.Contains(err.Error(), manager.insecureStore.path) {
 		t.Fatalf("missing credential-file diagnostic: %v", err)
 	}
 	restored.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}, nil
 	})}
-	if err := restored.Logout(context.Background()); err != nil {
+	if err = restored.Logout(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restored.CurrentDID(context.Background()); err == nil {
+	if _, err = restored.CurrentDID(context.Background()); err == nil {
 		t.Fatal("corrupt file was accepted as a session")
 	}
 	unchanged, err := os.ReadFile(manager.insecureStore.path)
@@ -464,7 +464,7 @@ func TestFreshCredentialsReplaceCorruptFileAndCanBeSelected(t *testing.T) {
 	if err != nil || got != keyringDID {
 		t.Fatalf("saving credentials changed selection: %s err=%v", got, err)
 	}
-	if _, err := manager.SelectAccount(fileDID.String()); err != nil {
+	if _, err = manager.SelectAccount(fileDID.String()); err != nil {
 		t.Fatal(err)
 	}
 	restored := newAuthManagerForTest("", manager.store)
@@ -484,12 +484,12 @@ func TestFreshCredentialsPreservePermissionErrors(t *testing.T) {
 	if err := os.WriteFile(store.path, []byte("protected"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(store.path, 0o600)
+	defer func() { _ = os.Chmod(store.path, 0o600) }()
 	err := store.SavePasswordSession("file.example", samplePasswordSession(did, "https://pds.example"))
 	if !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("err=%v", err)
 	}
-	if err := os.Chmod(store.path, 0o600); err != nil {
+	if err = os.Chmod(store.path, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	contents, err := os.ReadFile(store.path)

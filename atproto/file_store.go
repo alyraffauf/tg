@@ -8,10 +8,11 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/alyraffauf/tg/internal/fsutil"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/zalando/go-keyring"
+
+	"github.com/alyraffauf/tg/internal/fsutil"
 )
 
 var errCredentialsCorrupt = errors.New("corrupt credentials")

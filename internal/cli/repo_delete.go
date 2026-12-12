@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newRepoDeleteCommand(service *app.Service) *cobra.Command {
@@ -16,7 +18,7 @@ func newRepoDeleteCommand(service *app.Service) *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !confirm {
-				return fmt.Errorf("pass --yes to confirm deletion")
+				return errors.New("pass --yes to confirm deletion")
 			}
 			ctx := cmd.Context()
 			target, err := resolveTarget(ctx, args, service)
@@ -28,7 +30,7 @@ func newRepoDeleteCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(result *app.RepoDeleteResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Deleted repository %s\n", result.URI)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted repository %s\n", result.URI)
 			})
 		},
 	}

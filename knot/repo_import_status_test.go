@@ -16,10 +16,10 @@ func TestImportStatusContract(t *testing.T) {
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if r.Method != "GET" || r.URL.Path != "/xrpc/org.tangled.repo.getImportStatus" || r.URL.Query().Get("repo") != "did:plc:repo" {
+				if r.Method != http.MethodGet || r.URL.Path != "/xrpc/org.tangled.repo.getImportStatus" || r.URL.Query().Get("repo") != "did:plc:repo" {
 					t.Errorf("unexpected request %s", r.URL)
 				}
-				fmt.Fprintf(w, `{"status":%q,"reason":"missing LFS objects"}`, status)
+				_, _ = fmt.Fprintf(w, `{"status":%q,"reason":"missing LFS objects"}`, status)
 			}))
 			defer server.Close()
 			client := &Client{APIClient: &atclient.APIClient{Host: server.URL, Client: server.Client()}}

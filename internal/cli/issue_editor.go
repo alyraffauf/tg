@@ -60,7 +60,7 @@ func parseTitledDraft(document string) (string, string, error) {
 
 	titleLine, remainder, found := strings.Cut(document, "\n")
 	if !found {
-		return "", "", fmt.Errorf("title must be followed by an empty line")
+		return "", "", errors.New("title must be followed by an empty line")
 	}
 	blankLine, body, found := strings.Cut(remainder, "\n")
 	if !found {
@@ -68,11 +68,11 @@ func parseTitledDraft(document string) (string, string, error) {
 		body = ""
 	}
 	if blankLine != "" {
-		return "", "", fmt.Errorf("second line must be empty")
+		return "", "", errors.New("second line must be empty")
 	}
 	title := strings.TrimSpace(titleLine)
 	if title == "" {
-		return "", "", fmt.Errorf("title must not be empty")
+		return "", "", errors.New("title must not be empty")
 	}
 	return title, strings.Trim(body, "\n"), nil
 }

@@ -1,3 +1,4 @@
+// Package atproto handles ATProto identity resolution, session storage, and PDS record operations.
 package atproto
 
 import (
@@ -90,8 +91,8 @@ func (m *AuthManager) SelectAccount(selector string) (Account, error) {
 	account, err := m.store.SelectAccount(selector)
 	if err == nil {
 		if m.insecureStore != nil {
-			if err := m.insecureStore.setActive(false); err != nil {
-				return Account{}, err
+			if activeErr := m.insecureStore.setActive(false); activeErr != nil {
+				return Account{}, activeErr
 			}
 		}
 		m.selector = account.DID
@@ -102,8 +103,8 @@ func (m *AuthManager) SelectAccount(selector string) (Account, error) {
 		return Account{}, fileErr
 	}
 	if hasFileAccount && selectorMatches(selector, fileAccount) {
-		if err := m.insecureStore.setActive(true); err != nil {
-			return Account{}, err
+		if activeErr := m.insecureStore.setActive(true); activeErr != nil {
+			return Account{}, activeErr
 		}
 		m.selector = fileAccount.DID
 		return fileAccount, nil
@@ -201,14 +202,14 @@ func (m *AuthManager) LoginWithPassword(ctx context.Context, identifier, passwor
 	}
 	ctx, cancel := m.requestContext(ctx)
 	defer cancel()
-	savePasswordSession := func(data atclient.PasswordSessionData) error {
+	savePasswordSession := func(saveCtx context.Context, data atclient.PasswordSessionData) error {
 		if useInsecureFileStore {
 			return m.insecureStore.SavePasswordSession(identifier, data)
 		}
-		return m.store.SavePasswordSession(context.Background(), data)
+		return m.store.SavePasswordSession(saveCtx, data)
 	}
-	persist := func(_ context.Context, data atclient.PasswordSessionData) {
-		_ = savePasswordSession(data)
+	persist := func(saveCtx context.Context, data atclient.PasswordSessionData) {
+		_ = savePasswordSession(saveCtx, data)
 	}
 	dir := identity.DefaultDirectory()
 	if m.app != nil && m.app.Dir != nil {
@@ -224,17 +225,17 @@ func (m *AuthManager) LoginWithPassword(ctx context.Context, identifier, passwor
 	}
 	client.Client = m.client
 	if useInsecureFileStore {
-		if err := savePasswordSession(passwordAuth.Session); err != nil {
+		if err = savePasswordSession(ctx, passwordAuth.Session); err != nil {
 			return err
 		}
-		_, err := m.SelectAccount(passwordAuth.Session.AccountDID.String())
+		_, err = m.SelectAccount(passwordAuth.Session.AccountDID.String())
 		return err
 	}
-	if err := savePasswordSession(passwordAuth.Session); err != nil {
+	if err = savePasswordSession(ctx, passwordAuth.Session); err != nil {
 		return err
 	}
 	did := passwordAuth.Session.AccountDID.String()
-	if err := m.store.SetAccountHandle(did, identifier); err != nil {
+	if err = m.store.SetAccountHandle(did, identifier); err != nil {
 		return err
 	}
 	_, err = m.SelectAccount(did)
@@ -277,20 +278,20 @@ func (m *AuthManager) FinishLogin(ctx context.Context, query url.Values) error {
 	}
 	m.pendingIdentifier = ""
 	did := session.AccountDID.String()
-	if err := validateOAuthScopes(ctx, Account{DID: did, Handle: handle}, session.Scopes, m.app.Store); err != nil {
+	if err = validateOAuthScopes(ctx, Account{DID: did, Handle: handle}, session.Scopes, m.app.Store); err != nil {
 		return err
 	}
 	if m.app.Store == m.insecureStore {
-		if err := m.insecureStore.finishOAuthLogin(handle, m.app.Config.CallbackURL, m.app.Config.ClientID); err != nil {
+		if err = m.insecureStore.finishOAuthLogin(handle, m.app.Config.CallbackURL, m.app.Config.ClientID); err != nil {
 			return err
 		}
 		m.selector = did
 		return nil
 	}
-	if err := m.store.SetAccountHandle(did, handle); err != nil {
+	if err = m.store.SetAccountHandle(did, handle); err != nil {
 		return err
 	}
-	if err := m.store.SetAccountOAuthClient(did, m.app.Config.CallbackURL, m.app.Config.ClientID); err != nil {
+	if err = m.store.SetAccountOAuthClient(did, m.app.Config.CallbackURL, m.app.Config.ClientID); err != nil {
 		return err
 	}
 	_, err = m.SelectAccount(did)
@@ -321,9 +322,9 @@ func (m *AuthManager) CurrentDID(ctx context.Context) (syntax.DID, error) {
 		return did, nil
 	}
 	if account.Method == AuthMethodOAuth {
-		session, err := m.resumeOAuthSession(ctx, account, source)
-		if err != nil {
-			return "", err
+		session, resumeErr := m.resumeOAuthSession(ctx, account, source)
+		if resumeErr != nil {
+			return "", resumeErr
 		}
 		return session.Data.AccountDID, nil
 	}
@@ -404,12 +405,12 @@ func (m *AuthManager) APIClient(ctx context.Context) (*atclient.APIClient, synta
 		return nil, "", err
 	}
 	if source == sessionSourceInsecureFile && account.Method == AuthMethodPassword {
-		session, _, err := m.insecureStore.GetPasswordSession()
-		if err != nil {
-			if errors.Is(err, keyring.ErrNotFound) {
+		session, _, sessErr := m.insecureStore.GetPasswordSession()
+		if sessErr != nil {
+			if errors.Is(sessErr, keyring.ErrNotFound) {
 				return nil, "", ErrNotAuthenticated
 			}
-			return nil, "", err
+			return nil, "", sessErr
 		}
 		persist := func(_ context.Context, data atclient.PasswordSessionData) {
 			_ = m.insecureStore.SavePasswordSession(account.Handle, data)
@@ -423,9 +424,9 @@ func (m *AuthManager) APIClient(ctx context.Context) (*atclient.APIClient, synta
 		return nil, "", err
 	}
 	if account.Method == AuthMethodOAuth {
-		session, err := m.resumeOAuthSession(ctx, account, source)
-		if err != nil {
-			return nil, "", err
+		session, resumeErr := m.resumeOAuthSession(ctx, account, source)
+		if resumeErr != nil {
+			return nil, "", resumeErr
 		}
 		return session.APIClient(), session.Data.AccountDID, nil
 	}
@@ -436,8 +437,8 @@ func (m *AuthManager) APIClient(ctx context.Context) (*atclient.APIClient, synta
 		}
 		return nil, "", err
 	}
-	persist := func(_ context.Context, data atclient.PasswordSessionData) {
-		_ = m.store.SavePasswordSession(context.Background(), data)
+	persist := func(saveCtx context.Context, data atclient.PasswordSessionData) {
+		_ = m.store.SavePasswordSession(saveCtx, data)
 	}
 	client := atclient.ResumePasswordSession(*passwordSession, persist)
 	client.Client = m.client
@@ -459,7 +460,7 @@ func (m *AuthManager) restoreOAuthClient(account Account) error {
 	if m.app.Config.CallbackURL != "" && m.app.Config.ClientID != "" {
 		return nil
 	}
-	return fmt.Errorf("OAuth session is missing the login client identity; run \"tg auth login\" once to persist it")
+	return errors.New("OAuth session is missing the login client identity; run \"tg auth login\" once to persist it")
 }
 
 func (m *AuthManager) resumeOAuthSession(ctx context.Context, account Account, source sessionSource) (*oauth.ClientSession, error) {

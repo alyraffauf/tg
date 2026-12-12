@@ -8,7 +8,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
-const SERVICE_AUTH_TTL = 60 * time.Second
+const ServiceAuthTTL = 60 * time.Second
 
 // GetServiceAuth mints a short-lived service-auth JWT scoped to one lexicon
 // method on one audience (e.g. a knot's did:web). Present it to that audience
@@ -19,7 +19,7 @@ func (a *ATProto) GetServiceAuth(ctx context.Context, audience, lexiconMethod st
 	}
 	params := map[string]any{
 		"aud": audience,
-		"exp": time.Now().Add(SERVICE_AUTH_TTL).Unix(),
+		"exp": time.Now().Add(ServiceAuthTTL).Unix(),
 		"lxm": lexiconMethod,
 	}
 	if err := a.Client.Get(ctx, syntax.NSID("com.atproto.server.getServiceAuth"), params, &out); err != nil {

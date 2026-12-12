@@ -3,8 +3,9 @@ package cli
 import (
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newAttestationsCommand(service *app.Service) *cobra.Command {
@@ -16,7 +17,7 @@ func newAttestationsCommand(service *app.Service) *cobra.Command {
 		}
 		return output(cmd, result, func(result *app.AttestationListResult) {
 			for _, item := range result.Items {
-				fmt.Fprintln(cmd.OutOrStdout(), item.Subject.URI)
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), item.Subject.URI)
 			}
 		})
 	}})
@@ -26,7 +27,7 @@ func newAttestationsCommand(service *app.Service) *cobra.Command {
 			return err
 		}
 		return output(cmd, result, func(result *app.AttestationRetryResult) {
-			fmt.Fprintf(cmd.OutOrStdout(), "Attested %d changes; %d pending\n", result.Retried, result.Pending)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Attested %d changes; %d pending\n", result.Retried, result.Pending)
 		})
 	}})
 	return parent

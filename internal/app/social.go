@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+
+	"github.com/bluesky-social/indigo/atproto/atclient"
+	"github.com/bluesky-social/indigo/atproto/syntax"
 
 	"github.com/alyraffauf/tg/internal/tangledlex"
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
-	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 func (s *Service) requireNativeDescription(ctx context.Context, repo *tangled.Repo) (*knot.Description, error) {
@@ -20,7 +22,7 @@ func (s *Service) requireNativeDescription(ctx context.Context, repo *tangled.Re
 		return nil, err
 	}
 	if !description.HasCapability(knot.CapabilitySocialWrites) {
-		return nil, fmt.Errorf("this operation requires a knot with social writes")
+		return nil, errors.New("this operation requires a knot with social writes")
 	}
 	return description, nil
 }
@@ -29,6 +31,7 @@ func (s *Service) requireNative(ctx context.Context, repo *tangled.Repo) error {
 	_, err := s.requireNativeDescription(ctx, repo)
 	return err
 }
+
 func (s *Service) socialProcedure(ctx context.Context, repo *tangled.Repo, method string, input map[string]any) (*knot.Receipt, []string, error) {
 	// Provisioning can edit policy before publishing a declaration. Resolved
 	// existing repositories always have a declaration URI and must verify it.
@@ -50,35 +53,44 @@ func (s *Service) socialProcedure(ctx context.Context, repo *tangled.Repo, metho
 	if err != nil {
 		return nil, nil, err
 	}
-	token, err := pds.GetServiceAuth(ctx, stringValue(repo.Value.RepoDid), method)
+	repoDID := stringValue(repo.Value.RepoDid)
+	token, err := pds.GetServiceAuth(ctx, repoDID, method)
 	if err != nil {
 		return nil, nil, fmt.Errorf("authorize %s; renew OAuth grants with tg auth login if needed: %w", method, err)
 	}
-	input["repo"] = stringValue(repo.Value.RepoDid)
+	input["repo"] = repoDID
 	var receipt knot.Receipt
-	if err := s.knot.New(repo.Value.Knot, token).Procedure(ctx, method, input, &receipt); err != nil {
+	if err = s.knot.New(repo.Value.Knot, token).Procedure(ctx, method, input, &receipt); err != nil {
 		return nil, nil, err
 	}
+	if err = validateSocialReceipt(method, repoDID, input, receipt); err != nil {
+		return nil, nil, err
+	}
+	warnings := s.finishWrite(ctx, pds, actor, repo.IsPrivate(), receipt)
+	return &receipt, warnings, nil
+}
+
+func validateSocialReceipt(method, repoDID string, input map[string]any, receipt knot.Receipt) error {
 	if receipt.URI == "" || receipt.CID == "" {
-		return nil, nil, fmt.Errorf("knot accepted %s but omitted its record receipt; inspect the repository before retrying", method)
+		return fmt.Errorf("knot accepted %s but omitted its record receipt; inspect the repository before retrying", method)
 	}
 	uri, err := syntax.ParseATURI(receipt.URI)
 	collection, _ := input["collection"].(string)
 	if method == "org.tangled.review.submitPatch" {
 		collection = "org.tangled.review.patch"
 	}
-	if err != nil || uri.Authority().String() != stringValue(repo.Value.RepoDid) || uri.Collection().String() != collection {
-		return nil, nil, fmt.Errorf("knot accepted %s but returned an inconsistent receipt; inspect before retrying", method)
+	if err != nil || uri.Authority().String() != repoDID || uri.Collection().String() != collection {
+		return fmt.Errorf("knot accepted %s but returned an inconsistent receipt; inspect before retrying", method)
 	}
 	if key, ok := input["rkey"].(string); ok && uri.RecordKey().String() != key {
-		return nil, nil, fmt.Errorf("knot accepted %s but returned a different record key; inspect before retrying", method)
+		return fmt.Errorf("knot accepted %s but returned a different record key; inspect before retrying", method)
 	}
-	if _, err := syntax.ParseCID(receipt.CID); err != nil {
-		return nil, nil, fmt.Errorf("knot accepted %s but returned an invalid CID; inspect before retrying", method)
+	if _, err = syntax.ParseCID(receipt.CID); err != nil {
+		return fmt.Errorf("knot accepted %s but returned an invalid CID; inspect before retrying", method)
 	}
-	warnings := s.finishWrite(ctx, pds, actor, repo.IsPrivate(), receipt)
-	return &receipt, warnings, nil
+	return nil
 }
+
 func (s *Service) finishWrite(ctx context.Context, pds pdsClient, actor string, private bool, receipt knot.Receipt) []string {
 	// The mutation has succeeded. Bound follow-up work so callers receive its
 	// receipt even when the PDS or indexer is unavailable.
@@ -105,15 +117,46 @@ type ticketEditInput struct {
 	Pull        bool
 }
 
+func (input ticketEditInput) hasFieldEdits() bool {
+	return input.Title != nil || input.Body != nil || input.State != ""
+}
+
 func (s *Service) editTicket(ctx context.Context, input ticketEditInput) (*UpdatedRecordResult, error) {
-	t, rkey, title, body, state := input.Target, input.Rkey, input.Title, input.Body, input.State
-	if title == nil && body == nil && state == "" && input.Labels.isEmpty() {
-		return nil, fmt.Errorf("nothing to edit")
+	if !input.hasFieldEdits() && input.Labels.isEmpty() {
+		return nil, errors.New("nothing to edit")
 	}
 	if err := checkLabelEditConflicts(input.Labels); err != nil {
 		return nil, err
 	}
-	repo, err := s.resolveRepo(ctx, t)
+	repo, err := s.resolveNativeSocialRepo(ctx, input.Target)
+	if err != nil {
+		return nil, err
+	}
+	record, swapCID, err := s.loadEditableTicketRecord(ctx, repo, input)
+	if err != nil {
+		return nil, err
+	}
+	if err = applyTicketFieldEdits(record, input); err != nil {
+		return nil, err
+	}
+	labelWarnings, unchanged, err := s.applyOptionalTicketLabels(ctx, stringValue(repo.Value.RepoDid), record, input)
+	if err != nil {
+		return nil, err
+	}
+	if unchanged {
+		uri := "at://" + stringValue(repo.Value.RepoDid) + "/" + tangled.IssueCollection + "/" + input.Rkey
+		return &UpdatedRecordResult{Rkey: input.Rkey, URI: uri, CID: swapCID, Warnings: labelWarnings}, nil
+	}
+	normalizeTicketLabelTokens(record)
+	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.putRecord", map[string]any{"collection": tangled.IssueCollection, "rkey": input.Rkey, "swapRecord": swapCID, "record": record})
+	if err != nil {
+		return nil, err
+	}
+	return &UpdatedRecordResult{Rkey: input.Rkey, URI: receipt.URI, CID: receipt.CID, Warnings: append(labelWarnings, warnings...)}, nil
+}
+
+func (s *Service) resolveNativeSocialRepo(ctx context.Context, target Target) (*tangled.Repo, error) {
+	repo, err := s.resolveRepo(ctx, target)
 	if err != nil {
 		return nil, err
 	}
@@ -122,55 +165,74 @@ func (s *Service) editTicket(ctx context.Context, input ticketEditInput) (*Updat
 		return nil, err
 	}
 	if !native {
-		return nil, fmt.Errorf("this operation requires a knot with social writes; legacy PDS ingestion is not verified")
+		return nil, errors.New("this operation requires a knot with social writes; legacy PDS ingestion is not verified")
 	}
-	reader, err := s.knotReader(ctx, repo, "com.atproto.repo.getRecord")
-	if err != nil {
-		return nil, err
+	return repo, nil
+}
+
+func (s *Service) applyOptionalTicketLabels(ctx context.Context, repoDID string, record map[string]any, input ticketEditInput) ([]string, bool, error) {
+	if input.Labels.isEmpty() {
+		return nil, false, nil
 	}
-	found, err := reader.GetRecord(ctx, stringValue(repo.Value.RepoDid), tangled.IssueCollection, rkey)
+	labelsChanged, warnings, err := s.editTicketLabels(ctx, repoDID, record, input.Labels)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	return warnings, !labelsChanged && !input.hasFieldEdits(), nil
+}
+
+func (s *Service) loadEditableTicketRecord(ctx context.Context, repo *tangled.Repo, input ticketEditInput) (map[string]any, string, error) {
+	reader, err := s.knotReader(ctx, repo)
+	if err != nil {
+		return nil, "", err
+	}
+	found, err := reader.GetRecord(ctx, stringValue(repo.Value.RepoDid), tangled.IssueCollection, input.Rkey)
+	if err != nil {
+		return nil, "", err
 	}
 	if found.CID == nil {
-		return nil, fmt.Errorf("knot response omitted record CID")
+		return nil, "", errors.New("knot response omitted record CID")
 	}
-	if input.ExpectedCID != "" && found.CID.String() != input.ExpectedCID {
-		return nil, fmt.Errorf("ticket changed since the expected CID; read it before retrying")
+	swapCID := found.CID.String()
+	if input.ExpectedCID != "" && swapCID != input.ExpectedCID {
+		return nil, "", errors.New("ticket changed since the expected CID; read it before retrying")
 	}
 	data, err := json.Marshal(found.Value)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var record map[string]any
-	if err := json.Unmarshal(data, &record); err != nil {
-		return nil, err
+	if err = json.Unmarshal(data, &record); err != nil {
+		return nil, "", err
 	}
 	if record["$type"] != tangled.IssueCollection {
-		return nil, fmt.Errorf("record is not a ticket")
+		return nil, "", errors.New("record is not a ticket")
 	}
 	targetBranch, _ := record["targetBranch"].(string)
 	if (targetBranch != "") != input.Pull {
-		return nil, fmt.Errorf("ticket is not the requested resource kind")
+		return nil, "", errors.New("ticket is not the requested resource kind")
 	}
-	if input.Pull && state != "" {
+	return record, swapCID, nil
+}
+
+func applyTicketFieldEdits(record map[string]any, input ticketEditInput) error {
+	if input.Pull && input.State != "" {
 		currentState, _ := record["state"].(string)
-		if err := checkPullTransition(currentState, state); err != nil {
-			return nil, err
+		if err := checkPullTransition(currentState, input.State); err != nil {
+			return err
 		}
 	}
 	if legacyTitle, ok := record["title"].(string); ok {
 		record["title"] = tangled.Markdown{Type: "org.tangled.markup.markdown#inline", Text: legacyTitle}
 	}
-
-	if title != nil {
-		if strings.TrimSpace(*title) == "" {
-			return nil, fmt.Errorf("title must not be empty")
+	if input.Title != nil {
+		if strings.TrimSpace(*input.Title) == "" {
+			return errors.New("title must not be empty")
 		}
-		record["title"] = tangled.Markdown{Type: "org.tangled.markup.markdown#inline", Text: *title}
+		record["title"] = tangled.Markdown{Type: "org.tangled.markup.markdown#inline", Text: *input.Title}
 	}
-	if body != nil {
-		if strings.TrimSpace(*body) == "" {
+	if input.Body != nil {
+		if strings.TrimSpace(*input.Body) == "" {
 			delete(record, "body")
 		} else {
 			old, _ := record["body"].(map[string]any)
@@ -178,31 +240,14 @@ func (s *Service) editTicket(ctx context.Context, input ticketEditInput) (*Updat
 				old = map[string]any{}
 			}
 			old["$type"] = "org.tangled.markup.markdown"
-			old["text"] = *body
+			old["text"] = *input.Body
 			record["body"] = old
 		}
 	}
-	if state != "" {
-		record["state"] = state
+	if input.State != "" {
+		record["state"] = input.State
 	}
-	var labelWarnings []string
-	if !input.Labels.isEmpty() {
-		labelsChanged, warnings, err := s.editTicketLabels(ctx, stringValue(repo.Value.RepoDid), record, input.Labels)
-		if err != nil {
-			return nil, err
-		}
-		labelWarnings = warnings
-		if !labelsChanged && title == nil && body == nil && state == "" {
-			uri := "at://" + stringValue(repo.Value.RepoDid) + "/" + tangled.IssueCollection + "/" + rkey
-			return &UpdatedRecordResult{Rkey: rkey, URI: uri, CID: found.CID.String(), Warnings: labelWarnings}, nil
-		}
-	}
-	normalizeTicketLabelTokens(record)
-	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.putRecord", map[string]any{"collection": tangled.IssueCollection, "rkey": rkey, "swapRecord": found.CID.String(), "record": record})
-	if err != nil {
-		return nil, err
-	}
-	return &UpdatedRecordResult{Rkey: rkey, URI: receipt.URI, CID: receipt.CID, Warnings: append(labelWarnings, warnings...)}, nil
+	return nil
 }
 
 // editTicketLabels resolves label names against the repository's definitions
@@ -238,6 +283,7 @@ func ticketRecord(title, body, target string) tangled.Ticket {
 	}
 	return record
 }
+
 func (s *Service) eraseSocial(ctx context.Context, repo *tangled.Repo, receipt knot.Receipt) error {
 	pds, _, err := s.authenticatedPDS(ctx)
 	if err != nil {
@@ -253,7 +299,7 @@ func (s *Service) eraseSocial(ctx context.Context, repo *tangled.Repo, receipt k
 
 func isDefiniteRejection(err error) bool {
 	var e *atclient.APIError
-	return errors.As(err, &e) && e.StatusCode >= 400 && e.StatusCode < 500 && e.StatusCode != 408 && e.StatusCode != 429
+	return errors.As(err, &e) && e.StatusCode >= 400 && e.StatusCode < 500 && e.StatusCode != http.StatusRequestTimeout && e.StatusCode != http.StatusTooManyRequests
 }
 
 func firstCID(values []string) string {

@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newRepoCreateCommand(createRepo func(context.Context, app.CreateRepoInput) (*app.RepoCreateResult, error), defaultKnot, defaultSSHPort, defaultProtocol string) *cobra.Command {
@@ -73,24 +74,24 @@ func parseRepoCreateSSHPort(sshPort, knotHost, cloneProtocol string, clone bool,
 func renderRepoCreate(cmd *cobra.Command, repo *app.RepoCreateResult) {
 	if !repo.Declared && repo.RepoDID != "" {
 		if repo.Private {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Could not confirm setup for private repository %s/%s. Check repository DID %s before retrying.\n", repo.Handle, repo.Name, repo.RepoDID)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Could not confirm setup for private repository %s/%s. Check repository DID %s before retrying.\n", repo.Handle, repo.Name, repo.RepoDID)
 		} else {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Repository %s has no confirmed owner declaration; inspect it before retrying\n", repo.RepoDID)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Repository %s has no confirmed owner declaration; inspect it before retrying\n", repo.RepoDID)
 		}
 		return
 	}
 	if repo.Private {
-		fmt.Fprintf(cmd.OutOrStdout(), "Created private repository %s/%s\n", repo.Handle, repo.Name)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created private repository %s/%s\n", repo.Handle, repo.Name)
 	} else {
-		fmt.Fprintf(cmd.OutOrStdout(), "Created repository %s/%s\n", repo.Handle, repo.Name)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created repository %s/%s\n", repo.Handle, repo.Name)
 	}
 	if repo.Cloned {
-		fmt.Fprintf(cmd.OutOrStdout(), "Cloned into %s\n", repo.Name)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Cloned into %s\n", repo.Name)
 	}
 	if repo.Pushed {
-		fmt.Fprintf(cmd.OutOrStdout(), "Pushed to %s\n", repo.Name)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pushed to %s\n", repo.Name)
 	}
 	if repo.DefaultBranch != "" {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Set default branch to %s\n", repo.DefaultBranch)
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Set default branch to %s\n", repo.DefaultBranch)
 	}
 }

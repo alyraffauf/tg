@@ -5,8 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/alyraffauf/tg/atproto"
 	"github.com/bluesky-social/indigo/atproto/atclient"
+
+	"github.com/alyraffauf/tg/atproto"
 )
 
 // AccessToken returns the current session's access token, whether OAuth or
@@ -16,7 +17,7 @@ func (s *Service) AccessToken(ctx context.Context) (string, error) {
 	if err == nil {
 		token, _ := session.GetHostAccessData()
 		if token == "" {
-			return "", fmt.Errorf("current session has no access token")
+			return "", errors.New("current session has no access token")
 		}
 		return token, nil
 	}
@@ -26,17 +27,17 @@ func (s *Service) AccessToken(ctx context.Context) (string, error) {
 	client, _, err := s.auth.APIClient(ctx)
 	if err != nil {
 		if errors.Is(err, atproto.ErrNotAuthenticated) {
-			return "", fmt.Errorf("not logged in; run \"tg auth login\" first")
+			return "", errors.New("not logged in; run \"tg auth login\" first")
 		}
 		return "", fmt.Errorf("resume auth session: %w", err)
 	}
 	passwordAuth, ok := client.Auth.(*atclient.PasswordAuth)
 	if !ok {
-		return "", fmt.Errorf("not logged in; run \"tg auth login\" first")
+		return "", errors.New("not logged in; run \"tg auth login\" first")
 	}
 	token, _ := passwordAuth.GetTokens()
 	if token == "" {
-		return "", fmt.Errorf("current session has no access token")
+		return "", errors.New("current session has no access token")
 	}
 	return token, nil
 }

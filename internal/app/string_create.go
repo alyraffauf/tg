@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/bluesky-social/indigo/atproto/syntax"
 
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 type CreateStringInput struct {
@@ -27,10 +29,10 @@ type stringRecord struct {
 
 func (s *Service) CreateString(ctx context.Context, in CreateStringInput) (*CreatedRecordResult, error) {
 	if in.Filename == "" {
-		return nil, fmt.Errorf("filename is required")
+		return nil, errors.New("filename is required")
 	}
 	if len(in.Contents) > 1_000_000 {
-		return nil, fmt.Errorf("string contents exceed 1,000,000 bytes")
+		return nil, errors.New("string contents exceed 1,000,000 bytes")
 	}
 	pds, actor, err := s.authenticatedPDS(ctx)
 	if err != nil {

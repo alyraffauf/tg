@@ -2,6 +2,7 @@ package gitutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -41,10 +42,6 @@ func (c *Client) CloneRepo(ctx context.Context, params CloneRepoParams) error {
 	return c.run(ctx, "git", "clone", "--", remoteURL, params.RepoDir)
 }
 
-func CloneRepo(ctx context.Context, params CloneRepoParams) error {
-	return defaultClient.CloneRepo(ctx, params)
-}
-
 func cloneRemoteURL(params CloneRepoParams) (string, error) {
 	if params.RepoDID != "" {
 		return repositoryDIDRemoteURL(repositoryDIDRemote{
@@ -60,7 +57,7 @@ func cloneRemoteURL(params CloneRepoParams) (string, error) {
 		return knotRemoteURL(params.KnotHost, params.SSHPort, params.Handle+"/"+params.Repo, params.Direct), nil
 	case "https":
 		if params.KnotHost == "" {
-			return "", fmt.Errorf("HTTPS clone requires a Knot host")
+			return "", errors.New("HTTPS clone requires a Knot host")
 		}
 		return "https://" + params.KnotHost + "/" + params.Handle + "/" + params.Repo + ".git", nil
 	default:

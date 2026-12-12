@@ -106,11 +106,11 @@ func TestInsecureOAuthLoginResumeRefreshAndLogoutWithoutKeyring(t *testing.T) {
 	if !strings.HasPrefix(loginURL, "https://auth.example/authorize?") || state == "" {
 		t.Fatal("missing authorization URL or state")
 	}
-	if err := manager.FinishLogin(ctx, url.Values{"state": {state}, "iss": {"https://auth.example"}, "code": {"approved"}}); err != nil {
+	if err = manager.FinishLogin(ctx, url.Values{"state": {state}, "iss": {"https://auth.example"}, "code": {"approved"}}); err != nil {
 		t.Fatal(err)
 	}
 	manager.CancelLogin()
-	if _, err := manager.insecureStore.GetAuthRequestInfo(ctx, state); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err = manager.insecureStore.GetAuthRequestInfo(ctx, state); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatalf("pending request was not removed: %v", err)
 	}
 	file, err := os.Stat(manager.insecureStore.path)
@@ -129,7 +129,7 @@ func TestInsecureOAuthLoginResumeRefreshAndLogoutWithoutKeyring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := session.RefreshTokens(ctx); err != nil {
+	if _, err = session.RefreshTokens(ctx); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := restored.insecureStore.GetSession(ctx, did, "")

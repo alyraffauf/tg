@@ -22,7 +22,7 @@ func TestCreateRepoPrivateAndExternalSource(t *testing.T) {
 			t.Error(err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"did":"did:plc:privrepo"}`)
+		_, _ = fmt.Fprint(w, `{"did":"did:plc:privrepo"}`)
 	}))
 	defer server.Close()
 
@@ -36,7 +36,7 @@ func TestCreateRepoPrivateAndExternalSource(t *testing.T) {
 	if err != nil || did != "did:plc:privrepo" {
 		t.Fatalf("CreateRepo() = %q, %v", did, err)
 	}
-	if gotBody["private"] != true {
+	if private, ok := gotBody["private"].(bool); !ok || !private {
 		t.Fatalf("private = %#v, want true", gotBody["private"])
 	}
 	src, _ := gotBody["source"].(map[string]any)
@@ -58,14 +58,14 @@ func TestSpaceLeaseListAndMintLink(t *testing.T) {
 			if body["repo"] != "did:plc:priv" {
 				t.Errorf("repo = %#v", body["repo"])
 			}
-			fmt.Fprint(w, `{"leases":[{"indexer":"did:web:api.tangled.org","expiresAt":"2026-12-10T00:00:00Z","leaseSeconds":86400}]}`)
+			_, _ = fmt.Fprint(w, `{"leases":[{"indexer":"did:web:api.tangled.org","expiresAt":"2026-12-10T00:00:00Z","leaseSeconds":86400}]}`)
 		case "/xrpc/org.tangled.repo.mintLink":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if body["repo"] != "did:plc:priv" || body["method"] != "org.tangled.git.uploadPack" {
 				t.Errorf("mintLink body = %#v", body)
 			}
-			fmt.Fprint(w, `{"url":"https://tok@knot.example/did:plc:priv","expiresAt":"2026-12-03T19:05:00Z"}`)
+			_, _ = fmt.Fprint(w, `{"url":"https://tok@knot.example/did:plc:priv","expiresAt":"2026-12-03T19:05:00Z"}`)
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -93,5 +93,12 @@ func TestDescriptionHasCapability(t *testing.T) {
 	desc := &Description{Capabilities: []string{CapabilitySocialWrites, CapabilityPrivateRepos}}
 	if !desc.HasCapability(CapabilityPrivateRepos) || desc.HasCapability("nonexistent") {
 		t.Fatalf("HasCapability mismatch for %+v", desc.Capabilities)
+	}
+}
+
+func TestNewConfiguresDefaultHTTPClient(t *testing.T) {
+	client := New("knot.example", "token")
+	if client.Host != "https://knot.example" || client.Client != http.DefaultClient {
+		t.Fatalf("New() = %+v", client)
 	}
 }

@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 type listFlags struct {
@@ -30,7 +32,7 @@ func (flags *listFlags) add(command *cobra.Command, states string) {
 	})
 }
 
-func (flags listFlags) parsedColumns(command *cobra.Command) ([]listColumn, error) {
+func (flags *listFlags) parsedColumns(command *cobra.Command) ([]listColumn, error) {
 	if !command.Flags().Changed("columns") {
 		return nil, nil
 	}
@@ -40,9 +42,9 @@ func (flags listFlags) parsedColumns(command *cobra.Command) ([]listColumn, erro
 	return parseListColumns(flags.columns)
 }
 
-func (flags listFlags) options(command *cobra.Command) (app.ListOptions, error) {
+func (flags *listFlags) options(command *cobra.Command) (app.ListOptions, error) {
 	if command.Flags().Changed("limit") && flags.limit <= 0 {
-		return app.ListOptions{}, fmt.Errorf("list limit must be positive")
+		return app.ListOptions{}, errors.New("list limit must be positive")
 	}
 	return app.ListOptions{
 		Labels: flags.labels,

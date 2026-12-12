@@ -2,7 +2,7 @@ package knot
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
@@ -42,7 +42,7 @@ func (c *Client) MintLink(ctx context.Context, repoDID, method string, params ma
 		return nil, err
 	}
 	if out.URL == "" {
-		return nil, fmt.Errorf("knot returned an empty link URL")
+		return nil, errors.New("knot returned an empty link URL")
 	}
 	return &out, nil
 }

@@ -5,8 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 type pullCommentService interface {
@@ -31,7 +32,7 @@ func newPRCommentCommand(service pullCommentService) *cobra.Command {
 			draft := commentDraft{}
 			openEditor := !cmd.Flags().Changed("body") && !cmd.Flags().Changed("body-file")
 			if !openEditor && body == "" {
-				return fmt.Errorf("provide --body or --body-file")
+				return errors.New("provide --body or --body-file")
 			}
 			target, err := resolveTargetFlag(ctx, repository, service)
 			if err != nil {
@@ -40,7 +41,7 @@ func newPRCommentCommand(service pullCommentService) *cobra.Command {
 			if openEditor {
 				draft, err = editCommentDraft(ctx, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 				if errors.Is(err, errCommentCreationCanceled) {
-					fmt.Fprintln(cmd.ErrOrStderr(), "Comment creation canceled.")
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Comment creation canceled.")
 					return nil
 				}
 				if err != nil {
@@ -56,7 +57,7 @@ func newPRCommentCommand(service pullCommentService) *cobra.Command {
 				removeCommentDraft(draft.Path, cmd.ErrOrStderr())
 			}
 			return output(cmd, result, func(result *app.CreatedRecordResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Added comment %s\n", result.URI)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Added comment %s\n", result.URI)
 			})
 		},
 	}

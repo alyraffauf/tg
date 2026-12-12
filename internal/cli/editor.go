@@ -25,12 +25,12 @@ func editDraft(ctx context.Context, kind, pattern, template string, input io.Rea
 		return editedDraft{}, fmt.Errorf("create %s draft: %w", kind, err)
 	}
 	path := file.Name()
-	if _, err := file.WriteString(template); err != nil {
+	if _, err = file.WriteString(template); err != nil {
 		_ = file.Close()
 		_ = os.Remove(path)
 		return editedDraft{}, fmt.Errorf("write %s draft: %w", kind, err)
 	}
-	if err := file.Close(); err != nil {
+	if err = file.Close(); err != nil {
 		_ = os.Remove(path)
 		return editedDraft{}, fmt.Errorf("close %s draft: %w", kind, err)
 	}
@@ -43,7 +43,7 @@ func editDraft(ctx context.Context, kind, pattern, template string, input io.Rea
 	command.Stdin = input
 	command.Stdout = output
 	command.Stderr = errorOutput
-	if err := command.Run(); err != nil {
+	if err = command.Run(); err != nil {
 		return editedDraft{}, fmt.Errorf("run %s editor: %w; draft saved to %s", kind, err, path)
 	}
 
@@ -55,11 +55,12 @@ func editDraft(ctx context.Context, kind, pattern, template string, input io.Rea
 }
 
 func readDraftContents(path, kind string, sizeMax int64) (string, error) {
+	//nolint:gosec // reads temporary draft file created by tg for $EDITOR
 	file, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("read %s draft: %w; draft saved to %s", kind, err, path)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	contents, err := io.ReadAll(io.LimitReader(file, sizeMax+1))
 	if err != nil {
@@ -73,6 +74,6 @@ func readDraftContents(path, kind string, sizeMax int64) (string, error) {
 
 func removeDraft(path, kind string, errorOutput io.Writer) {
 	if err := os.Remove(path); err != nil {
-		fmt.Fprintf(errorOutput, "warning: remove %s draft %s: %v\n", kind, path, err)
+		_, _ = fmt.Fprintf(errorOutput, "warning: remove %s draft %s: %v\n", kind, path, err)
 	}
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,12 +13,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/alyraffauf/tg/tangled"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+
+	"github.com/alyraffauf/tg/atproto"
+	"github.com/alyraffauf/tg/tangled"
 )
 
 const maxMarkdownImageBytes = 1_000_000
@@ -31,6 +34,7 @@ type markdownImage struct {
 // span also handles reference-style images without changing shared definitions.
 type imageLinkParser struct {
 	parser.InlineParser
+
 	images []markdownImage
 }
 
@@ -45,7 +49,9 @@ func (p *imageLinkParser) Parse(parent ast.Node, reader text.Reader, ctx parser.
 }
 
 func (p *imageLinkParser) CloseBlock(parent ast.Node, reader text.Reader, ctx parser.Context) {
-	p.InlineParser.(parser.CloseBlocker).CloseBlock(parent, reader, ctx)
+	if closer, ok := p.InlineParser.(parser.CloseBlocker); ok {
+		closer.CloseBlock(parent, reader, ctx)
+	}
 }
 
 func localMarkdownImages(body string) []markdownImage {
@@ -81,19 +87,20 @@ func readMarkdownImage(path string) (pendingMarkdownImage, error) {
 		return pendingMarkdownImage{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return pendingMarkdownImage{}, fmt.Errorf("not a regular file")
+		return pendingMarkdownImage{}, errors.New("not a regular file")
 	}
+	//nolint:gosec // path is a user-referenced local Markdown image path validated as a regular file.
 	file, err := os.Open(path)
 	if err != nil {
 		return pendingMarkdownImage{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err = file.Stat()
 	if err != nil {
 		return pendingMarkdownImage{}, err
 	}
 	if !info.Mode().IsRegular() {
-		return pendingMarkdownImage{}, fmt.Errorf("not a regular file")
+		return pendingMarkdownImage{}, errors.New("not a regular file")
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxMarkdownImageBytes+1))
 	if err != nil {
@@ -109,11 +116,17 @@ func readMarkdownImage(path string) (pendingMarkdownImage, error) {
 	return pendingMarkdownImage{data, mimeType}, nil
 }
 
+type stagedMarkdownImage struct {
+	offset   int64
+	size     int
+	mimeType string
+}
+
 func (s *Service) uploadMarkdownImages(ctx context.Context, repo *tangled.Repo, body *tangled.Markdown, imageDir string) (*tangled.Markdown, error) {
-	if body == nil {
-		return nil, nil
+	var images []markdownImage
+	if body != nil {
+		images = localMarkdownImages(body.Text)
 	}
-	images := localMarkdownImages(body.Text)
 	if len(images) == 0 {
 		return body, nil
 	}
@@ -123,21 +136,30 @@ func (s *Service) uploadMarkdownImages(ctx context.Context, repo *tangled.Repo, 
 	if err != nil {
 		return nil, fmt.Errorf("stage Markdown images: %w", err)
 	}
-	defer os.Remove(spool.Name())
-	defer spool.Close()
-	type stagedImage struct {
-		offset   int64
-		size     int
-		mimeType string
+	defer func() { _ = os.Remove(spool.Name()) }()
+	defer func() { _ = spool.Close() }()
+
+	pending, err := stageMarkdownImages(ctx, images, imageDir, spool)
+	if err != nil {
+		return nil, err
 	}
-	pending := map[string]stagedImage{}
+	client, owner, err := s.markdownImageUploadClient(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	return rewriteMarkdownWithUploads(ctx, client, owner, body, images, spool, pending)
+}
+
+func stageMarkdownImages(ctx context.Context, images []markdownImage, imageDir string, spool *os.File) (map[string]stagedMarkdownImage, error) {
+	pending := map[string]stagedMarkdownImage{}
 	var offset int64
 	for i := range images {
 		path := images[i].destination
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(imageDir, path)
 		}
-		path, err := filepath.Abs(path)
+		var err error
+		path, err = filepath.Abs(path)
 		if err != nil {
 			return nil, err
 		}
@@ -149,33 +171,48 @@ func (s *Service) uploadMarkdownImages(ctx context.Context, repo *tangled.Repo, 
 		if err != nil {
 			return nil, fmt.Errorf("read Markdown image %q: %w", path, err)
 		}
-		if err := ctx.Err(); err != nil {
+		if err = ctx.Err(); err != nil {
 			return nil, err
 		}
-		if _, err := spool.Write(image.data); err != nil {
+		if _, err = spool.Write(image.data); err != nil {
 			return nil, fmt.Errorf("stage Markdown image %q: %w", path, err)
 		}
-		pending[path] = stagedImage{offset, len(image.data), image.mimeType}
+		pending[path] = stagedMarkdownImage{offset, len(image.data), image.mimeType}
 		offset += int64(len(image.data))
 	}
+	return pending, nil
+}
+
+func (s *Service) markdownImageUploadClient(ctx context.Context, repo *tangled.Repo) (knotClient, string, error) {
 	if repo.DeclarationURI != "" {
 		if err := s.verifyRepositoryClaim(ctx, repo); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	if err := s.requireNative(ctx, repo); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	pds, _, err := s.authenticatedPDS(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	owner := stringValue(repo.Value.RepoDid)
 	token, err := pds.GetServiceAuth(ctx, owner, "com.atproto.repo.uploadBlob")
 	if err != nil {
-		return nil, fmt.Errorf("authorize image upload: %w", err)
+		return nil, "", fmt.Errorf("authorize image upload: %w", err)
 	}
-	client := s.knot.New(repo.Value.Knot, token)
+	return s.knot.New(repo.Value.Knot, token), owner, nil
+}
+
+func rewriteMarkdownWithUploads(
+	ctx context.Context,
+	client knotClient,
+	owner string,
+	body *tangled.Markdown,
+	images []markdownImage,
+	spool *os.File,
+	pending map[string]stagedMarkdownImage,
+) (*tangled.Markdown, error) {
 	result := *body
 	urls := map[string]string{}
 	var rewritten strings.Builder
@@ -183,35 +220,12 @@ func (s *Service) uploadMarkdownImages(ctx context.Context, repo *tangled.Repo, 
 	for _, image := range images {
 		destination, exists := urls[image.destination]
 		if !exists {
-			file := pending[image.destination]
-			data := make([]byte, file.size)
-			if _, err := spool.ReadAt(data, file.offset); err != nil {
-				return nil, fmt.Errorf("read staged Markdown image: %w", err)
-			}
-			blob, err := client.UploadBlob(ctx, data, file.mimeType)
-			if err != nil {
-				return nil, fmt.Errorf("upload Markdown image %q: %w", image.destination, err)
-			}
-			if blob == nil {
-				return nil, fmt.Errorf("image upload omitted blob")
-			}
-			raw, err := json.Marshal(blob.Ref)
+			var blob *atproto.Blob
+			var err error
+			destination, blob, err = uploadStagedMarkdownImage(ctx, client, owner, spool, pending[image.destination], image.destination)
 			if err != nil {
 				return nil, err
 			}
-			var ref struct {
-				Link string `json:"$link"`
-			}
-			if err := json.Unmarshal(raw, &ref); err != nil {
-				return nil, fmt.Errorf("invalid uploaded image reference: %w", err)
-			}
-			if _, err := syntax.ParseCID(ref.Link); err != nil {
-				return nil, fmt.Errorf("invalid uploaded image CID: %w", err)
-			}
-			if blob.Type != "blob" || blob.Size != int64(file.size) || blob.MimeType != file.mimeType {
-				return nil, fmt.Errorf("image upload returned inconsistent blob metadata")
-			}
-			destination = "https://tangled.org/blob/" + owner + "/" + ref.Link
 			urls[image.destination] = destination
 			result.Blobs = append(result.Blobs, tangled.ImageEmbed{Type: "org.tangled.markup.embed.image", Image: blob})
 		}
@@ -229,12 +243,58 @@ func (s *Service) uploadMarkdownImages(ctx context.Context, repo *tangled.Repo, 
 	return &result, nil
 }
 
+func uploadStagedMarkdownImage(
+	ctx context.Context,
+	client knotClient,
+	owner string,
+	spool *os.File,
+	file stagedMarkdownImage,
+	path string,
+) (string, *atproto.Blob, error) {
+	data := make([]byte, file.size)
+	if _, err := spool.ReadAt(data, file.offset); err != nil {
+		return "", nil, fmt.Errorf("read staged Markdown image: %w", err)
+	}
+	blob, err := client.UploadBlob(ctx, data, file.mimeType)
+	if err != nil {
+		return "", nil, fmt.Errorf("upload Markdown image %q: %w", path, err)
+	}
+	if blob == nil {
+		return "", nil, errors.New("image upload omitted blob")
+	}
+	cid, err := parseUploadedImageCID(blob, file)
+	if err != nil {
+		return "", nil, err
+	}
+	return "https://tangled.org/blob/" + owner + "/" + cid, blob, nil
+}
+
+func parseUploadedImageCID(blob *atproto.Blob, file stagedMarkdownImage) (string, error) {
+	raw, err := json.Marshal(blob.Ref)
+	if err != nil {
+		return "", err
+	}
+	var ref struct {
+		Link string `json:"$link"`
+	}
+	if err = json.Unmarshal(raw, &ref); err != nil {
+		return "", fmt.Errorf("invalid uploaded image reference: %w", err)
+	}
+	if _, err = syntax.ParseCID(ref.Link); err != nil {
+		return "", fmt.Errorf("invalid uploaded image CID: %w", err)
+	}
+	if blob.Type != "blob" || blob.Size != int64(file.size) || blob.MimeType != file.mimeType {
+		return "", errors.New("image upload returned inconsistent blob metadata")
+	}
+	return ref.Link, nil
+}
+
 // Keep existing Markdown escapes and entities intact, escaping only quotes
 // that would terminate the new double-quoted title.
 func quoteMarkdownImageTitle(title string) string {
 	var quoted strings.Builder
 	escaped := false
-	for i := 0; i < len(title); i++ {
+	for i := range len(title) {
 		char := title[i]
 		if char == '"' && !escaped {
 			quoted.WriteByte('\\')

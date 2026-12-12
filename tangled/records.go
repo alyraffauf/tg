@@ -3,6 +3,7 @@ package tangled
 import (
 	"bytes"
 	"encoding/json"
+
 	"github.com/alyraffauf/tg/atproto"
 )
 
@@ -18,7 +19,7 @@ const (
 	LabelDefinitionCollection = "org.tangled.label.definition"
 
 	// LabelTokenType is the only tangledLabels union member tg understands.
-	LabelTokenType = "org.tangled.label.defs#labelToken"
+	LabelTokenType = "org.tangled.label.defs#labelToken" //nolint:gosec // lexicon type identifier, not a credential
 )
 
 type Markdown struct {
@@ -58,6 +59,7 @@ func (t *Ticket) UnmarshalJSON(data []byte) error {
 	var fields ticketFields
 	var wire struct {
 		*ticketFields
+
 		Title json.RawMessage `json:"title"`
 	}
 	wire.ticketFields = &fields

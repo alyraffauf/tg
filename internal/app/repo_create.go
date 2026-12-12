@@ -2,14 +2,16 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/bluesky-social/indigo/atproto/syntax"
 
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
 type provisionRepoInput struct {
@@ -48,26 +50,9 @@ type CreateRepoInput struct {
 
 // CreateRepo provisions a repository and performs requested local Git setup.
 func (s *Service) CreateRepo(ctx context.Context, in CreateRepoInput) (*RepoCreateResult, error) {
-	if _, err := syntax.ParseRecordKey(in.Name); err != nil {
-		return nil, fmt.Errorf("invalid repository name %q: %w", in.Name, err)
-	}
-	if in.Clone {
-		cloneProtocol, err := validateCloneProtocol(in.CloneProtocol)
-		if err != nil {
-			return nil, err
-		}
-		in.CloneProtocol = cloneProtocol
-	}
-	directKnot := in.KnotHost != ""
-	if directKnot && ((in.Clone && in.CloneProtocol == "ssh") || in.PushPath != "") && (in.SSHPort < 1 || in.SSHPort > 65535) {
-		return nil, fmt.Errorf("SSH port must be between 1 and 65535")
-	}
-	if in.KnotHost != "" {
-		knotHost, err := parseKnotHostname(in.KnotHost)
-		if err != nil {
-			return nil, err
-		}
-		in.KnotHost = knotHost
+	directKnot, err := normalizeCreateRepoInput(&in)
+	if err != nil {
+		return nil, err
 	}
 	provisioned, err := s.provisionRepo(ctx, provisionRepoInput{
 		KnotHost: in.KnotHost, Name: in.Name, Description: in.Description, ContributionPolicy: in.ContributionPolicy, Private: in.Private,
@@ -83,6 +68,44 @@ func (s *Service) CreateRepo(ctx context.Context, in CreateRepoInput) (*RepoCrea
 	if err != nil {
 		return result, err
 	}
+	if err = s.setupCreatedRepoLocalGit(ctx, in, directKnot, provisioned, result); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func normalizeCreateRepoInput(in *CreateRepoInput) (bool, error) {
+	if _, err := syntax.ParseRecordKey(in.Name); err != nil {
+		return false, fmt.Errorf("invalid repository name %q: %w", in.Name, err)
+	}
+	if in.Clone {
+		cloneProtocol, err := validateCloneProtocol(in.CloneProtocol)
+		if err != nil {
+			return false, err
+		}
+		in.CloneProtocol = cloneProtocol
+	}
+	directKnot := in.KnotHost != ""
+	if directKnot && ((in.Clone && in.CloneProtocol == "ssh") || in.PushPath != "") && (in.SSHPort < 1 || in.SSHPort > 65535) {
+		return false, errors.New("SSH port must be between 1 and 65535")
+	}
+	if in.KnotHost != "" {
+		knotHost, err := parseKnotHostname(in.KnotHost)
+		if err != nil {
+			return false, err
+		}
+		in.KnotHost = knotHost
+	}
+	return directKnot, nil
+}
+
+func (s *Service) setupCreatedRepoLocalGit(
+	ctx context.Context,
+	in CreateRepoInput,
+	directKnot bool,
+	provisioned *provisionedRepo,
+	result *RepoCreateResult,
+) error {
 	remoteKnotHost := ""
 	remoteSSHPort := 22
 	if directKnot || provisioned.Private {
@@ -96,12 +119,12 @@ func (s *Service) CreateRepo(ctx context.Context, in CreateRepoInput) (*RepoCrea
 			KnotHost: remoteKnotHost, SSHPort: remoteSSHPort,
 			Protocol: in.CloneProtocol, Handle: provisioned.Handle, Repo: in.Name, RepoDID: provisioned.RepoDID, Destination: in.Name, Private: provisioned.Private,
 		}); err != nil {
-			return result, fmt.Errorf("repository %s was created, but cloning failed: %w", result.URI, err)
+			return fmt.Errorf("repository %s was created, but cloning failed: %w", result.URI, err)
 		}
 		result.Cloned = true
 	}
 	if in.PushPath == "" {
-		return result, nil
+		return nil
 	}
 	pushResult, err := s.pushNewRepo(ctx, PushNewRepoInput{
 		KnotHost: provisioned.KnotHost, RemoteKnotHost: remoteKnotHost, SSHPort: remoteSSHPort,
@@ -112,11 +135,11 @@ func (s *Service) CreateRepo(ctx context.Context, in CreateRepoInput) (*RepoCrea
 		result.Warnings = append(result.Warnings, fmt.Sprintf("could not set default branch: %v", pushResult.defaultBranchWarning))
 	}
 	if err != nil {
-		return result, fmt.Errorf("repository %s was created, but pushing failed: %w", result.URI, err)
+		return fmt.Errorf("repository %s was created, but pushing failed: %w", result.URI, err)
 	}
 	result.Pushed = true
 	result.DefaultBranch = pushResult.defaultBranch
-	return result, nil
+	return nil
 }
 
 func (s *Service) provisionRepo(ctx context.Context, in provisionRepoInput) (*provisionedRepo, error) {
@@ -131,23 +154,9 @@ func (s *Service) provisionRepo(ctx context.Context, in provisionRepoInput) (*pr
 	if host == "" {
 		host = DefaultKnot
 	}
-	if in.Private {
-		if err := s.requirePrivateReposCapability(ctx, host); err != nil {
-			return nil, err
-		}
-	}
 	key := strings.ToLower(in.Name)
-	if _, err := pds.GetRecord(ctx, actor, tangled.DeclarationCollection, key); err == nil {
-		return nil, fmt.Errorf("repository declaration %q already exists", key)
-	} else if !isRecordNotFound(err) {
-		return nil, fmt.Errorf("check repository declaration: %w", err)
-	}
-	if in.Private {
-		if _, err := s.getPocketRecord(ctx, pds, tangled.DeclarationCollection, key); err == nil {
-			return nil, fmt.Errorf("private repository declaration %q already exists", key)
-		} else if !isRecordNotFound(err) {
-			return nil, fmt.Errorf("check private repository declaration: %w", err)
-		}
+	if err = s.checkRepoCreationPreconditions(ctx, pds, actor, host, key, in.Private); err != nil {
+		return nil, err
 	}
 	token, err := pds.GetServiceAuth(ctx, serviceDID(host), "org.tangled.repo.createRepo")
 	if err != nil {
@@ -163,65 +172,149 @@ func (s *Service) provisionRepo(ctx context.Context, in provisionRepoInput) (*pr
 	if err != nil {
 		return nil, err
 	}
-	provisioned := &provisionedRepo{URI: "at://" + did + "/" + tangled.RepoCollection + "/self", RepoDID: did, Handle: s.ownerHandle(ctx, actor), KnotHost: host, Private: in.Private}
-	if in.ContributionPolicy != "" {
-		repo := &tangled.Repo{Value: tangled.RepoMetadata{Knot: host, RepoDid: &did, Name: &in.Name}}
-		if in.Private {
-			repo.Manifest.Visibility = "private"
-		}
-		policyWarnings, err := s.editManifest(ctx, repo, func(record map[string]any) error { record["contributionPolicy"] = in.ContributionPolicy; return nil })
-		if err != nil {
-			if isDefiniteRejection(err) {
-				if cleanup := s.deleteProvisionedRepo(ctx, pds, host, in.Private, knot.DeleteRepoInput{Repo: did}); cleanup != nil {
-					return provisioned, fmt.Errorf("repository %s policy was rejected: %w; cleanup failed: %v", did, err, cleanup)
-				}
-				return nil, fmt.Errorf("repository %s policy was rejected and the repository was deleted: %w", did, err)
-			}
-			return provisioned, fmt.Errorf("repository %s was created without a declaration; policy setup could not be confirmed: %w; inspect it before retrying", did, err)
-		}
-		provisioned.Warnings = append(provisioned.Warnings, policyWarnings...)
+	provisioned := &provisionedRepo{
+		URI:      "at://" + did + "/" + tangled.RepoCollection + "/self",
+		RepoDID:  did,
+		Handle:   s.ownerHandle(ctx, actor),
+		KnotHost: host,
+		Private:  in.Private,
 	}
-	record := map[string]any{"$type": tangled.DeclarationCollection, "repo": did, "createdAt": nowString()}
+	deleted, err := s.applyInitialContributionPolicy(ctx, pds, host, did, in, provisioned)
+	if err != nil {
+		if deleted {
+			return nil, err
+		}
+		return provisioned, err
+	}
+	return s.declareProvisionedRepo(ctx, pds, actor, host, did, key, in.Private, provisioned)
+}
+
+func (s *Service) checkRepoCreationPreconditions(ctx context.Context, pds pdsClient, actor, host, key string, private bool) error {
+	if private {
+		if err := s.requirePrivateReposCapability(ctx, host); err != nil {
+			return err
+		}
+	}
+	if _, err := pds.GetRecord(ctx, actor, tangled.DeclarationCollection, key); err == nil {
+		return fmt.Errorf("repository declaration %q already exists", key)
+	} else if !isRecordNotFound(err) {
+		return fmt.Errorf("check repository declaration: %w", err)
+	}
+	if private {
+		if _, err := s.getPocketDeclaration(ctx, pds, key); err == nil {
+			return fmt.Errorf("private repository declaration %q already exists", key)
+		} else if !isRecordNotFound(err) {
+			return fmt.Errorf("check private repository declaration: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Service) applyInitialContributionPolicy(
+	ctx context.Context,
+	pds pdsClient,
+	host, did string,
+	in provisionRepoInput,
+	provisioned *provisionedRepo,
+) (bool, error) {
+	if in.ContributionPolicy == "" {
+		return false, nil
+	}
+	repo := &tangled.Repo{Value: tangled.RepoMetadata{Knot: host, RepoDid: &did, Name: &in.Name}}
 	if in.Private {
-		if err := s.putPocketRecord(ctx, pds, tangled.DeclarationCollection, key, record); err != nil {
-			if isDefiniteRejection(err) {
-				if cleanup := s.deleteProvisionedRepo(ctx, pds, host, true, knot.DeleteRepoInput{Repo: did}); cleanup != nil {
-					return provisioned, fmt.Errorf("write private declaration: %w; repository %s cleanup failed: %v; inspect it before retrying", err, did, cleanup)
-				}
-				return nil, fmt.Errorf("write private declaration: %w; repository %s was deleted", err, did)
-			}
-			return provisioned, fmt.Errorf("write private declaration for repository %s: %w; inspect it before retrying", did, err)
-		}
-		provisioned.Declared = true
-		if err := s.refreshPrivateLease(ctx, pds, host, did); err != nil {
-			provisioned.Warnings = append(provisioned.Warnings, fmt.Sprintf("private repository created, but indexer lease refresh failed: %v", err))
-		}
-		indexCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
-		defer cancel()
-		if err := s.awaitPrivateRepoIndexed(indexCtx, did); err != nil {
-			provisioned.Warnings = append(provisioned.Warnings, fmt.Sprintf("private repository created. It may take time to appear in Tangled: %v", err))
-		}
-		return provisioned, nil
+		repo.Manifest.Visibility = "private"
 	}
+	policyWarnings, err := s.editManifest(ctx, repo, func(record map[string]any) error {
+		record["contributionPolicy"] = in.ContributionPolicy
+		return nil
+	})
+	if err == nil {
+		provisioned.Warnings = append(provisioned.Warnings, policyWarnings...)
+		return false, nil
+	}
+	if isDefiniteRejection(err) {
+		if cleanup := s.deleteProvisionedRepo(ctx, pds, host, in.Private, knot.DeleteRepoInput{Repo: did}); cleanup != nil {
+			return false, fmt.Errorf("repository %s policy was rejected: %w; cleanup failed: %w", did, err, cleanup)
+		}
+		return true, fmt.Errorf("repository %s policy was rejected and the repository was deleted: %w", did, err)
+	}
+	return false, fmt.Errorf("repository %s was created without a declaration; policy setup could not be confirmed: %w; inspect it before retrying", did, err)
+}
+
+func (s *Service) declareProvisionedRepo(
+	ctx context.Context,
+	pds pdsClient,
+	actor, host, did, key string,
+	private bool,
+	provisioned *provisionedRepo,
+) (*provisionedRepo, error) {
+	record := map[string]any{"$type": tangled.DeclarationCollection, "repo": did, "createdAt": nowString()}
+	if private {
+		return s.declarePrivateProvisionedRepo(ctx, pds, host, did, key, record, provisioned)
+	}
+	return s.declarePublicProvisionedRepo(ctx, pds, actor, host, did, key, record, provisioned)
+}
+
+func (s *Service) declarePrivateProvisionedRepo(
+	ctx context.Context,
+	pds pdsClient,
+	host, did, key string,
+	record map[string]any,
+	provisioned *provisionedRepo,
+) (*provisionedRepo, error) {
+	if err := s.putPocketRecord(ctx, pds, tangled.DeclarationCollection, key, record); err != nil {
+		return s.handleDeclarationWriteFailure(ctx, pds, host, did, true, "write private declaration", err, provisioned)
+	}
+	provisioned.Declared = true
+	if err := s.refreshPrivateLease(ctx, pds, host, did); err != nil {
+		provisioned.Warnings = append(provisioned.Warnings, fmt.Sprintf("private repository created, but indexer lease refresh failed: %v", err))
+	}
+	indexCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+	if err := s.awaitPrivateRepoIndexed(indexCtx, did); err != nil {
+		provisioned.Warnings = append(provisioned.Warnings, fmt.Sprintf("private repository created. It may take time to appear in Tangled: %v", err))
+	}
+	return provisioned, nil
+}
+
+func (s *Service) declarePublicProvisionedRepo(
+	ctx context.Context,
+	pds pdsClient,
+	actor, host, did, key string,
+	record map[string]any,
+	provisioned *provisionedRepo,
+) (*provisionedRepo, error) {
 	uri, cid, err := pds.CreateRecord(ctx, atproto.PutRecordInput{Repo: actor, Collection: tangled.DeclarationCollection, Rkey: key, Record: record})
 	if err != nil {
-		if isDefiniteRejection(err) {
-			cleanup := s.deleteProvisionedRepo(ctx, pds, host, false, knot.DeleteRepoInput{Repo: did})
-			if cleanup != nil {
-				return provisioned, fmt.Errorf("write declaration: %w; repository %s cleanup failed: %v; inspect it before retrying", err, did, cleanup)
-			}
-			return nil, fmt.Errorf("write declaration: %w; repository %s was deleted", err, did)
-		}
-		return provisioned, fmt.Errorf("write declaration for repository %s: %w; inspect it before retrying", did, err)
+		return s.handleDeclarationWriteFailure(ctx, pds, host, did, false, "write declaration", err, provisioned)
 	}
 	provisioned.Declared = true
 	indexCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 	defer cancel()
-	if err := s.appview.AwaitRecord(indexCtx, uri, cid); err != nil {
+	if err = s.appview.AwaitRecord(indexCtx, uri, cid); err != nil {
 		provisioned.Warnings = append(provisioned.Warnings, fmt.Sprintf("repository saved, but indexing is pending: %v", err))
 	}
 	return provisioned, nil
 }
+
+func (s *Service) handleDeclarationWriteFailure(
+	ctx context.Context,
+	pds pdsClient,
+	host, did string,
+	private bool,
+	action string,
+	err error,
+	provisioned *provisionedRepo,
+) (*provisionedRepo, error) {
+	if isDefiniteRejection(err) {
+		if cleanup := s.deleteProvisionedRepo(ctx, pds, host, private, knot.DeleteRepoInput{Repo: did}); cleanup != nil {
+			return provisioned, fmt.Errorf("%s: %w; repository %s cleanup failed: %w; inspect it before retrying", action, err, did, cleanup)
+		}
+		return nil, fmt.Errorf("%s: %w; repository %s was deleted", action, err, did)
+	}
+	return provisioned, fmt.Errorf("%s for repository %s: %w; inspect it before retrying", action, did, err)
+}
+
 func (s *Service) deleteProvisionedRepo(ctx context.Context, pds pdsClient, host string, private bool, in knot.DeleteRepoInput) error {
 	audience := in.Repo
 	if !private || audience == "" {

@@ -9,10 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func TestJSONAndMarkdownFlagsAreMutuallyExclusive(t *testing.T) {

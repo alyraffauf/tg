@@ -5,8 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 type repoForkService interface {
@@ -50,18 +51,18 @@ func newRepoForkCommand(service repoForkService) *cobra.Command {
 func renderRepoFork(cmd *cobra.Command, source app.Target, fork *app.RepoForkResult) {
 	if !fork.Declared && fork.RepoDID != "" {
 		if fork.Private {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Could not confirm setup for private repository %s/%s. Check repository DID %s before retrying.\n", fork.Handle, fork.Name, fork.RepoDID)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Could not confirm setup for private repository %s/%s. Check repository DID %s before retrying.\n", fork.Handle, fork.Name, fork.RepoDID)
 		} else {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Repository %s has no confirmed owner declaration; inspect it before retrying\n", fork.RepoDID)
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Repository %s has no confirmed owner declaration; inspect it before retrying\n", fork.RepoDID)
 		}
 		return
 	}
 	if fork.Private {
-		fmt.Fprintf(cmd.OutOrStdout(), "Forked %s as private repository %s/%s\n", source, fork.Handle, fork.Name)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Forked %s as private repository %s/%s\n", source, fork.Handle, fork.Name)
 	} else {
-		fmt.Fprintf(cmd.OutOrStdout(), "Forked %s as %s/%s\n", source, fork.Handle, fork.Name)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Forked %s as %s/%s\n", source, fork.Handle, fork.Name)
 	}
 	if fork.ImportStatus != "" {
-		fmt.Fprintf(cmd.OutOrStdout(), "Import: %s\n", fork.ImportStatus)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Import: %s\n", fork.ImportStatus)
 	}
 }

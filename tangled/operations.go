@@ -3,6 +3,7 @@ package tangled
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,7 @@ func (t *Tangled) AwaitRecord(ctx context.Context, uri, cid string) error {
 	}
 	return nil
 }
+
 func (t *Tangled) FormatPatch(ctx context.Context, repo, base, head string) ([]byte, error) {
 	req := atclient.NewAPIRequest(http.MethodGet, syntax.NSID("org.tangled.temp.git.formatPatch"), nil)
 	req.QueryParams.Set("repo", repo)
@@ -37,20 +39,21 @@ func (t *Tangled) FormatPatch(ctx context.Context, repo, base, head string) ([]b
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		var body atclient.ErrorBody
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body); err != nil {
+		if decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&body); decodeErr != nil {
 			return nil, &atclient.APIError{StatusCode: resp.StatusCode}
 		}
 		return nil, body.APIError(resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, (100<<20)+1))
 	if len(data) > 100<<20 {
-		return nil, fmt.Errorf("patch exceeds 100 MiB")
+		return nil, errors.New("patch exceeds 100 MiB")
 	}
 	return data, err
 }
+
 func (t *Tangled) GetRef(ctx context.Context, repo, ref string) (string, error) {
 	var out struct {
 		OID string `json:"oid"`
@@ -70,6 +73,7 @@ func (t *Tangled) GetRef(ctx context.Context, repo, ref string) (string, error) 
 	}
 	return out.OID, nil
 }
+
 func (t *Tangled) Merge(ctx context.Context, token string, input any) error {
 	client := *t.Client
 	client.Auth = serviceBearer(token)
@@ -80,5 +84,5 @@ type serviceBearer string
 
 func (b serviceBearer) DoWithAuth(c *http.Client, r *http.Request, _ syntax.NSID) (*http.Response, error) {
 	r.Header.Set("Authorization", "Bearer "+string(b))
-	return c.Do(r)
+	return c.Do(r) //nolint:gosec // appview host URL is configured by the caller
 }

@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/alyraffauf/tg/atproto"
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/zalando/go-keyring"
+
+	"github.com/alyraffauf/tg/atproto"
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func TestAuthTokenOutputModes(t *testing.T) {

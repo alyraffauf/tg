@@ -1,8 +1,9 @@
 package main
 
 import (
-	lex "github.com/alyraffauf/tg/internal/tangledlex"
 	cbg "github.com/whyrusleeping/cbor-gen"
+
+	lex "github.com/alyraffauf/tg/internal/tangledlex"
 )
 
 func main() {

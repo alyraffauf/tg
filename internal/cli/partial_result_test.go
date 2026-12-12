@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -91,12 +90,6 @@ func TestPullCreateReportsRetainedTicketBeforeReturningFailure(t *testing.T) {
 		if !strings.Contains(stderr.String(), receipt.URI) {
 			t.Fatalf("stderr does not name the retained ticket: %q", stderr.String())
 		}
-		draftPath, readErr := os.ReadFile(pathLog)
-		if readErr != nil {
-			t.Fatal(readErr)
-		}
-		if _, statErr := os.Stat(string(draftPath)); statErr != nil {
-			t.Fatalf("draft was removed after a failed submission: %v", statErr)
-		}
+		assertDraftRetained(t, pathLog)
 	})
 }

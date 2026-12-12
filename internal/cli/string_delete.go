@@ -3,8 +3,9 @@ package cli
 import (
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newStringDeleteCommand(service *app.Service) *cobra.Command {
@@ -19,7 +20,7 @@ func newStringDeleteCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(result *app.DeletedRecordResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Deleted string %s\n", result.Rkey)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted string %s\n", result.Rkey)
 			})
 		},
 	}

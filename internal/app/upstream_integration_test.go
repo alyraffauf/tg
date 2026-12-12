@@ -18,12 +18,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/alyraffauf/tg/atproto"
-	"github.com/alyraffauf/tg/tangled"
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/alyraffauf/tg/atproto"
+	"github.com/alyraffauf/tg/tangled"
 )
 
 // These endpoints belong to upstream's disposable localinfra network namespace.
@@ -48,9 +49,11 @@ type stackSessions struct {
 func (s stackSessions) AuthenticatedPDS(context.Context) (pdsClient, string, error) {
 	return s.pds, s.actor, nil
 }
+
 func (s stackSessions) PublicPDS(ctx context.Context, actor string) (pdsClient, string, error) {
 	return (productionSessions{resolver: s.resolver, httpClient: s.client}).PublicPDS(ctx, actor)
 }
+
 func (s stackSessions) CurrentDID(context.Context) (string, error)             { return s.actor, nil }
 func (s stackSessions) APIClient(context.Context) (*atclient.APIClient, error) { return s.api, nil }
 func (s stackSessions) OAuthSessionHasScope(context.Context, string) (bool, bool, error) {
@@ -340,7 +343,7 @@ func TestUpstreamPullRoundTrip(t *testing.T) {
 	stackGit(t, ctx, dir, "config", "user.email", "alice@example.test")
 	write := func(contents string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(contents), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(contents), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		stackGit(t, ctx, dir, "add", "README.md")

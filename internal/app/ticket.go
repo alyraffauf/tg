@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
-	"github.com/alyraffauf/tg/tangled"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+
+	"github.com/alyraffauf/tg/tangled"
 )
 
 func decodeTicket(raw json.RawMessage, pull bool) (tangled.Ticket, error) {
@@ -18,7 +20,7 @@ func decodeTicket(raw json.RawMessage, pull bool) (tangled.Ticket, error) {
 		return tangled.Ticket{}, fmt.Errorf("unexpected ticket type %q", ticket.Type)
 	}
 	if (ticket.TargetBranch != "") != pull {
-		return tangled.Ticket{}, fmt.Errorf("ticket is not the requested resource kind")
+		return tangled.Ticket{}, errors.New("ticket is not the requested resource kind")
 	}
 	return ticket, nil
 }
@@ -33,31 +35,12 @@ func (s *Service) readTicket(ctx context.Context, repo *tangled.Repo, rkey strin
 		return nil, tangled.Ticket{}, err
 	}
 	if item == nil || item.URI != uri {
-		return nil, tangled.Ticket{}, fmt.Errorf("appview returned a different ticket URI")
+		return nil, tangled.Ticket{}, errors.New("appview returned a different ticket URI")
 	}
 	result := *item
 	if s.fosterKnot != "" {
-		native, err := s.nativeSocial(ctx, repo)
-		if err != nil {
+		if err = s.applyFosterTicketOverride(ctx, repo, uri, rkey, &result); err != nil {
 			return nil, tangled.Ticket{}, err
-		}
-		if !native {
-			found, err := s.knot.NewPublic(s.fosterKnot).GetRecord(ctx, stringValue(repo.Value.RepoDid), tangled.IssueCollection, rkey)
-			if err != nil {
-				return nil, tangled.Ticket{}, err
-			}
-			if found.URI != uri {
-				return nil, tangled.Ticket{}, fmt.Errorf("foster returned a different ticket URI")
-			}
-			result.Value, err = json.Marshal(found.Value)
-			if err != nil {
-				return nil, tangled.Ticket{}, err
-			}
-			// The foster version replaces both the body and its version identifier.
-			result.CID = ""
-			if found.CID != nil {
-				result.CID = found.CID.String()
-			}
 		}
 	}
 	ticket, err := decodeTicket(result.Value, pull)
@@ -66,4 +49,31 @@ func (s *Service) readTicket(ctx context.Context, repo *tangled.Repo, rkey strin
 	}
 	result.State = ticket.State
 	return &result, ticket, nil
+}
+
+func (s *Service) applyFosterTicketOverride(ctx context.Context, repo *tangled.Repo, uri, rkey string, result *tangled.ListItem) error {
+	native, err := s.nativeSocial(ctx, repo)
+	if err != nil {
+		return err
+	}
+	if native {
+		return nil
+	}
+	found, err := s.knot.NewPublic(s.fosterKnot).GetRecord(ctx, stringValue(repo.Value.RepoDid), tangled.IssueCollection, rkey)
+	if err != nil {
+		return err
+	}
+	if found.URI != uri {
+		return errors.New("foster returned a different ticket URI")
+	}
+	result.Value, err = json.Marshal(found.Value)
+	if err != nil {
+		return err
+	}
+	// The foster version replaces both the body and its version identifier.
+	result.CID = ""
+	if found.CID != nil {
+		result.CID = found.CID.String()
+	}
+	return nil
 }

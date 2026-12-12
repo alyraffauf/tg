@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newIssueCloseCommand(service *app.Service) *cobra.Command {
@@ -43,7 +45,7 @@ func newIssueEditCommand(service issueEditService) *cobra.Command {
 				body = &bodyText
 			}
 			if title == nil && body == nil && len(labels.AddLabels) == 0 && len(labels.RemoveLabels) == 0 {
-				return fmt.Errorf("provide --title, --body, --add-label or --remove-label")
+				return errors.New("provide --title, --body, --add-label or --remove-label")
 			}
 			target, err := resolveTargetFlag(cmd.Context(), repository, service)
 			if err != nil {
@@ -83,7 +85,7 @@ func newIssueStateCommand(service *app.Service, use, state string) *cobra.Comman
 				return fmt.Errorf("%s issue: %w", use, err)
 			}
 			return output(cmd, result, func(result *app.StateResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Issue %s %s\n", result.Rkey, result.State)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Issue %s %s\n", result.Rkey, result.State)
 			})
 		},
 	}

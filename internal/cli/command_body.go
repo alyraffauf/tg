@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,8 +12,9 @@ func commandBody(body, bodyFile string) (string, error) {
 		return body, nil
 	}
 	if body != "" {
-		return "", fmt.Errorf("--body and --body-file cannot be used together")
+		return "", errors.New("--body and --body-file cannot be used together")
 	}
+	//nolint:gosec // reads user-specified --body-file path
 	data, err := os.ReadFile(bodyFile)
 	if err != nil {
 		return "", fmt.Errorf("read body file: %w", err)

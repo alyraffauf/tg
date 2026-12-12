@@ -9,13 +9,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/bluesky-social/indigo/atproto/atclient"
 
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
 )
 
 func migrationService(t *testing.T) (*Service, *testPDS, *testKnot) {
@@ -30,12 +32,16 @@ func migrationTarget() Target { return Target{Handle: "owner.test", Repo: "examp
 func manifestValue() map[string]any {
 	return map[string]any{"$type": tangled.RepoCollection, "declaration": map[string]any{"owner": "did:plc:owner", "name": "Example"}, "createdAt": "2026-10-01T00:00:00Z"}
 }
+
 func ticketList(pull bool) *tangled.List {
 	branch := ""
 	if pull {
 		branch = "main"
 	}
-	data, _ := json.Marshal(ticketRecord("Example", "Body", branch))
+	data, err := json.Marshal(ticketRecord("Example", "Body", branch))
+	if err != nil {
+		panic(err)
+	}
 	return &tangled.List{Items: []tangled.ListItem{{URI: "at://did:plc:repo/" + tangled.IssueCollection + "/3m2zq4c6pmk2a", CID: testCID, Value: data, Author: "did:plc:alice", State: "open"}}}
 }
 
@@ -49,6 +55,7 @@ func TestResolveRepositorySeparatesGitAndRecordEndpoints(t *testing.T) {
 		t.Fatalf("resolved repository: %+v", repo)
 	}
 }
+
 func TestResolveRepositoryRejectsBrokenOwnershipClaim(t *testing.T) {
 	service, pds, _ := migrationService(t)
 	pds.record = &atproto.GetRecordOutput{Value: map[string]any{"repo": "did:plc:someoneelse"}}
@@ -56,6 +63,7 @@ func TestResolveRepositoryRejectsBrokenOwnershipClaim(t *testing.T) {
 		t.Fatal("accepted inconsistent declaration")
 	}
 }
+
 func TestSocialWritesBlockLegacyAndFailedProbes(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -76,6 +84,7 @@ func TestSocialWritesBlockLegacyAndFailedProbes(t *testing.T) {
 		})
 	}
 }
+
 func TestCreateIssueAttestsAndReportsSavedIndexingFailure(t *testing.T) {
 	service, pds, origin := migrationService(t)
 	view := service.appview.(testAppview)
@@ -103,6 +112,7 @@ func TestCreateIssueAttestsAndReportsSavedIndexingFailure(t *testing.T) {
 		t.Fatal("blank markdown body should be omitted")
 	}
 }
+
 func TestAttestationSurvivesRestartAndRetriesSameKey(t *testing.T) {
 	service, pds, _ := migrationService(t)
 	pds.putErr = errors.New("PDS offline")
@@ -131,6 +141,7 @@ func TestAttestationSurvivesRestartAndRetriesSameKey(t *testing.T) {
 		t.Fatalf("pending=%+v err=%v", pending, err)
 	}
 }
+
 func TestAttestationQueueIsPrivateAndAccountSpecific(t *testing.T) {
 	service, pds, _ := migrationService(t)
 	pds.putErr = errors.New("offline")
@@ -147,7 +158,7 @@ func TestAttestationQueueIsPrivateAndAccountSpecific(t *testing.T) {
 		t.Fatalf("entries=%v err=%v", entries, err)
 	}
 	info, err := os.Stat(filepath.Join(dir, entries[0].Name()))
-	if err != nil || info.Mode().Perm() != 0600 {
+	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode=%v err=%v", info, err)
 	}
 	other, _, _, err := service.pendingAttestations("did:plc:other")
@@ -155,6 +166,7 @@ func TestAttestationQueueIsPrivateAndAccountSpecific(t *testing.T) {
 		t.Fatal("account queues overlap")
 	}
 }
+
 func TestTicketEditUsesCASAndPreservesUnrelatedFields(t *testing.T) {
 	service, _, origin := migrationService(t)
 	value := map[string]any{"$type": tangled.IssueCollection, "title": map[string]string{"$type": "org.tangled.markup.markdown#inline", "text": "Original"}, "state": "open", "createdAt": "2026-10-01T00:00:00Z", "assignees": []string{"did:plc:alice"}}
@@ -177,6 +189,7 @@ func TestTicketEditUsesCASAndPreservesUnrelatedFields(t *testing.T) {
 		t.Fatal("CAS conflict swallowed")
 	}
 }
+
 func TestCreateAndUpdatePullUsePublishedCommitRanges(t *testing.T) {
 	service, pds, origin := migrationService(t)
 	result, err := service.CreatePull(context.Background(), CreatePullInput{Target: migrationTarget(), Title: "PR", Body: "Body"})
@@ -201,6 +214,7 @@ func TestCreateAndUpdatePullUsePublishedCommitRanges(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
 func TestCreatePullRejectsUnpublishedHeadBeforeCreatingTicket(t *testing.T) {
 	service, _, origin := migrationService(t)
 	view := service.appview.(testAppview)
@@ -217,6 +231,7 @@ func TestCreatePullRejectsUnpublishedHeadBeforeCreatingTicket(t *testing.T) {
 		t.Fatal("implicitly pushed")
 	}
 }
+
 func TestMergeReportsGitSuccessWhenTicketCompletionFails(t *testing.T) {
 	service, _, origin := migrationService(t)
 	view := service.appview.(testAppview)
@@ -243,6 +258,7 @@ func TestMergeReportsGitSuccessWhenTicketCompletionFails(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
+
 func TestRepositoryCreationUsesDeclarationAndSourceDID(t *testing.T) {
 	service, pds, origin := migrationService(t)
 	pds.getErr = &atclient.APIError{StatusCode: 404, Name: "RecordNotFound"}
@@ -257,6 +273,7 @@ func TestRepositoryCreationUsesDeclarationAndSourceDID(t *testing.T) {
 		t.Fatalf("writes=%+v", pds.puts)
 	}
 }
+
 func TestRepositoryCreationCleansUpOnlyDefiniteDeclarationRejection(t *testing.T) {
 	for _, test := range []struct {
 		name       string
@@ -294,6 +311,7 @@ func TestRepositoryDeletionRestoresDeclarationOnRejection(t *testing.T) {
 		t.Fatalf("deletes=%+v restore=%+v", pds.deletes, pds.puts)
 	}
 }
+
 func TestManifestEditPreservesPolicyAndUsesTopics(t *testing.T) {
 	service, _, origin := migrationService(t)
 	record := manifestValue()
@@ -314,7 +332,7 @@ func TestManifestEditPreservesPolicyAndUsesTopics(t *testing.T) {
 
 func TestIssueAndPullCommentsUseCorrectStrongReferences(t *testing.T) {
 	for _, pull := range []bool{false, true} {
-		t.Run(fmt.Sprint(pull), func(t *testing.T) {
+		t.Run(strconv.FormatBool(pull), func(t *testing.T) {
 			service, _, origin := migrationService(t)
 			view := service.appview.(testAppview)
 			view.ticket = &ticketList(pull).Items[0]
@@ -340,6 +358,7 @@ func TestIssueAndPullCommentsUseCorrectStrongReferences(t *testing.T) {
 		})
 	}
 }
+
 func TestForkPullUsesSourceDIDAndExplicitTargetBase(t *testing.T) {
 	service, pds, origin := migrationService(t)
 	pds.claims = map[string]string{"fork": "did:plc:fork"}
@@ -360,6 +379,7 @@ func TestForkPullUsesSourceDIDAndExplicitTargetBase(t *testing.T) {
 		t.Fatalf("patch=%+v", patch)
 	}
 }
+
 func TestSpindlePrefersRepositoryTokenAndPropagatesDenial(t *testing.T) {
 	service, pds, origin := migrationService(t)
 	origin.capabilities = []string{"knot-social-writes", "knot-repo-token-mint"}
@@ -375,6 +395,7 @@ func TestSpindlePrefersRepositoryTokenAndPropagatesDenial(t *testing.T) {
 		t.Fatal("knot authorization denial was hidden")
 	}
 }
+
 func TestStringBlobRoundTripAndSSHKeySchema(t *testing.T) {
 	service, pds, _ := migrationService(t)
 	pds.uploadBlob = &atproto.Blob{Type: "blob", Ref: map[string]string{"$link": testCID}, MimeType: "text/plain", Size: 6}
@@ -394,7 +415,7 @@ func TestStringBlobRoundTripAndSSHKeySchema(t *testing.T) {
 		if r.URL.Path != "/xrpc/com.atproto.sync.getBlob" || r.URL.Query().Get("cid") != testCID {
 			t.Errorf("request=%s", r.URL)
 		}
-		fmt.Fprint(w, "hello\n")
+		_, _ = fmt.Fprint(w, "hello\n")
 	}))
 	defer server.Close()
 	service.httpClient = server.Client()
@@ -403,10 +424,13 @@ func TestStringBlobRoundTripAndSSHKeySchema(t *testing.T) {
 	if err != nil || viewed.Contents != "hello\n" || viewed.Filename != "note.txt" {
 		t.Fatalf("viewed=%+v err=%v", viewed, err)
 	}
-	if _, err := service.AddSSHKey(context.Background(), "laptop", "ssh-ed25519 AAAA"); err != nil {
+	if _, err = service.AddSSHKey(context.Background(), "laptop", "ssh-ed25519 AAAA"); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := json.Marshal(pds.puts[len(pds.puts)-1].Record)
+	data, err := json.Marshal(pds.puts[len(pds.puts)-1].Record)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var key map[string]any
 	_ = json.Unmarshal(data, &key)
 	if key["$type"] != tangled.SSHKeyCollection || key["publicKey"] == nil || key["key"] != nil {

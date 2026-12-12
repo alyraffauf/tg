@@ -37,11 +37,11 @@ func TestDescribeKnotLegacyDetectionAndFailures(t *testing.T) {
 					if r.URL.Path != "/xrpc/sh.tangled.knot.version" {
 						t.Errorf("unexpected fallback %s", r.URL)
 					}
-					fmt.Fprint(w, `{"capabilities":[]}`)
+					_, _ = fmt.Fprint(w, `{"capabilities":[]}`)
 					return
 				}
 				w.WriteHeader(test.status)
-				fmt.Fprint(w, test.body)
+				_, _ = fmt.Fprint(w, test.body)
 			}))
 			defer server.Close()
 			client := &Client{APIClient: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
@@ -55,6 +55,7 @@ func TestDescribeKnotLegacyDetectionAndFailures(t *testing.T) {
 		})
 	}
 }
+
 func TestModernRepositoryCreateAndBranchContracts(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -70,15 +71,15 @@ func TestModernRepositoryCreateAndBranchContracts(t *testing.T) {
 			if input["source"].(map[string]any)["did"] != "did:plc:source" {
 				t.Errorf("input=%+v", input)
 			}
-			fmt.Fprint(w, `{"did":"did:plc:repo"}`)
+			_, _ = fmt.Fprint(w, `{"did":"did:plc:repo"}`)
 		case "/xrpc/org.tangled.git.setDefaultBranch":
 			if input["branch"] != "main" || input["defaultBranch"] != nil {
 				t.Errorf("input=%+v", input)
 			}
-			fmt.Fprint(w, `{}`)
+			_, _ = fmt.Fprint(w, `{}`)
 		default:
 			t.Errorf("unexpected endpoint %s", r.URL)
-			fmt.Fprint(w, `{}`)
+			_, _ = fmt.Fprint(w, `{}`)
 		}
 	}))
 	defer server.Close()
@@ -92,6 +93,7 @@ func TestModernRepositoryCreateAndBranchContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
 func TestDefaultBranchUsesRefsSnapshot(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("collection") != "org.tangled.git.refs" || r.URL.Query().Get("rkey") != "self" {
@@ -117,7 +119,7 @@ func TestDefaultBranchRejectsMalformedSnapshots(t *testing.T) {
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"value":%s}`, value)
+			_, _ = fmt.Fprintf(w, `{"value":%s}`, value)
 		}))
 		client := &Client{APIClient: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
 		if _, err := client.GetDefaultBranch(context.Background(), "did:plc:repo"); err == nil {

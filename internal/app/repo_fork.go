@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/alyraffauf/tg/knot"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+
+	"github.com/alyraffauf/tg/knot"
+	"github.com/alyraffauf/tg/tangled"
 )
 
 type ForkRepoInput struct {
@@ -27,45 +29,23 @@ func (s *Service) ForkRepoWithOptions(ctx context.Context, in ForkRepoInput) (*R
 	if err != nil {
 		return nil, err
 	}
-	host := in.KnotHost
-	if host == "" {
-		host = repo.Value.Knot
-	} else {
-		host, err = parseKnotHostname(host)
-		if err != nil {
-			return nil, err
-		}
+	host, err := resolveForkKnotHost(in.KnotHost, repo.Value.Knot)
+	if err != nil {
+		return nil, err
 	}
-	makePrivate := in.Private || repo.IsPrivate()
 	provision := provisionRepoInput{
 		KnotHost: host,
 		Name:     in.Name,
 		Source:   stringValue(repo.Value.RepoDid),
-		Private:  makePrivate,
+		Private:  in.Private || repo.IsPrivate(),
 	}
 	if repo.IsPrivate() && host != repo.Value.Knot {
-		sourceDesc, err := s.knot.NewPublic(repo.Value.Knot).DescribeKnot(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("fork repository: probe source knot %q: %w", repo.Value.Knot, err)
-		}
-		if !sourceDesc.HasCapability(knot.CapabilityLink) {
-			return nil, fmt.Errorf("fork repository: source Knot %q cannot fork a private repository to another Knot; omit --knot to fork on the source Knot", repo.Value.Knot)
-		}
-		pds, _, err := s.authenticatedPDS(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("fork repository: %w", err)
-		}
-		sourceDID := stringValue(repo.Value.RepoDid)
-		linkToken, err := pds.GetServiceAuth(ctx, sourceDID, "org.tangled.repo.mintLink")
-		if err != nil {
-			return nil, fmt.Errorf("fork repository: authorize private read link: %w", err)
-		}
-		link, err := s.knot.New(repo.Value.Knot, linkToken).MintLink(ctx, sourceDID, "org.tangled.git.uploadPack", nil)
-		if err != nil {
-			return nil, fmt.Errorf("fork repository: mint read link on %q: %w", repo.Value.Knot, err)
+		linkURL, linkErr := s.mintCrossKnotForkLink(ctx, repo)
+		if linkErr != nil {
+			return nil, linkErr
 		}
 		provision.Source = ""
-		provision.ExternalSource = link.URL
+		provision.ExternalSource = linkURL
 	}
 	result, err := s.provisionRepo(ctx, provision)
 	if result == nil {
@@ -78,20 +58,54 @@ func (s *Service) ForkRepoWithOptions(ctx context.Context, in ForkRepoInput) (*R
 	if err != nil {
 		return out, fmt.Errorf("fork repository: %w", err)
 	}
-	statusReader, err := s.knotReaderForHost(ctx, host, result.RepoDID, result.Private, "org.tangled.repo.getImportStatus")
-	if err != nil {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("repository created, but import status is unavailable: %v", err))
-		return out, nil
-	}
-	status, err := statusReader.GetImportStatus(ctx, result.RepoDID)
-	if err != nil {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("repository created, but import status is unavailable: %v", err))
-	} else {
-		out.ImportStatus, out.ImportReason = status.Status, status.Reason
-		if status.Status != "present" {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("repository created; import status %q: %s", status.Status, status.Reason))
-		}
-	}
-
+	s.recordForkImportStatus(ctx, host, result.RepoDID, result.Private, out)
 	return out, nil
+}
+
+func resolveForkKnotHost(requested, sourceKnot string) (string, error) {
+	if requested == "" {
+		return sourceKnot, nil
+	}
+	return parseKnotHostname(requested)
+}
+
+func (s *Service) mintCrossKnotForkLink(ctx context.Context, repo *tangled.Repo) (string, error) {
+	sourceDesc, err := s.knot.NewPublic(repo.Value.Knot).DescribeKnot(ctx)
+	if err != nil {
+		return "", fmt.Errorf("fork repository: probe source knot %q: %w", repo.Value.Knot, err)
+	}
+	if !sourceDesc.HasCapability(knot.CapabilityLink) {
+		return "", fmt.Errorf("fork repository: source Knot %q cannot fork a private repository to another Knot; omit --knot to fork on the source Knot", repo.Value.Knot)
+	}
+	pds, _, err := s.authenticatedPDS(ctx)
+	if err != nil {
+		return "", fmt.Errorf("fork repository: %w", err)
+	}
+	sourceDID := stringValue(repo.Value.RepoDid)
+	linkToken, err := pds.GetServiceAuth(ctx, sourceDID, "org.tangled.repo.mintLink")
+	if err != nil {
+		return "", fmt.Errorf("fork repository: authorize private read link: %w", err)
+	}
+	link, err := s.knot.New(repo.Value.Knot, linkToken).MintLink(ctx, sourceDID, "org.tangled.git.uploadPack", nil)
+	if err != nil {
+		return "", fmt.Errorf("fork repository: mint read link on %q: %w", repo.Value.Knot, err)
+	}
+	return link.URL, nil
+}
+
+func (s *Service) recordForkImportStatus(ctx context.Context, host, repoDID string, private bool, out *RepoForkResult) {
+	statusReader, err := s.knotReaderForHost(ctx, host, repoDID, private, "org.tangled.repo.getImportStatus")
+	if err != nil {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("repository created, but import status is unavailable: %v", err))
+		return
+	}
+	status, err := statusReader.GetImportStatus(ctx, repoDID)
+	if err != nil {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("repository created, but import status is unavailable: %v", err))
+		return
+	}
+	out.ImportStatus, out.ImportReason = status.Status, status.Reason
+	if status.Status != "present" {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("repository created; import status %q: %s", status.Status, status.Reason))
+	}
 }

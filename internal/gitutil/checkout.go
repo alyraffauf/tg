@@ -3,6 +3,7 @@ package gitutil
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 )
@@ -35,7 +36,7 @@ func (c *Client) CheckoutPatch(ctx context.Context, params CheckoutPatchParams) 
 	refspec := "+refs/heads/" + params.TargetBranch + ":" + targetRef
 	var fetchErr error
 	if params.AuthToken != "" && params.AuthHost != "" {
-		fetchErr = c.runInWithEnv(params.RepoDir, ctx, httpsBearerEnv(params.AuthHost, params.AuthToken), "git", "fetch", "origin", refspec)
+		fetchErr = c.runInWithEnv(ctx, params.RepoDir, httpsBearerEnv(params.AuthHost, params.AuthToken), "git", "fetch", "origin", refspec)
 	} else {
 		fetchErr = c.gitCommand(ctx, params.RepoDir, "fetch", "origin", refspec)
 	}
@@ -71,7 +72,7 @@ func (c *Client) requireCleanWorktree(ctx context.Context, repoDir string) error
 		return fmt.Errorf("inspect worktree: %w", err)
 	}
 	if len(bytes.TrimSpace(status)) != 0 {
-		return fmt.Errorf("worktree has uncommitted changes")
+		return errors.New("worktree has uncommitted changes")
 	}
 	return nil
 }

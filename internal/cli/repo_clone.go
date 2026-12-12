@@ -3,9 +3,10 @@ package cli
 import (
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newRepoCloneCommand(service *app.Service, defaultProtocol string) *cobra.Command {
@@ -46,9 +47,9 @@ tg connects directly to the repository's Knot.`,
 				return fmt.Errorf("clone %q: %w", args[0], err)
 			}
 			return output(cmd, result, func(clone *app.RepoCloneResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Cloned %s/%s into %s\n", clone.Handle, clone.Repo, clone.Destination)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Cloned %s/%s into %s\n", clone.Handle, clone.Repo, clone.Destination)
 				for _, warning := range clone.Warnings {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)
 				}
 			})
 		},

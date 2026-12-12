@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -23,7 +24,7 @@ func (c *Client) GeneratePatch(ctx context.Context, repoDir, base, head string) 
 		return nil, fmt.Errorf("resolve head %q: %w", head, err)
 	}
 
-	if err := c.gitCommand(ctx, repoDir, "merge-base", "--is-ancestor", baseRevision, headRevision); err != nil {
+	if err = c.gitCommand(ctx, repoDir, "merge-base", "--is-ancestor", baseRevision, headRevision); err != nil {
 		return nil, fmt.Errorf("base %q is not an ancestor of head %q", base, head)
 	}
 	commitCount, err := c.gitOutput(ctx, repoDir, "rev-list", "--count", baseRevision+".."+headRevision)
@@ -66,11 +67,11 @@ func (c *Client) resolveRevision(ctx context.Context, repoDir, revision string) 
 	if _, err := c.gitOutput(ctx, repoDir, "rev-parse", "--verify", remoteRevision+"^{commit}"); err == nil {
 		return remoteRevision, nil
 	}
-	return "", fmt.Errorf("commit does not exist locally or at origin")
+	return "", errors.New("commit does not exist locally or at origin")
 }
 
 func (c *Client) gitCommand(ctx context.Context, repoDir string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git subprocess with controlled arguments
 	cmd.Dir = repoDir
 	stdout, stderr := c.writers()
 	cmd.Stdout = stdout
@@ -82,7 +83,7 @@ func (c *Client) gitCommand(ctx context.Context, repoDir string, args ...string)
 }
 
 func (c *Client) gitOutput(ctx context.Context, repoDir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git subprocess with controlled arguments
 	cmd.Dir = repoDir
 	var output bytes.Buffer
 	cmd.Stdout = &output

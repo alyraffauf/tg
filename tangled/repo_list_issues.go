@@ -11,6 +11,7 @@ import (
 func (t *Tangled) ListIssues(ctx context.Context, repo string, opts ListOpts) (*List, error) {
 	return t.listTickets(ctx, repo, opts, false)
 }
+
 func (t *Tangled) listTickets(ctx context.Context, repo string, opts ListOpts, pulls bool) (*List, error) {
 	method := "org.tangled.repo.listIssues"
 	if pulls {
@@ -18,18 +19,7 @@ func (t *Tangled) listTickets(ctx context.Context, repo string, opts ListOpts, p
 	}
 	var warnings []RecordWarning
 	items, err := fetchAllPages(ctx, opts.MaxItems, func(ctx context.Context, cursor string) ([]ListItem, *string, error) {
-		params := opts.params(repo, cursor)
-		delete(params, "author")
-		if pulls {
-			delete(params, "state")
-			if opts.State != "" {
-				state := opts.State
-				if state == "merged" {
-					state = "completed"
-				}
-				params["status"] = state
-			}
-		}
+		params := ticketListParams(repo, cursor, opts, pulls)
 		var page struct {
 			Items  []json.RawMessage `json:"items"`
 			Cursor *string           `json:"cursor"`
@@ -37,33 +27,8 @@ func (t *Tangled) listTickets(ctx context.Context, repo string, opts ListOpts, p
 		if err := t.Client.Get(ctx, syntax.NSID(method), params, &page); err != nil {
 			return nil, nil, err
 		}
-		var decoded []ListItem
-		for _, raw := range page.Items {
-			var item ListItem
-			if err := json.Unmarshal(raw, &item); err != nil {
-				warnings = append(warnings, RecordWarning{Error: err.Error()})
-				continue
-			}
-			var ticket Ticket
-			if err := json.Unmarshal(item.Value, &ticket); err != nil || ticket.Type != IssueCollection {
-				warnings = append(warnings, RecordWarning{URI: item.URI, Error: "invalid ticket record"})
-				continue
-			}
-			if (ticket.TargetBranch != "") != pulls {
-				warnings = append(warnings, RecordWarning{URI: item.URI, Error: "ticket is not the requested resource kind"})
-				continue
-			}
-			if opts.Author != "" && item.Author != opts.Author {
-				continue
-			}
-			if opts.Match != nil && !opts.Match(ticket) {
-				continue
-			}
-			if pulls && item.State == "completed" {
-				item.State = "merged"
-			}
-			decoded = append(decoded, item)
-		}
+		decoded, pageWarnings := decodeTicketPage(page.Items, opts, pulls)
+		warnings = append(warnings, pageWarnings...)
 		return decoded, page.Cursor, nil
 	})
 	if err != nil {
@@ -71,6 +36,64 @@ func (t *Tangled) listTickets(ctx context.Context, repo string, opts ListOpts, p
 	}
 	return &List{Items: items, Warnings: warnings}, nil
 }
+
+func ticketListParams(repo, cursor string, opts ListOpts, pulls bool) map[string]any {
+	params := opts.params(repo, cursor)
+	delete(params, "author")
+	if !pulls {
+		return params
+	}
+	delete(params, "state")
+	if opts.State != "" {
+		state := opts.State
+		if state == "merged" {
+			state = "completed"
+		}
+		params["status"] = state
+	}
+	return params
+}
+
+func decodeTicketPage(rawItems []json.RawMessage, opts ListOpts, pulls bool) ([]ListItem, []RecordWarning) {
+	var decoded []ListItem
+	var warnings []RecordWarning
+	for _, raw := range rawItems {
+		item, ok, warning := decodeTicketItem(raw, opts, pulls)
+		if warning != nil {
+			warnings = append(warnings, *warning)
+			continue
+		}
+		if ok {
+			decoded = append(decoded, item)
+		}
+	}
+	return decoded, warnings
+}
+
+func decodeTicketItem(raw json.RawMessage, opts ListOpts, pulls bool) (ListItem, bool, *RecordWarning) {
+	var item ListItem
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return ListItem{}, false, &RecordWarning{Error: err.Error()}
+	}
+	var ticket Ticket
+	if err := json.Unmarshal(item.Value, &ticket); err != nil || ticket.Type != IssueCollection {
+		return ListItem{}, false, &RecordWarning{URI: item.URI, Error: "invalid ticket record"}
+	}
+	if (ticket.TargetBranch != "") != pulls {
+		return ListItem{}, false, &RecordWarning{URI: item.URI, Error: "ticket is not the requested resource kind"}
+	}
+	if opts.Author != "" && item.Author != opts.Author {
+		return ListItem{}, false, nil
+	}
+	if opts.Match != nil && !opts.Match(ticket) {
+		return ListItem{}, false, nil
+	}
+	if pulls && item.State == "completed" {
+		item.State = "merged"
+	}
+	return item, true, nil
+}
+
 func (t *Tangled) GetTicket(ctx context.Context, uri string) (*ListItem, error) {
 	var value struct {
 		URI    string `json:"uri"`
@@ -96,6 +119,7 @@ func (t *Tangled) GetTicket(ctx context.Context, uri string) (*ListItem, error) 
 	}
 	return &ListItem{URI: value.URI, CID: value.CID, Value: data, State: value.State, Author: value.Author.DID}, nil
 }
+
 func (t *Tangled) ListPatches(ctx context.Context, ticket string) ([]Patch, error) {
 	return fetchAllPages(ctx, 0, func(ctx context.Context, cursor string) ([]Patch, *string, error) {
 		var page struct {

@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func TestParseCommentDraft(t *testing.T) {
@@ -64,13 +64,7 @@ func TestCommentCommandsOpenEditorWhenBodyIsOmitted(t *testing.T) {
 			if service.kind != test.wantKind || service.body != "A comment" {
 				t.Fatalf("submission = kind %q, body %q", service.kind, service.body)
 			}
-			pathBytes, err := os.ReadFile(pathLog)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := os.Stat(string(pathBytes)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("submitted draft still exists: %v", err)
-			}
+			assertDraftRemoved(t, pathLog)
 		})
 	}
 }
@@ -104,15 +98,7 @@ func TestCommentCommandRetainsDraftWhenSubmissionFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "network unavailable; draft saved to") {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	pathBytes, readError := os.ReadFile(pathLog)
-	if readError != nil {
-		t.Fatal(readError)
-	}
-	path := string(pathBytes)
-	t.Cleanup(func() { _ = os.Remove(path) })
-	if _, statError := os.Stat(path); statError != nil {
-		t.Fatalf("saved draft %q: %v", path, statError)
-	}
+	assertDraftRetained(t, pathLog)
 }
 
 type testCommentService struct {

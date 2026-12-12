@@ -2,10 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newPRUpdateCommand(service *app.Service) *cobra.Command {
@@ -26,12 +28,10 @@ func newPRUpdateCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			var source *app.Target
-			if sourceRepository != "" {
-				parsed, err := app.ParseTarget(sourceRepository)
-				if err != nil {
-					return err
-				}
-				source = &parsed
+			if parsedSource, ok, parseErr := parseOptionalTarget(sourceRepository); parseErr != nil {
+				return parseErr
+			} else if ok {
+				source = &parsedSource
 			}
 			result, err := service.UpdatePullRound(cmd.Context(), app.UpdatePullRoundInput{
 				Target: target, Source: source, Head: head,
@@ -83,7 +83,7 @@ func newPREditCommand(service pullEditService) *cobra.Command {
 				body = &bodyText
 			}
 			if title == nil && body == nil && len(labels.AddLabels) == 0 && len(labels.RemoveLabels) == 0 {
-				return fmt.Errorf("provide --title, --body, --add-label or --remove-label")
+				return errors.New("provide --title, --body, --add-label or --remove-label")
 			}
 			target, err := resolveTargetFlag(cmd.Context(), repository, service)
 			if err != nil {
@@ -123,7 +123,7 @@ func newPRMergeCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(result *app.MergePullResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s merged\n", result.Rkey)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s merged\n", result.Rkey)
 			})
 		},
 	}
@@ -149,7 +149,7 @@ func newPRStateCommand(service *app.Service, use, status string) *cobra.Command 
 				return fmt.Errorf("%s pull request: %w", use, err)
 			}
 			return output(cmd, result, func(result *app.StateResult) {
-				fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s %s\n", result.Rkey, result.State)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s %s\n", result.Rkey, result.State)
 			})
 		},
 	}

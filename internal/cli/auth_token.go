@@ -3,8 +3,9 @@ package cli
 import (
 	"fmt"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newAuthTokenCommand(service *app.Service) *cobra.Command {
@@ -18,7 +19,7 @@ func newAuthTokenCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, app.AccessTokenResult{Token: token}, func(result app.AccessTokenResult) {
-				fmt.Fprintln(cmd.OutOrStdout(), result.Token)
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), result.Token)
 			})
 		},
 	}

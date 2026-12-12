@@ -27,12 +27,13 @@ func TestStringContents(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversize := filepath.Join(dir, "big.txt")
+	//nolint:gosec // creates test fixture file inside t.TempDir()
 	f, err := os.Create(oversize)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Truncate(maxStringContents + 1); err != nil {
-		f.Close()
+		_ = f.Close()
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -97,13 +98,7 @@ func TestStringCreateOpensEditorForTerminalInput(t *testing.T) {
 	if service.input.Filename != "main.go" || service.input.Contents != "package main\n" {
 		t.Fatalf("CreateString() input = %+v", service.input)
 	}
-	pathBytes, err := os.ReadFile(pathLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(string(pathBytes)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("submitted draft still exists: %v", err)
-	}
+	assertDraftRemoved(t, pathLog)
 }
 
 func TestStringCreateReadsNonterminalInputWithoutEditor(t *testing.T) {
@@ -185,15 +180,7 @@ func TestStringCreateRetainsDraftWhenSubmissionFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "network unavailable; draft saved to") {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	pathBytes, readError := os.ReadFile(pathLog)
-	if readError != nil {
-		t.Fatal(readError)
-	}
-	path := string(pathBytes)
-	t.Cleanup(func() { _ = os.Remove(path) })
-	if _, statError := os.Stat(path); statError != nil {
-		t.Fatalf("saved draft %q: %v", path, statError)
-	}
+	assertDraftRetained(t, pathLog)
 }
 
 func TestStringCreateRequiresFilenameBeforeOpeningEditor(t *testing.T) {
@@ -228,13 +215,7 @@ func TestStringCreateCancelsEmptyEditorDraft(t *testing.T) {
 	if service.calls != 0 {
 		t.Fatalf("CreateString() calls = %d, want 0", service.calls)
 	}
-	pathBytes, err := os.ReadFile(pathLog)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(string(pathBytes)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("canceled draft still exists: %v", err)
-	}
+	assertDraftRemoved(t, pathLog)
 }
 
 type testStringCreateService struct {
@@ -265,6 +246,7 @@ func (reader *oversizedStringReader) Read(data []byte) (int, error) {
 	reader.read += count
 	return count, nil
 }
+
 func TestStringContentsStopsReadingOversizedInput(t *testing.T) {
 	reader := &oversizedStringReader{}
 	_, _, err := stringContents(reader, nil, "input.txt")

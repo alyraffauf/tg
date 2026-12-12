@@ -9,6 +9,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
+
 	"github.com/alyraffauf/tg/internal/app"
 )
 
@@ -36,7 +37,7 @@ func localTimestamp(timestamp string) string {
 // emptyMessage is shown when rows is empty.
 func renderTable(writer io.Writer, header []string, rows [][]string, emptyMessage string) {
 	if len(rows) == 0 {
-		fmt.Fprintln(writer, emptyMessage)
+		_, _ = fmt.Fprintln(writer, emptyMessage)
 		return
 	}
 
@@ -51,11 +52,11 @@ func renderTable(writer io.Writer, header []string, rows [][]string, emptyMessag
 
 func renderPlainTable(writer io.Writer, header []string, rows [][]string) {
 	tw := tabwriter.NewWriter(writer, 0, 0, 3, ' ', tabwriter.TabIndent)
-	fmt.Fprintln(tw, strings.Join(header, "\t"))
+	_, _ = fmt.Fprintln(tw, strings.Join(header, "\t"))
 	for _, row := range rows {
-		fmt.Fprintln(tw, strings.Join(row, "\t"))
+		_, _ = fmt.Fprintln(tw, strings.Join(row, "\t"))
 	}
-	tw.Flush()
+	_ = tw.Flush()
 }
 
 // renderTerminalTable renders a styled table for interactive terminals. Cells
@@ -106,10 +107,7 @@ func newTerminalTable(header []string, rows [][]string, theme uiTheme) *table.Ta
 }
 
 func styleTableCell(style lipgloss.Style, header []string, rows [][]string, row, column int, theme uiTheme) lipgloss.Style {
-	if !theme.caps.colorEnabled {
-		return style
-	}
-	if row < 0 || row >= len(rows) || column < 0 || column >= len(header) || column >= len(rows[row]) {
+	if !theme.caps.colorEnabled || !tableCellInBounds(header, rows, row, column) {
 		return style
 	}
 
@@ -136,6 +134,10 @@ func styleTableCell(style lipgloss.Style, header []string, rows [][]string, row,
 		return theme.muted.Padding(0, 1)
 	}
 	return style
+}
+
+func tableCellInBounds(header []string, rows [][]string, row, column int) bool {
+	return row >= 0 && row < len(rows) && column >= 0 && column < len(header) && column < len(rows[row])
 }
 
 func labelNames(labels []app.Label) string {

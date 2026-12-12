@@ -1,11 +1,12 @@
 package cli
 
 import (
-	"fmt"
 	"io"
+	"strconv"
+
+	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/internal/app"
-	"github.com/spf13/cobra"
 )
 
 func newRepoListCommand(service *app.Service) *cobra.Command {
@@ -52,7 +53,7 @@ func repoRows(items []app.RepoItem, includeStars bool) [][]string {
 		}
 		row := []string{name, repo.Knot, repo.Description}
 		if includeStars {
-			row = append(row, fmt.Sprint(repo.Stars))
+			row = append(row, strconv.FormatInt(repo.Stars, 10))
 		} else {
 			row = append(row, shortDate(repo.CreatedAt))
 		}

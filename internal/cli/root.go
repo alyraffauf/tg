@@ -1,13 +1,14 @@
+// Package cli implements the Cobra command-line interface for tg.
 package cli
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 const (
@@ -101,7 +102,7 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		RequestTimeout: settings.RequestTimeout,
 	})
 	service.SetAccount(settings.Account)
-	if err := service.SetFosterKnot(settings.FosterKnot); err != nil {
+	if err = service.SetFosterKnot(settings.FosterKnot); err != nil {
 		renderError(errorOutput, err)
 		return err
 	}
@@ -114,7 +115,7 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 	// A not-authenticated error from any service method is surfaced as the
 	// familiar login hint, so individual commands don't each have to.
 	if errors.Is(err, app.ErrNotAuthenticated) {
-		err = fmt.Errorf("not logged in; run \"tg auth login\" first")
+		err = errors.New("not logged in; run \"tg auth login\" first")
 	}
 	if err != nil && !errors.Is(err, errPipelineFailed) {
 		renderError(errorOutput, err)
@@ -142,6 +143,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		}
 		command, args, err = root.Find(args[:len(args)-1])
 		if err != nil {
+			//nolint:nilerr // shell completion falls back to default flag settings for unrecognized partial commands
 			return flagSettings{}, nil
 		}
 		command.FParseErrWhitelist.UnknownFlags = true

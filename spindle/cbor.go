@@ -41,7 +41,7 @@ func decodeCBORMap(r io.Reader) (map[string]any, error) {
 		return nil, fmt.Errorf("CBOR map has %d entries; maximum is %d", length, maxCBORMapEntries)
 	}
 	result := make(map[string]any, length)
-	for i := uint64(0); i < length; i++ {
+	for i := range length {
 		key, err := decodeCBORValue(r)
 		if err != nil {
 			return nil, fmt.Errorf("read map key %d: %w", i, err)
@@ -58,6 +58,8 @@ func decodeCBORMap(r io.Reader) (map[string]any, error) {
 	}
 	return result, nil
 }
+
+type cborNull struct{}
 
 func decodeCBORValue(r io.Reader) (any, error) {
 	majorType, value, err := cborgen.CborReadHeader(r)
@@ -91,7 +93,7 @@ func decodeCBORValue(r io.Reader) (any, error) {
 		case 21:
 			return true, nil
 		case 22:
-			return nil, nil
+			return cborNull{}, nil
 		default:
 			return nil, fmt.Errorf("unsupported simple value %d", value)
 		}
@@ -108,8 +110,7 @@ func mapString(m map[string]any, key string) string {
 }
 
 func mapInt(m map[string]any, key string) int64 {
-	switch n := m[key].(type) {
-	case int64:
+	if n, ok := m[key].(int64); ok {
 		return n
 	}
 	return 0

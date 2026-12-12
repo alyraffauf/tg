@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
+
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/tangled"
-	"github.com/bluesky-social/indigo/atproto/atclient"
 )
 
 func TestTicketOperationsUseDirectLookupAndRejectUnexpectedRecords(t *testing.T) {
@@ -79,7 +80,7 @@ func TestTicketOperationsUseDirectLookupAndRejectUnexpectedRecords(t *testing.T)
 						t.Errorf("unexpected lookup URI: %s", uri)
 					}
 					if response == "empty" {
-						return nil, nil
+						return nil, lookupErr
 					}
 					return &item, lookupErr
 				}
@@ -158,7 +159,7 @@ func TestTicketReadRejectsInvalidKeyBeforeLookup(t *testing.T) {
 	view := service.appview.(testAppview)
 	view.getTicketHook = func(string) (*tangled.ListItem, error) {
 		t.Fatal("invalid record key reached the appview")
-		return nil, nil
+		return nil, errors.New("unexpected lookup")
 	}
 	service.appview = view
 	if _, err := service.ViewIssue(context.Background(), migrationTarget(), "ticket/other"); err == nil {

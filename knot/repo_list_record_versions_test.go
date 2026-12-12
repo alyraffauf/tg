@@ -41,15 +41,15 @@ func TestHistoricalRecordBlocksAndRemovalMetadata(t *testing.T) {
 			if r.URL.Query().Get("order") != "desc" || r.URL.Query().Get("uri") != uri {
 				t.Errorf("query=%s", r.URL)
 			}
-			fmt.Fprintf(w, `{"uri":%q,"versions":[{"changeId":"removed","editor":"did:plc:editor","createdAt":"now"}]}`, uri)
+			_, _ = fmt.Fprintf(w, `{"uri":%q,"versions":[{"changeId":"removed","editor":"did:plc:editor","createdAt":"now"}]}`, uri)
 		case "/xrpc/com.atproto.sync.getBlocks":
 			if r.URL.Query().Get("did") != "did:plc:repo" || r.URL.Query().Get("cids") != expected.String() {
 				t.Errorf("block query=%s", r.URL)
 			}
-			w.Write(archive.Bytes())
+			_, _ = w.Write(archive.Bytes())
 		default:
 			t.Errorf("unexpected request %s", r.URL)
-			w.WriteHeader(404)
+			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer server.Close()

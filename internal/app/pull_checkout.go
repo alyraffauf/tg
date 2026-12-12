@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/alyraffauf/tg/internal/gitutil"
+	"github.com/alyraffauf/tg/tangled"
 )
 
 // CheckoutPullInput configures reconstructing a pull request in a local
@@ -20,32 +21,9 @@ type CheckoutPullInput struct {
 
 // CheckoutPull downloads and applies the latest pull request patch.
 func (s *Service) CheckoutPull(ctx context.Context, in CheckoutPullInput) (*PRCheckoutResult, error) {
-	localTarget, localRecord, err := s.repoFromCWD(ctx)
+	target, targetRecord, targetRepoDID, err := s.resolveCheckoutTarget(ctx, in.Target)
 	if err != nil {
-		return nil, fmt.Errorf("detect local repository: %w", err)
-	}
-
-	target := localTarget
-	if in.Target != nil {
-		target = *in.Target
-	}
-	targetRecord := localRecord
-	if target != localTarget {
-		targetRecord, err = s.resolveRepo(ctx, target)
-		if err != nil {
-			return nil, err
-		}
-	}
-	localRepoDID := stringValue(localRecord.Value.RepoDid)
-	if localRepoDID == "" {
-		return nil, fmt.Errorf("repository %q has no repository DID", localTarget.String())
-	}
-	targetRepoDID := stringValue(targetRecord.Value.RepoDid)
-	if targetRepoDID == "" {
-		return nil, fmt.Errorf("repository %q has no repository DID", target.String())
-	}
-	if targetRepoDID != localRepoDID {
-		return nil, fmt.Errorf("pull request target %s does not match the current repository", target)
+		return nil, err
 	}
 
 	patch, err := s.PullPatch(ctx, target, in.Rkey)
@@ -60,25 +38,11 @@ func (s *Service) CheckoutPull(ctx context.Context, in CheckoutPullInput) (*PRCh
 	if branch == "" {
 		branch = "pr-" + in.Rkey
 	}
-	authHost := ""
-	authToken := ""
-	if targetRecord.IsPrivate() {
-		pds, _, err := s.authenticatedPDS(ctx)
-		if err != nil {
-			return nil, err
-		}
-		host, err := knotAuthorityFromHost(targetRecord.Value.Knot)
-		if err != nil {
-			return nil, fmt.Errorf("verify private repository Knot: %w", err)
-		}
-		token, err := pds.GetServiceAuth(ctx, targetRepoDID, "org.tangled.git.uploadPack")
-		if err != nil {
-			return nil, wrapPrivateAuthError("could not authorize HTTPS fetch of private repository", err)
-		}
-		authHost = host
-		authToken = token
+	authHost, authToken, err := s.privateCheckoutAuth(ctx, targetRecord, targetRepoDID)
+	if err != nil {
+		return nil, err
 	}
-	if err := s.git.CheckoutPatch(ctx, gitutil.CheckoutPatchParams{
+	if err = s.git.CheckoutPatch(ctx, gitutil.CheckoutPatchParams{
 		RepoDir:      in.RepoDir,
 		Branch:       branch,
 		TargetBranch: patch.TargetBranch,
@@ -90,4 +54,54 @@ func (s *Service) CheckoutPull(ctx context.Context, in CheckoutPullInput) (*PRCh
 		return nil, err
 	}
 	return &PRCheckoutResult{Rkey: in.Rkey, Branch: branch}, nil
+}
+
+func (s *Service) resolveCheckoutTarget(ctx context.Context, requested *Target) (Target, *tangled.Repo, string, error) {
+	localTarget, localRecord, err := s.repoFromCWD(ctx)
+	if err != nil {
+		return Target{}, nil, "", fmt.Errorf("detect local repository: %w", err)
+	}
+
+	target := localTarget
+	if requested != nil {
+		target = *requested
+	}
+	targetRecord := localRecord
+	if target != localTarget {
+		targetRecord, err = s.resolveRepo(ctx, target)
+		if err != nil {
+			return Target{}, nil, "", err
+		}
+	}
+	localRepoDID := stringValue(localRecord.Value.RepoDid)
+	if localRepoDID == "" {
+		return Target{}, nil, "", fmt.Errorf("repository %q has no repository DID", localTarget.String())
+	}
+	targetRepoDID := stringValue(targetRecord.Value.RepoDid)
+	if targetRepoDID == "" {
+		return Target{}, nil, "", fmt.Errorf("repository %q has no repository DID", target.String())
+	}
+	if targetRepoDID != localRepoDID {
+		return Target{}, nil, "", fmt.Errorf("pull request target %s does not match the current repository", target)
+	}
+	return target, targetRecord, targetRepoDID, nil
+}
+
+func (s *Service) privateCheckoutAuth(ctx context.Context, targetRecord *tangled.Repo, targetRepoDID string) (string, string, error) {
+	if !targetRecord.IsPrivate() {
+		return "", "", nil
+	}
+	pds, _, err := s.authenticatedPDS(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	host, err := knotAuthorityFromHost(targetRecord.Value.Knot)
+	if err != nil {
+		return "", "", fmt.Errorf("verify private repository Knot: %w", err)
+	}
+	token, err := pds.GetServiceAuth(ctx, targetRepoDID, "org.tangled.git.uploadPack")
+	if err != nil {
+		return "", "", wrapPrivateAuthError("could not authorize HTTPS fetch of private repository", err)
+	}
+	return host, token, nil
 }

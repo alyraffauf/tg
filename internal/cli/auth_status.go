@@ -5,8 +5,9 @@ import (
 	"io"
 
 	"charm.land/lipgloss/v2"
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newAuthStatusCommand(service *app.Service) *cobra.Command {

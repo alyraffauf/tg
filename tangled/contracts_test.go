@@ -28,7 +28,7 @@ func TestTicketAuthorFilterAppliesBeforeLimitAcrossPages(t *testing.T) {
 			key = "second"
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"items":[{"uri":"at://did:plc:repo/org.tangled.track.ticket/%s","cid":"cid","author":"%s","state":"open","value":{"$type":"org.tangled.track.ticket","title":{"$type":"org.tangled.markup.markdown#inline","text":"Title"},"state":"open","createdAt":"2026-10-01T00:00:00Z"}}]%s}`, key, author, cursor)
+		_, _ = fmt.Fprintf(w, `{"items":[{"uri":"at://did:plc:repo/org.tangled.track.ticket/%s","cid":"cid","author":"%s","state":"open","value":{"$type":"org.tangled.track.ticket","title":{"$type":"org.tangled.markup.markdown#inline","text":"Title"},"state":"open","createdAt":"2026-10-01T00:00:00Z"}}]%s}`, key, author, cursor)
 	}))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
@@ -37,6 +37,7 @@ func TestTicketAuthorFilterAppliesBeforeLimitAcrossPages(t *testing.T) {
 		t.Fatalf("result=%+v pages=%d err=%v", result, pages, err)
 	}
 }
+
 func TestTicketMatchAppliesBeforeLimitAcrossPages(t *testing.T) {
 	pages := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +49,7 @@ func TestTicketMatchAppliesBeforeLimitAcrossPages(t *testing.T) {
 			cursor = ""
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"items":[{"uri":"at://did:plc:repo/org.tangled.track.ticket/t%d","cid":"cid","author":"did:plc:alice","state":"open","value":{"$type":"org.tangled.track.ticket","title":{"text":"Title"},"state":"open"%s,"createdAt":"2026-10-01T00:00:00Z"}}]%s}`, pages, labels, cursor)
+		_, _ = fmt.Fprintf(w, `{"items":[{"uri":"at://did:plc:repo/org.tangled.track.ticket/t%d","cid":"cid","author":"did:plc:alice","state":"open","value":{"$type":"org.tangled.track.ticket","title":{"text":"Title"},"state":"open"%s,"createdAt":"2026-10-01T00:00:00Z"}}]%s}`, pages, labels, cursor)
 	}))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
@@ -60,13 +61,14 @@ func TestTicketMatchAppliesBeforeLimitAcrossPages(t *testing.T) {
 		t.Fatalf("result=%+v pages=%d err=%v", result, pages, err)
 	}
 }
+
 func TestPullFilterMapsMergedToCompletedStatus(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("status") != "completed" || r.URL.Query().Get("state") != "" {
 			t.Errorf("query=%s", r.URL.RawQuery)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"items":[{"uri":"at://did:plc:repo/org.tangled.track.ticket/key","author":"did:plc:alice","state":"completed","value":{"$type":"org.tangled.track.ticket","targetBranch":"main","title":{"text":"Title"},"state":"completed"}}]}`)
+		_, _ = fmt.Fprint(w, `{"items":[{"uri":"at://did:plc:repo/org.tangled.track.ticket/key","author":"did:plc:alice","state":"completed","value":{"$type":"org.tangled.track.ticket","targetBranch":"main","title":{"text":"Title"},"state":"completed"}}]}`)
 	}))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
@@ -75,13 +77,14 @@ func TestPullFilterMapsMergedToCompletedStatus(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
+
 func TestDetailedTicketUsesInitialAuthor(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/xrpc/org.tangled.track.getTicketView" || r.URL.Query().Get("uri") == "" {
 			t.Errorf("request=%s", r.URL)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"uri":"at://did:plc:repo/org.tangled.track.ticket/key","cid":"cid","author":{"did":"did:plc:alice"},"title":{"text":"Title"},"state":"closed","createdAt":"2026-10-01T00:00:00Z"}`)
+		_, _ = fmt.Fprint(w, `{"uri":"at://did:plc:repo/org.tangled.track.ticket/key","cid":"cid","author":{"did":"did:plc:alice"},"title":{"text":"Title"},"state":"closed","createdAt":"2026-10-01T00:00:00Z"}`)
 	}))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
@@ -90,20 +93,21 @@ func TestDetailedTicketUsesInitialAuthor(t *testing.T) {
 		t.Fatalf("item=%+v err=%v", item, err)
 	}
 }
+
 func TestFormatPatchStreamsTextAndMergeUsesCurrentEndpoint(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			if r.URL.Path != "/xrpc/org.tangled.temp.git.formatPatch" || r.URL.Query().Get("from") != "base" || r.URL.Query().Get("to") != "head" {
 				t.Errorf("request=%s", r.URL)
 			}
-			fmt.Fprint(w, "From commit Mon Sep 17 00:00:00 2001\n")
+			_, _ = fmt.Fprint(w, "From commit Mon Sep 17 00:00:00 2001\n")
 			return
 		}
 		if r.URL.Path != "/xrpc/org.tangled.temp.git.mergeCommit" || r.Header.Get("Authorization") != "Bearer push-token" {
 			t.Errorf("merge=%s auth=%s", r.URL, r.Header.Get("Authorization"))
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{}`)
+		_, _ = fmt.Fprint(w, `{}`)
 	}))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
@@ -115,6 +119,7 @@ func TestFormatPatchStreamsTextAndMergeUsesCurrentEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
 func FuzzManifestResponse(f *testing.F) {
 	f.Add([]byte(`{"uri":"at://did:plc:repo/org.tangled.repo.manifest/self","value":{"$type":"org.tangled.repo.manifest","declaration":{"owner":"did:plc:alice","name":"Repo"}}}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -130,13 +135,13 @@ func TestFormatPatchPreservesMirrorLagError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, `{"error":"RevisionNotFound","message":"head is not mirrored yet"}`)
+		_, _ = fmt.Fprint(w, `{"error":"RevisionNotFound","message":"head is not mirrored yet"}`)
 	}))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
 	_, err := client.FormatPatch(context.Background(), "did:plc:fork", "base", "head")
 	var apiError *atclient.APIError
-	if !errors.As(err, &apiError) || apiError.Name != "RevisionNotFound" || apiError.StatusCode != 404 {
+	if !errors.As(err, &apiError) || apiError.Name != "RevisionNotFound" || apiError.StatusCode != http.StatusNotFound {
 		t.Fatalf("err=%v", err)
 	}
 }
@@ -145,10 +150,10 @@ func TestIssueLimitSkipsPullBeforeCounting(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("cursor") == "" {
-			fmt.Fprint(w, `{"items":[{"uri":"pull","value":{"$type":"org.tangled.track.ticket","targetBranch":"main"}}],"cursor":"next"}`)
+			_, _ = fmt.Fprint(w, `{"items":[{"uri":"pull","value":{"$type":"org.tangled.track.ticket","targetBranch":"main"}}],"cursor":"next"}`)
 			return
 		}
-		fmt.Fprint(w, `{"items":[{"uri":"issue","value":{"$type":"org.tangled.track.ticket"}}]}`)
+		_, _ = fmt.Fprint(w, `{"items":[{"uri":"issue","value":{"$type":"org.tangled.track.ticket"}}]}`)
 	}))
 	defer server.Close()
 	client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}

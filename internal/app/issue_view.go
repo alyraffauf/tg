@@ -9,6 +9,7 @@ import (
 func (s *Service) ViewIssue(ctx context.Context, t Target, rkey string) (*ViewResult, error) {
 	return s.viewTicket(ctx, t, rkey, false)
 }
+
 func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bool) (*ViewResult, error) {
 	repo, err := s.resolveRepo(ctx, t)
 	if err != nil {

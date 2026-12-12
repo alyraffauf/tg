@@ -4,9 +4,10 @@
 
 ## Verify changes (in order)
 
-1. `nix fmt` — treefmt wrapper (gofmt, prettier, alejandra, shfmt/shellcheck, statix, deadnix). Without Nix, run those formatters directly.
-2. `nix build` — the real gate: compiles, runs `go test ./...`, and generates man pages + shell completions. **`go build` passing is not enough.**
-3. Quick iteration only: `go build ./cmd/tg`, `go test ./...`.
+1. `nix fmt` — treefmt wrapper (gofumpt, goimports, go-mod, prettier, alejandra, ruff-format, shfmt/shellcheck, statix, deadnix). Without Nix, run those formatters directly.
+2. Go lints — `nix build .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-lint .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-deadcode` (runs `golangci-lint run ./...`, `go vet ./...`, and `deadcode -test ./...` using `.golangci.yml`).
+3. `nix build` — the real gate: compiles, runs `go test ./...`, and generates man pages + shell completions. **`go build` passing is not enough.**
+4. Quick iteration only: `go build ./cmd/tg`, `go test ./...`.
 
 ## MCP server
 

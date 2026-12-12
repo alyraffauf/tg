@@ -84,11 +84,16 @@ func TestTransientOutputErase(t *testing.T) {
 		setup func(t *testing.T)
 	}{
 		{"not a terminal", func(t *testing.T) {
+			t.Helper()
 			fakeTerminal(t, 10, 24)
 			isTerminal = func(io.Writer) bool { return false }
 		}},
-		{"scrolled out of view", func(t *testing.T) { fakeTerminal(t, 10, 2) }},
+		{"scrolled out of view", func(t *testing.T) {
+			t.Helper()
+			fakeTerminal(t, 10, 2)
+		}},
 		{"dumb terminal", func(t *testing.T) {
+			t.Helper()
 			fakeTerminal(t, 10, 24)
 			lookupEnv = func(name string) (string, bool) { return "dumb", name == "TERM" }
 		}},

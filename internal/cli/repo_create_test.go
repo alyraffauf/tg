@@ -5,12 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func TestRenderRepoCreateReportsDefaultBranchAndWarnings(t *testing.T) {
@@ -34,7 +35,7 @@ func TestRenderRepoCreateReportsDefaultBranchAndWarnings(t *testing.T) {
 
 func TestRepoCreateRendersReceiptBeforeReturningLocalFailure(t *testing.T) {
 	for _, jsonMode := range []bool{false, true} {
-		t.Run(fmt.Sprint(jsonMode), func(t *testing.T) {
+		t.Run(strconv.FormatBool(jsonMode), func(t *testing.T) {
 			failure := errors.New("clone failed")
 			receipt := &app.RepoCreateResult{Handle: "owner.test", Name: "example", URI: "at://did:plc:repo/org.tangled.repo.manifest/self", RepoDID: "did:plc:repo", Declared: true, Warnings: []string{"indexing pending"}}
 			command := newRepoCreateCommand(func(context.Context, app.CreateRepoInput) (*app.RepoCreateResult, error) { return receipt, failure }, "", "22", "https")

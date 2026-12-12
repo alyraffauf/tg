@@ -3,6 +3,7 @@ package knot
 import (
 	"context"
 	"fmt"
+
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 

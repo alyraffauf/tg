@@ -9,9 +9,10 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 type pipelineLogsService interface {
@@ -42,13 +43,13 @@ remote in the current directory. Use --workflow to select workflows.`,
 			if err != nil {
 				return err
 			}
-			pipelineID := ""
+			var pipelineID string
 			if len(args) > 0 {
 				pipelineID = args[0]
 			} else {
-				status, err := service.PipelineStatus(cmd.Context(), target)
-				if err != nil {
-					return err
+				status, statusErr := service.PipelineStatus(cmd.Context(), target)
+				if statusErr != nil {
+					return statusErr
 				}
 				pipelineID = status.Pipeline.ID
 			}
@@ -80,15 +81,11 @@ remote in the current directory. Use --workflow to select workflows.`,
 	return command
 }
 
-func renderPipelineLogEvent(stdout, stderr io.Writer, event app.PipelineLogEvent, terminal bool) error {
-	return renderPipelineLogEventStreams(stdout, stderr, event, terminal, terminal)
-}
-
 func renderPipelineLogEventStreams(stdout, stderr io.Writer, event app.PipelineLogEvent, stdoutColor, stderrColor bool) error {
 	switch {
 	case event.Control != nil:
 		if event.Control.Status == "start" {
-			renderStepHeader(stdout, event.Control, stdoutColor)
+			return renderStepHeader(stdout, event.Control, stdoutColor)
 		}
 	case event.Data != nil:
 		if event.Data.Stream == "stdout" {
@@ -132,22 +129,27 @@ func renderPipelineLogEventMarkdown(stdout, stderr io.Writer, event app.Pipeline
 	return nil
 }
 
-func renderStepHeader(w io.Writer, control *app.PipelineLogControl, terminal bool) {
+func renderStepHeader(w io.Writer, control *app.PipelineLogControl, terminal bool) error {
 	sep := "──"
 	tag := control.Workflow
 	if terminal {
 		sep = lipgloss.NewStyle().Faint(true).Render(sep)
 		tag = lipgloss.NewStyle().Foreground(workflowColor(control.Workflow)).Render(tag)
 	}
-	fmt.Fprintf(w, "\n%s %s: %s ", sep, tag, control.Content)
+	if _, err := fmt.Fprintf(w, "\n%s %s: %s ", sep, tag, control.Content); err != nil {
+		return err
+	}
 	if control.Command != nil {
 		command := "$ " + *control.Command
 		if terminal {
 			command = lipgloss.NewStyle().Faint(true).Render(command)
 		}
-		fmt.Fprintf(w, "(%s) ", command)
+		if _, err := fmt.Fprintf(w, "(%s) ", command); err != nil {
+			return err
+		}
 	}
-	fmt.Fprintf(w, "%s\n", sep)
+	_, err := fmt.Fprintf(w, "%s\n", sep)
+	return err
 }
 
 func writeLogLines(w io.Writer, data *app.PipelineLogData, terminal bool) error {
@@ -159,11 +161,13 @@ func writeLogLines(w io.Writer, data *app.PipelineLogData, terminal bool) error 
 	if terminal {
 		tag = lipgloss.NewStyle().Foreground(workflowColor(data.Workflow)).Render(tag)
 	}
-	for _, line := range strings.Split(content, "\n") {
+	for line := range strings.SplitSeq(content, "\n") {
 		if terminal && data.Stream == "stderr" {
 			line = lipgloss.NewStyle().Foreground(lipgloss.Yellow).Render(line)
 		}
-		fmt.Fprintf(w, "[%s] %s\n", tag, line)
+		if _, err := fmt.Fprintf(w, "[%s] %s\n", tag, line); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -1,3 +1,4 @@
+// Package knot provides a client for Tangled knot server XRPC procedures.
 package knot
 
 import (
@@ -42,5 +43,5 @@ type bearerAuth string
 
 func (b bearerAuth) DoWithAuth(c *http.Client, req *http.Request, _ syntax.NSID) (*http.Response, error) {
 	req.Header.Set("Authorization", "Bearer "+string(b))
-	return c.Do(req)
+	return c.Do(req) //nolint:gosec // knot host URL is configured by the caller or repo record
 }

@@ -5,8 +5,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/alyraffauf/tg/internal/app"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func newPipelineCancelCommand(service *app.Service) *cobra.Command {
@@ -43,15 +44,15 @@ in the current directory.`,
 func renderPipelineCancellation(writer io.Writer, result *app.PipelineCancelResult, selectedWorkflows bool) {
 	if !result.CancellationRequested {
 		if selectedWorkflows {
-			fmt.Fprintln(writer, "None of the selected workflows are blocked, pending or running.")
+			_, _ = fmt.Fprintln(writer, "None of the selected workflows are blocked, pending or running.")
 			return
 		}
-		fmt.Fprintf(writer, "Pipeline %s has no blocked, pending or running workflows.\n", result.Pipeline)
+		_, _ = fmt.Fprintf(writer, "Pipeline %s has no blocked, pending or running workflows.\n", result.Pipeline)
 		return
 	}
 	if !selectedWorkflows {
-		fmt.Fprintf(writer, "Cancellation requested for pipeline %s.\n", result.Pipeline)
+		_, _ = fmt.Fprintf(writer, "Cancellation requested for pipeline %s.\n", result.Pipeline)
 		return
 	}
-	fmt.Fprintf(writer, "Cancellation requested for workflows %s in pipeline %s.\n", strings.Join(result.Workflows, ", "), result.Pipeline)
+	_, _ = fmt.Fprintf(writer, "Cancellation requested for workflows %s in pipeline %s.\n", strings.Join(result.Workflows, ", "), result.Pipeline)
 }

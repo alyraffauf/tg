@@ -10,6 +10,8 @@ import (
 // renderJSON writes indented JSON to writer. Interactive color terminals
 // receive syntax-highlighted output with identical text content; piped,
 // redirected, and NO_COLOR streams receive plain JSON unchanged for consumers.
+//
+//nolint:forbidigo // JSON serialization boundary accepts any domain result
 func renderJSON(writer io.Writer, data any) error {
 	caps := detectJSONTerminalCaps(writer)
 	if !caps.colorEnabled {
@@ -38,53 +40,62 @@ func highlightJSON(raw string, theme uiTheme) string {
 	out.Grow(len(raw) * 2)
 
 	for i := 0; i < len(raw); {
-		ch := raw[i]
-		switch {
-		case isJSONSpace(ch):
-			start := i
-			for i < len(raw) && isJSONSpace(raw[i]) {
-				i++
-			}
-			out.WriteString(raw[start:i])
-
-		case ch == '{' || ch == '}' || ch == '[' || ch == ']' || ch == ':' || ch == ',':
-			out.WriteString(theme.jsonPunct.Render(raw[i : i+1]))
-			i++
-
-		case ch == '"':
-			end := scanJSONString(raw, i)
-			token := raw[i:end]
-			if isObjectKey(raw, end) {
-				out.WriteString(theme.jsonKey.Render(token))
-			} else {
-				out.WriteString(theme.jsonString.Render(token))
-			}
-			i = end
-
-		case ch == '-' || (ch >= '0' && ch <= '9'):
-			end := scanJSONNumber(raw, i)
-			out.WriteString(theme.jsonNumber.Render(raw[i:end]))
-			i = end
-
-		case strings.HasPrefix(raw[i:], "true"):
-			out.WriteString(theme.jsonBool.Render("true"))
-			i += 4
-
-		case strings.HasPrefix(raw[i:], "false"):
-			out.WriteString(theme.jsonBool.Render("false"))
-			i += 5
-
-		case strings.HasPrefix(raw[i:], "null"):
-			out.WriteString(theme.jsonNull.Render("null"))
-			i += 4
-
-		default:
-			out.WriteByte(ch)
-			i++
-		}
+		rendered, next := highlightJSONToken(raw, i, theme)
+		out.WriteString(rendered)
+		i = next
 	}
 
 	return out.String()
+}
+
+func highlightJSONToken(raw string, i int, theme uiTheme) (string, int) {
+	ch := raw[i]
+	switch {
+	case isJSONSpace(ch):
+		end := scanJSONSpace(raw, i)
+		return raw[i:end], end
+	case isJSONPunct(ch):
+		return theme.jsonPunct.Render(raw[i : i+1]), i + 1
+	case ch == '"':
+		end := scanJSONString(raw, i)
+		token := raw[i:end]
+		if isObjectKey(raw, end) {
+			return theme.jsonKey.Render(token), end
+		}
+		return theme.jsonString.Render(token), end
+	case isJSONNumberStart(ch):
+		end := scanJSONNumber(raw, i)
+		return theme.jsonNumber.Render(raw[i:end]), end
+	case strings.HasPrefix(raw[i:], "true"):
+		return theme.jsonBool.Render("true"), i + 4
+	case strings.HasPrefix(raw[i:], "false"):
+		return theme.jsonBool.Render("false"), i + 5
+	case strings.HasPrefix(raw[i:], "null"):
+		return theme.jsonNull.Render("null"), i + 4
+	default:
+		return raw[i : i+1], i + 1
+	}
+}
+
+func isJSONPunct(ch byte) bool {
+	switch ch {
+	case '{', '}', '[', ']', ':', ',':
+		return true
+	default:
+		return false
+	}
+}
+
+func isJSONNumberStart(ch byte) bool {
+	return ch == '-' || (ch >= '0' && ch <= '9')
+}
+
+func scanJSONSpace(raw string, start int) int {
+	i := start
+	for i < len(raw) && isJSONSpace(raw[i]) {
+		i++
+	}
+	return i
 }
 
 func isJSONSpace(ch byte) bool {

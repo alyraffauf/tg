@@ -30,6 +30,10 @@ steps:
       fi
   - name: "Check formatting"
     command: "nix --extra-experimental-features 'nix-command flakes' fmt -- --ci"
+  - name: "Lint Go"
+    command: |
+      sys=$(nix --extra-experimental-features 'nix-command flakes' eval --raw --impure --expr builtins.currentSystem)
+      nix --extra-experimental-features 'nix-command flakes' build ".#checks.${sys}.go-lint" ".#checks.${sys}.go-deadcode"
   - name: "Build tg"
     command: "nix --extra-experimental-features 'nix-command flakes' build .#tg"
   - name: "Build tgmcp"
