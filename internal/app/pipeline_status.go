@@ -65,7 +65,7 @@ func (s *Service) PipelineStatuses(ctx context.Context, target Target, commits [
 	for _, pipeline := range pipelines {
 		key := strings.ToLower(pipeline.Commit)
 		existing, found := latestByCommit[key]
-		if !found || pipeline.CreatedAt > existing.CreatedAt {
+		if !found || comparePipelinesNewestFirst(pipeline, existing) < 0 {
 			latestByCommit[key] = pipeline
 		}
 	}

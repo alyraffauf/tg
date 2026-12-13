@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/alyraffauf/tg/spindle"
 )
@@ -99,7 +100,7 @@ func listPipelineCommitBatches(ctx context.Context, client pipelineClient, repoD
 			Repo:     repoDID,
 			Commits:  commits[start:end],
 			Triggers: triggers,
-		}, 0)
+		}, maxItems)
 		if err != nil {
 			return nil, err
 		}
@@ -113,6 +114,18 @@ func listPipelineCommitBatches(ctx context.Context, client pipelineClient, repoD
 }
 
 func comparePipelinesNewestFirst(a, b Pipeline) int {
+	aTime, aErr := time.Parse(time.RFC3339Nano, a.CreatedAt)
+	bTime, bErr := time.Parse(time.RFC3339Nano, b.CreatedAt)
+	switch {
+	case aErr == nil && bErr == nil:
+		if cmp := bTime.Compare(aTime); cmp != 0 {
+			return cmp
+		}
+	case aErr == nil:
+		return -1
+	case bErr == nil:
+		return 1
+	}
 	if a.CreatedAt > b.CreatedAt {
 		return -1
 	}

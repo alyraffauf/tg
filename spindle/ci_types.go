@@ -1,6 +1,7 @@
 package spindle
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 
@@ -29,10 +30,11 @@ type QueryPipelinesInput struct {
 
 // SubscribeLogsOptions configures org.tangled.ci.subscribePipelineLogs.
 type SubscribeLogsOptions struct {
-	Repo        string
-	Workflows   []string
-	Live        bool
-	RetryDelays []time.Duration
+	Repo            string
+	Workflows       []string
+	Live            bool
+	RetryDelays     []time.Duration
+	TokenForAttempt func(context.Context) (string, error)
 }
 
 // Description is returned by org.tangled.spindle.describeSpindle.

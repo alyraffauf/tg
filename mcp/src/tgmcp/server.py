@@ -558,7 +558,7 @@ async def spindle_info(
         raise ToolError("Provide either repo or host")
     if repo is not None and host is not None:
         raise ToolError("Provide only one of repo or host")
-    arguments = ["pipeline", "spindle"]
+    arguments = ["pipeline", "spindle", "--public-only"]
     if host is not None:
         arguments.append(f"--host={host}")
     else:

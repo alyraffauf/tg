@@ -996,5 +996,6 @@ async def test_pipeline_filters_statuses_and_spindle_info(
         "--json",
         "pipeline",
         "spindle",
+        "--public-only",
         "--host=spindle.example",
     ]

@@ -2,6 +2,7 @@ package atproto
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -45,6 +46,21 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 		Timeout:   timeout,
 		Transport: transport,
 	}
+}
+
+// NewPublicHTTPClient returns an HTTP client whose dialer rejects loopback,
+// link-local, private, and unspecified addresses and refuses redirects.
+func NewPublicHTTPClient(timeout time.Duration) *http.Client {
+	client := NewHTTPClient(timeout)
+	ssrfDialer := ssrf.PublicOnlyDialer()
+	ssrfDialer.Timeout = client.Timeout
+	if transport, ok := client.Transport.(*http.Transport); ok {
+		transport.DialContext = ssrfDialer.DialContext
+	}
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return errors.New("redirects are not allowed for restricted requests")
+	}
+	return client
 }
 
 // NewDirectory returns an identity.Directory whose HTTP, PLC, TLS handshake,

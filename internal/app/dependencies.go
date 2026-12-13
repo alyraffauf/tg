@@ -119,6 +119,7 @@ type pipelineClient interface {
 
 type spindleClientFactory interface {
 	New(string) (pipelineClient, error)
+	NewPublicOnly(string) (pipelineClient, error)
 	NewWithToken(string, string) (pipelineClient, error)
 }
 
@@ -186,6 +187,14 @@ type productionSpindleFactory struct {
 
 func (f productionSpindleFactory) New(host string) (pipelineClient, error) {
 	return spindle.New(host, f.httpClient)
+}
+
+func (f productionSpindleFactory) NewPublicOnly(host string) (pipelineClient, error) {
+	timeout := DefaultRequestTimeout
+	if f.httpClient != nil && f.httpClient.Timeout > 0 {
+		timeout = f.httpClient.Timeout
+	}
+	return spindle.New(host, atproto.NewPublicHTTPClient(timeout))
 }
 
 func (f productionSpindleFactory) NewWithToken(host, token string) (pipelineClient, error) {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -291,6 +293,10 @@ func (f testSpindleFactory) New(string) (pipelineClient, error) {
 	return f.client, nil
 }
 
+func (f testSpindleFactory) NewPublicOnly(string) (pipelineClient, error) {
+	return f.client, nil
+}
+
 func (f testSpindleFactory) NewWithToken(string, string) (pipelineClient, error) {
 	return f.client, nil
 }
@@ -534,6 +540,103 @@ func TestSpindleInfoCombinesDescribeAndHealth(t *testing.T) {
 		t.Fatalf("SpindleInfo() error = %v", err)
 	}
 	if info.DID != "did:web:spindle.example" || info.Version != "0.5.0" || !info.Healthy || info.HealthStatus != 200 || info.ContactEmail != "ci@example.com" {
+		t.Fatalf("info = %+v", info)
+	}
+}
+
+func TestPipelineStatusesComparesFractionalRFC3339Chronologically(t *testing.T) {
+	commit := strings.Repeat("c", 40)
+	client := &testPipelineClient{
+		responses: []*spindle.QueryPipelinesOutput{
+			{
+				Pipelines: []spindle.Pipeline{
+					{ID: "older", Commit: commit, CreatedAt: "2026-10-02T00:00:00Z", Workflows: []spindle.Workflow{{ID: "ci", Status: "failed"}}},
+					{ID: "newer", Commit: commit, CreatedAt: "2026-10-02T00:00:00.1Z", Workflows: []spindle.Workflow{{ID: "ci", Status: "success"}}},
+				},
+			},
+		},
+	}
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+		Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+	}}}
+	service.spindle = testSpindleFactory{client: client}
+
+	result, err := service.PipelineStatuses(context.Background(), Target{Handle: "owner.test", Repo: "example"}, []string{commit})
+	if err != nil {
+		t.Fatalf("PipelineStatuses() error = %v", err)
+	}
+	if len(result.Items) != 1 || result.Items[0].Pipeline.ID != "newer" || result.HasFailures {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestListPipelinesAppliesLimitPerCommitBatch(t *testing.T) {
+	commits := make([]string, 26)
+	for i := range commits {
+		commits[i] = fmt.Sprintf("%040x", i+1)
+	}
+	client := &testPipelineClient{
+		responses: []*spindle.QueryPipelinesOutput{
+			{
+				Pipelines: []spindle.Pipeline{{ID: "p1", Commit: commits[0], CreatedAt: "2026-10-02T00:00:00Z"}},
+				Cursor:    "more-pages",
+			},
+			{
+				Pipelines: []spindle.Pipeline{{ID: "p2", Commit: commits[25], CreatedAt: "2026-10-02T00:00:00.5Z"}},
+				Cursor:    "more-pages",
+			},
+		},
+	}
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+		Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+	}}}
+	service.spindle = testSpindleFactory{client: client}
+
+	got, err := service.ListPipelines(context.Background(), Target{Handle: "owner.test", Repo: "example"}, PipelineListOptions{
+		Commits: commits,
+		Limit:   1,
+	})
+	if err != nil {
+		t.Fatalf("ListPipelines() error = %v", err)
+	}
+	if len(got) != 1 || got[0].ID != "p2" {
+		t.Fatalf("got = %+v", got)
+	}
+	if len(client.queryInputs) != 2 || client.queryInputs[0].Limit != 1 || client.queryInputs[1].Limit != 1 {
+		t.Fatalf("queryInputs = %+v", client.queryInputs)
+	}
+}
+
+func TestSpindleInfoPublicOnlyBlocksLoopbackAndAllowsApproved(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/xrpc/org.tangled.spindle.describeSpindle" {
+			_, _ = fmt.Fprint(w, `{"did":"did:web:spindle.local","version":"1.0.0"}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"status":"ok"}`)
+	}))
+	defer server.Close()
+
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	service.spindle = productionSpindleFactory{httpClient: server.Client()}
+
+	t.Setenv("TG_SPINDLE_ALLOW_PRIVATE", "")
+	if _, err := service.SpindleInfo(context.Background(), nil, server.URL, SpindleInfoOptions{PublicOnly: true}); err == nil {
+		t.Fatal("SpindleInfo(PublicOnly=true) reached loopback server")
+	}
+	if _, err := service.SpindleInfo(context.Background(), nil, "http://127.0.0.1:8080", SpindleInfoOptions{PublicOnly: true}); err == nil {
+		t.Fatal("SpindleInfo(PublicOnly=true) allowed plaintext http")
+	}
+
+	t.Setenv("TG_SPINDLE_ALLOW_PRIVATE", server.URL)
+	info, err := service.SpindleInfo(context.Background(), nil, server.URL, SpindleInfoOptions{PublicOnly: true})
+	if err != nil {
+		t.Fatalf("approved SpindleInfo() error = %v", err)
+	}
+	if !info.Healthy || info.DID != "did:web:spindle.local" {
 		t.Fatalf("info = %+v", info)
 	}
 }

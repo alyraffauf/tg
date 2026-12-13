@@ -105,3 +105,27 @@ func TestSpindleHealthFallsBackFromXRPCHealthToRootHealth(t *testing.T) {
 		t.Fatalf("health = %+v", health)
 	}
 }
+
+func TestSpindleHealthDoesNotMask503BehindLegacyRoute(t *testing.T) {
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/xrpc/_health" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Health(context.Background()); err == nil {
+		t.Fatal("Health() succeeded, want 503 error")
+	}
+	if !slices.Equal(paths, []string{"/xrpc/_health"}) {
+		t.Fatalf("paths = %v, want only /xrpc/_health", paths)
+	}
+}

@@ -25,18 +25,21 @@ func (s *Service) PipelineLogs(ctx context.Context, target Target, pipelineID st
 	if err != nil {
 		return err
 	}
-	logClient := client
-	if repo.IsPrivate() {
-		logClient, err = s.pipelineReadClientForRepo(ctx, repo, spindleHost, repoDID, "org.tangled.ci.subscribePipelineLogs")
-		if err != nil {
-			return err
-		}
-	}
-	return logClient.SubscribePipelineLogsWithOptions(ctx, pipelineID, spindle.SubscribeLogsOptions{
+	opts := spindle.SubscribeLogsOptions{
 		Repo:      repoDID,
 		Workflows: workflows,
 		Live:      pipelineHasUnfinishedWorkflow(pipeline.Workflows),
-	}, func(event spindle.PipelineLogEvent) error {
+	}
+	if repo.IsPrivate() {
+		opts.TokenForAttempt = func(attemptCtx context.Context) (string, error) {
+			pds, _, authErr := s.authenticatedPDS(attemptCtx)
+			if authErr != nil {
+				return "", authErr
+			}
+			return s.spindleTokenForRepo(attemptCtx, repo, pds, spindleHost, repoDID, "org.tangled.ci.subscribePipelineLogs")
+		}
+	}
+	return client.SubscribePipelineLogsWithOptions(ctx, pipelineID, opts, func(event spindle.PipelineLogEvent) error {
 		return onEvent(PipelineLogEvent{
 			Type:    event.Type,
 			Control: convertControl(event.Control),

@@ -13,6 +13,7 @@ import (
 
 func newPipelineSpindleCommand(service *app.Service) *cobra.Command {
 	var host string
+	var publicOnly bool
 	command := &cobra.Command{
 		Use:   "spindle [handle/repo]",
 		Short: "Inspect a repository's CI spindle and health",
@@ -34,7 +35,7 @@ remote in the current directory.`,
 				}
 				target = &resolved
 			}
-			info, err := service.SpindleInfo(cmd.Context(), target, host)
+			info, err := service.SpindleInfo(cmd.Context(), target, host, app.SpindleInfoOptions{PublicOnly: publicOnly})
 			if err != nil {
 				return err
 			}
@@ -44,6 +45,8 @@ remote in the current directory.`,
 		},
 	}
 	command.Flags().StringVar(&host, "host", "", "Spindle hostname, URL, or DID to inspect directly")
+	command.Flags().BoolVar(&publicOnly, "public-only", false, "Restrict probes to public HTTPS endpoints (unless approved in TG_SPINDLE_ALLOW_PRIVATE)")
+	_ = command.Flags().MarkHidden("public-only")
 	return command
 }
 

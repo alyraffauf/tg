@@ -7,6 +7,8 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -295,16 +297,16 @@ func TestSubscribePipelineLogsLiveReconnectsAndDeduplicatesPerWorkflow(t *testin
 			)...,
 		)
 	}
-	attempts := 0
+	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		attempts++
+		attempt := attempts.Add(1)
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			t.Error(err)
 			return
 		}
 		defer func() { _ = conn.Close() }()
-		if attempts == 1 {
+		if attempt == 1 {
 			_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("build.yml", "line 1"))
 			_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("test.yml", "t1"))
 			// Drop abruptly without a normal close frame.
@@ -338,8 +340,8 @@ func TestSubscribePipelineLogsLiveReconnectsAndDeduplicatesPerWorkflow(t *testin
 		t.Fatalf("SubscribePipelineLogsWithOptions() error = %v", err)
 	}
 	want := []string{"build.yml:line 1", "test.yml:t1", "build.yml:line 2", "test.yml:t2"}
-	if attempts != 2 || len(got) != len(want) {
-		t.Fatalf("attempts=%d got=%v want=%v", attempts, got, want)
+	if attempts.Load() != 2 || len(got) != len(want) {
+		t.Fatalf("attempts=%d got=%v want=%v", attempts.Load(), got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
@@ -348,10 +350,81 @@ func TestSubscribePipelineLogsLiveReconnectsAndDeduplicatesPerWorkflow(t *testin
 	}
 }
 
+func TestSubscribePipelineLogsLiveReconnectsOnGoingAwayAndRefreshesToken(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	dataFrame := func(content string) []byte {
+		return append(
+			cborMap([2][]byte{cborString("t"), cborString("#data")}),
+			cborMap(
+				[2][]byte{cborString("workflow"), cborString("build.yml")},
+				[2][]byte{cborString("content"), cborString(content)},
+			)...,
+		)
+	}
+	var attempts atomic.Int32
+	var mu sync.Mutex
+	var authHeaders []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempt := attempts.Add(1)
+		mu.Lock()
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+		mu.Unlock()
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if attempt == 1 {
+			_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("line 1"))
+			_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, "restarting"))
+			return
+		}
+		_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("line 1"))
+		_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("line 2"))
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "done"))
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tokenSeq atomic.Int32
+	var got []string
+	err = client.SubscribePipelineLogsWithOptions(context.Background(), "pipeline", SubscribeLogsOptions{
+		Repo:        "did:plc:repo",
+		Live:        true,
+		RetryDelays: []time.Duration{time.Millisecond, time.Millisecond},
+		TokenForAttempt: func(context.Context) (string, error) {
+			if tokenSeq.Add(1) == 1 {
+				return "tok-1", nil
+			}
+			return "tok-2", nil
+		},
+	}, func(event PipelineLogEvent) error {
+		if event.Data != nil {
+			got = append(got, event.Data.Content)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("SubscribePipelineLogsWithOptions() error = %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts.Load() != 2 || len(authHeaders) != 2 || authHeaders[0] != "Bearer tok-1" || authHeaders[1] != "Bearer tok-2" {
+		t.Fatalf("attempts=%d authHeaders=%v", attempts.Load(), authHeaders)
+	}
+	if len(got) != 2 || got[0] != "line 1" || got[1] != "line 2" {
+		t.Fatalf("got=%v", got)
+	}
+}
+
 func TestSubscribePipelineLogsDoesNotRetryHTTP404(t *testing.T) {
-	attempts := 0
+	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		attempts++
+		attempts.Add(1)
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer server.Close()
@@ -365,7 +438,7 @@ func TestSubscribePipelineLogsDoesNotRetryHTTP404(t *testing.T) {
 		Live:        true,
 		RetryDelays: []time.Duration{time.Millisecond, time.Millisecond},
 	}, func(PipelineLogEvent) error { return nil })
-	if err == nil || attempts != 1 {
-		t.Fatalf("attempts=%d err=%v, want 1 attempt with error", attempts, err)
+	if err == nil || attempts.Load() != 1 {
+		t.Fatalf("attempts=%d err=%v, want 1 attempt with error", attempts.Load(), err)
 	}
 }

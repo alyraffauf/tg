@@ -66,7 +66,7 @@ func (c *Client) SubscribePipelineLogsWithOptions(ctx context.Context, pipelineI
 				return err
 			}
 		}
-		err := c.runPipelineLogAttempt(ctx, streamURL, emitted, onEvent)
+		err := c.runPipelineLogAttempt(ctx, streamURL, opts, emitted, onEvent)
 		if err == nil {
 			return nil
 		}
@@ -91,8 +91,16 @@ func waitLogRetry(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-func (c *Client) runPipelineLogAttempt(ctx context.Context, streamURL string, emitted map[logEventCounterKey]int, onEvent func(PipelineLogEvent) error) error {
-	conn, statusCode, err := c.dialLogStream(ctx, streamURL)
+func (c *Client) runPipelineLogAttempt(ctx context.Context, streamURL string, opts SubscribeLogsOptions, emitted map[logEventCounterKey]int, onEvent func(PipelineLogEvent) error) error {
+	var tokenOverride string
+	if opts.TokenForAttempt != nil {
+		token, err := opts.TokenForAttempt(ctx)
+		if err != nil {
+			return err
+		}
+		tokenOverride = token
+	}
+	conn, statusCode, err := c.dialLogStream(ctx, streamURL, tokenOverride)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -114,7 +122,7 @@ func (c *Client) runPipelineLogAttempt(ctx context.Context, streamURL string, em
 		}
 	}()
 
-	return readPipelineLogStream(ctx, conn, emitted, onEvent)
+	return readPipelineLogStream(ctx, conn, opts.Live, emitted, onEvent)
 }
 
 func (c *Client) subscribeLogsURL(pipelineID string, workflows, repo []string) (string, error) {
@@ -142,9 +150,11 @@ func (c *Client) subscribeLogsURL(pipelineID string, workflows, repo []string) (
 	return u.String(), nil
 }
 
-func (c *Client) dialLogStream(ctx context.Context, streamURL string) (*websocket.Conn, int, error) {
+func (c *Client) dialLogStream(ctx context.Context, streamURL, tokenOverride string) (*websocket.Conn, int, error) {
 	var headers http.Header
-	if token, ok := c.Auth.(bearerAuth); ok && token != "" {
+	if tokenOverride != "" {
+		headers = http.Header{"Authorization": []string{"Bearer " + tokenOverride}}
+	} else if token, ok := c.Auth.(bearerAuth); ok && token != "" {
 		headers = http.Header{"Authorization": []string{"Bearer " + string(token)}}
 	}
 	handshakeTimeout := 30 * time.Second
@@ -166,7 +176,7 @@ func (c *Client) dialLogStream(ctx context.Context, streamURL string) (*websocke
 	return conn, statusCode, nil
 }
 
-func readPipelineLogStream(ctx context.Context, conn *websocket.Conn, emitted map[logEventCounterKey]int, onEvent func(PipelineLogEvent) error) error {
+func readPipelineLogStream(ctx context.Context, conn *websocket.Conn, live bool, emitted map[logEventCounterKey]int, onEvent func(PipelineLogEvent) error) error {
 	replay := make(map[logEventCounterKey]int, len(emitted))
 	maps.Copy(replay, emitted)
 	for {
@@ -175,7 +185,7 @@ func readPipelineLogStream(ctx context.Context, conn *websocket.Conn, emitted ma
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+			if websocket.IsCloseError(err, websocket.CloseNormalClosure) || (!live && websocket.IsCloseError(err, websocket.CloseGoingAway)) {
 				return nil
 			}
 			return &logStreamError{
