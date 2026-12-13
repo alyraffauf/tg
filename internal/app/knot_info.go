@@ -24,7 +24,8 @@ func (s *Service) KnotInfo(ctx context.Context, hostOrDID string, opts ...KnotPr
 	if len(opts) > 0 {
 		options = opts[0]
 	}
-	host, err := s.resolveKnotProbeHost(ctx, hostOrDID)
+	resolver := s.resolverForProbe(options.PublicOnly)
+	host, err := resolveKnotProbeHost(ctx, resolver, hostOrDID)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +70,8 @@ func (s *Service) KnotMembers(ctx context.Context, hostOrDID string, opts ...Kno
 	if len(opts) > 0 {
 		options = opts[0]
 	}
-	host, err := s.resolveKnotProbeHost(ctx, hostOrDID)
+	resolver := s.resolverForProbe(options.PublicOnly)
+	host, err := resolveKnotProbeHost(ctx, resolver, hostOrDID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +87,7 @@ func (s *Service) KnotMembers(ctx context.Context, hostOrDID string, opts ...Kno
 	items := make([]KnotMember, 0, len(raw))
 	for _, member := range raw {
 		handle := ""
-		if resolved := s.ownerHandle(ctx, member.DID); resolved != member.DID {
+		if resolved := resolveHandleForDID(ctx, resolver, member.DID); resolved != "" {
 			handle = resolved
 		}
 		items = append(items, KnotMember{
@@ -101,13 +103,31 @@ func (s *Service) KnotMembers(ctx context.Context, hostOrDID string, opts ...Kno
 	}, nil
 }
 
-func (s *Service) resolveKnotProbeHost(ctx context.Context, raw string) (string, error) {
+func (s *Service) resolverForProbe(publicOnly bool) identityResolver {
+	if publicOnly && s.publicResolver != nil {
+		return s.publicResolver
+	}
+	return s.resolver
+}
+
+func resolveHandleForDID(ctx context.Context, resolver identityResolver, did string) string {
+	if resolver == nil || did == "" {
+		return ""
+	}
+	ident, err := resolver.ResolveDID(ctx, did)
+	if err != nil || ident == nil || ident.Handle.IsInvalidHandle() {
+		return ""
+	}
+	return ident.Handle.String()
+}
+
+func resolveKnotProbeHost(ctx context.Context, resolver identityResolver, raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", errors.New("knot hostname, URL, or DID is required")
 	}
 	if strings.HasPrefix(trimmed, "did:") {
-		ident, err := s.resolver.ResolveDID(ctx, trimmed)
+		ident, err := resolver.ResolveDID(ctx, trimmed)
 		if err != nil {
 			return "", fmt.Errorf("resolve knot DID: %w", err)
 		}
@@ -135,8 +155,9 @@ func (s *Service) resolveKnotProbeHost(ctx context.Context, raw string) (string,
 }
 
 func (s *Service) knotProbeClient(host string, publicOnly bool) knotClient {
-	if publicOnly && !isApprovedPrivateEndpoint(host, os.Getenv("TG_KNOT_ALLOW_PRIVATE")) {
-		return s.knot.NewPublicOnly(host)
+	if publicOnly {
+		allowPrivate := isApprovedPrivateEndpoint(host, os.Getenv("TG_KNOT_ALLOW_PRIVATE"))
+		return s.knot.NewRestricted(host, allowPrivate)
 	}
 	return s.knot.NewPublic(host)
 }

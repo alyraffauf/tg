@@ -296,8 +296,9 @@ func (g *testGit) DetectRepoCandidatesFromCWD(context.Context) ([]gitutil.RepoCo
 }
 
 type testKnotFactory struct {
-	client knotClient
-	hosts  []string
+	client       knotClient
+	hosts        []string
+	allowPrivate []bool
 }
 
 func (f *testKnotFactory) New(host, _ string) knotClient {
@@ -310,50 +311,52 @@ func (f *testKnotFactory) NewPublic(host string) knotClient {
 	return f.client
 }
 
-func (f *testKnotFactory) NewPublicOnly(host string) knotClient {
+func (f *testKnotFactory) NewRestricted(host string, allowPrivate bool) knotClient {
 	f.hosts = append(f.hosts, host)
+	f.allowPrivate = append(f.allowPrivate, allowPrivate)
 	return f.client
 }
 
 type testKnot struct {
-	uploadCalls           int
-	uploadErr             error
-	importStatus          *knot.ImportStatus
-	importErr             error
-	importCalls           int
-	setDefaultBranchErr   error
-	setDefaultBranchInput knot.SetDefaultBranchInput
-	defaultBranch         *knot.DefaultBranch
-	deleteErr             error
-	deleteCalls           int
-	deleteInput           knot.DeleteRepoInput
-	procedureErr          error
-	procedureInputs       []map[string]any
-	procedureMethods      []string
-	records               map[string]*atproto.GetRecordOutput
-	recordErr             error
-	capabilities          []string
-	legacy                bool
-	probeErr              error
-	receipt               knot.Receipt
-	createInput           knot.CreateRepoInput
-	createCalls           int
-	createErr             error
-	refreshLeaseCalls     int
-	refreshLeaseRepos     []string
-	refreshLeaseErr       error
-	mintLinkURL           string
-	mintLinkErr           error
-	mintLinkCalls         int
-	latestCommit          *atproto.LatestCommit
-	latestCommitErr       error
-	health                *knot.Health
-	healthErr             error
-	members               []knot.Member
-	membersErr            error
-	listRecords           []atproto.RecordItem
-	listRecordsCursor     string
-	listRecordsErr        error
+	uploadCalls             int
+	uploadErr               error
+	importStatus            *knot.ImportStatus
+	importErr               error
+	importCalls             int
+	setDefaultBranchErr     error
+	setDefaultBranchInput   knot.SetDefaultBranchInput
+	defaultBranch           *knot.DefaultBranch
+	deleteErr               error
+	deleteCalls             int
+	deleteInput             knot.DeleteRepoInput
+	procedureErr            error
+	procedureInputs         []map[string]any
+	procedureMethods        []string
+	records                 map[string]*atproto.GetRecordOutput
+	recordErr               error
+	capabilities            []string
+	legacy                  bool
+	probeErr                error
+	receipt                 knot.Receipt
+	createInput             knot.CreateRepoInput
+	createCalls             int
+	createErr               error
+	refreshLeaseCalls       int
+	refreshLeaseRepos       []string
+	refreshLeaseErr         error
+	mintLinkURL             string
+	mintLinkErr             error
+	mintLinkCalls           int
+	latestCommit            *atproto.LatestCommit
+	latestCommitErr         error
+	health                  *knot.Health
+	healthErr               error
+	members                 []knot.Member
+	membersErr              error
+	listRecords             []atproto.RecordItem
+	listRecordsByCollection map[string][]atproto.RecordItem
+	listRecordsCursor       string
+	listRecordsErr          error
 }
 
 func (k *testKnot) GetLatestCommit(context.Context, string) (*atproto.LatestCommit, error) {
@@ -383,16 +386,20 @@ func (k *testKnot) ListMembers(context.Context, string) ([]knot.Member, error) {
 	return k.members, nil
 }
 
-func (k *testKnot) ListRecords(context.Context, string, string, atproto.ListRecordsOpts) (*atproto.ListRecordsOutput, error) {
+func (k *testKnot) ListRecords(_ context.Context, _, collection string, _ atproto.ListRecordsOpts) (*atproto.ListRecordsOutput, error) {
 	if k.listRecordsErr != nil {
 		return nil, k.listRecordsErr
+	}
+	records := k.listRecords
+	if k.listRecordsByCollection != nil {
+		records = k.listRecordsByCollection[collection]
 	}
 	var cur *string
 	if k.listRecordsCursor != "" {
 		c := k.listRecordsCursor
 		cur = &c
 	}
-	return &atproto.ListRecordsOutput{Records: k.listRecords, Cursor: cur}, nil
+	return &atproto.ListRecordsOutput{Records: records, Cursor: cur}, nil
 }
 
 func (k *testKnot) RefreshLease(_ context.Context, repoDID string) ([]knot.SpaceLease, error) {

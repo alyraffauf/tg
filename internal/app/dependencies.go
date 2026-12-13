@@ -109,7 +109,7 @@ type knotClient interface {
 type knotClientFactory interface {
 	New(string, string) knotClient
 	NewPublic(string) knotClient
-	NewPublicOnly(string) knotClient
+	NewRestricted(string, bool) knotClient
 }
 
 type pipelineClient interface {
@@ -225,12 +225,12 @@ func (f productionKnotFactory) NewPublic(host string) knotClient {
 	return knot.NewPublicWithClient(host, f.httpClient)
 }
 
-func (f productionKnotFactory) NewPublicOnly(host string) knotClient {
+func (f productionKnotFactory) NewRestricted(host string, allowPrivate bool) knotClient {
 	timeout := DefaultRequestTimeout
 	if f.httpClient != nil && f.httpClient.Timeout > 0 {
 		timeout = f.httpClient.Timeout
 	}
-	return knot.NewPublicWithClient(host, atproto.NewPublicHTTPClient(timeout))
+	return knot.NewPublicWithClient(host, atproto.NewRestrictedHTTPClient(timeout, allowPrivate))
 }
 
 func isNotAuthenticated(err error) bool {

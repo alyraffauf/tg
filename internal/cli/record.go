@@ -150,12 +150,24 @@ func renderRecordHistory(writer io.Writer, history *app.RecordHistoryResult) {
 		rows = append(rows, []string{
 			terminalCommentText(v.ChangeID),
 			terminalCommentText(v.Editor),
-			localTimestamp(v.CreatedAt),
+			terminalCommentText(localTimestamp(v.CreatedAt)),
 			terminalCommentText(cidVal),
 			status,
 		})
 	}
 	renderTable(writer, []string{"CHANGE", "EDITOR", "CREATED", "CID", "ATTESTATION"}, rows, "No recorded versions.")
+	for _, v := range history.Versions {
+		if len(v.Value) == 0 {
+			continue
+		}
+		_, _ = fmt.Fprintf(writer, "\nChange %s:\n", terminalCommentText(v.ChangeID))
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, v.Value, "", "  ") == nil {
+			_, _ = fmt.Fprintf(writer, "%s\n", terminalCommentText(pretty.String()))
+		} else {
+			_, _ = fmt.Fprintf(writer, "%s\n", terminalCommentText(string(v.Value)))
+		}
+	}
 	for _, u := range history.UnreadEditors {
 		_, _ = fmt.Fprintf(writer, "\nwarning: could not read attestations for %s: %s\n", terminalCommentText(u.Editor), terminalCommentText(u.Error))
 	}

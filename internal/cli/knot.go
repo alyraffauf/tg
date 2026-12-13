@@ -111,7 +111,7 @@ func renderKnotMembers(writer io.Writer, result *app.KnotMemberListResult) {
 		rows = append(rows, []string{
 			terminalCommentText(handle),
 			terminalCommentText(member.DID),
-			localTimestamp(member.CreatedAt),
+			terminalCommentText(localTimestamp(member.CreatedAt)),
 		})
 	}
 	renderTable(writer, []string{"HANDLE", "DID", "CREATED"}, rows, "No knot members.")

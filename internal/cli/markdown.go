@@ -1384,5 +1384,21 @@ func renderRecordHistoryMarkdown(writer io.Writer, history *app.RecordHistoryRes
 			status,
 		})
 	}
-	return renderMarkdownRawTable(writer, []string{"Change", "Editor", "Created", "CID", "Attestation"}, rows)
+	if err := renderMarkdownRawTable(writer, []string{"Change", "Editor", "Created", "CID", "Attestation"}, rows); err != nil {
+		return err
+	}
+	for _, v := range history.Versions {
+		if len(v.Value) == 0 {
+			continue
+		}
+		if _, err := fmt.Fprintf(writer, "\n### Change %s\n\n%s", markdownCode(v.ChangeID), markdownCodeBlock("json", string(v.Value))); err != nil {
+			return err
+		}
+	}
+	for _, u := range history.UnreadEditors {
+		if _, err := fmt.Fprintf(writer, "\n> warning: could not read attestations for %s: %s\n", markdownCode(u.Editor), escapeMarkdownInline(u.Error)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -31,6 +31,7 @@ type Service struct {
 	viewerMu             sync.Mutex
 	viewerCache          viewerTokenCache
 	resolver             identityResolver
+	publicResolver       identityResolver
 	appview              appviewClient
 	sessions             sessionProvider
 	auth                 *atproto.AuthManager
@@ -85,17 +86,22 @@ func NewWithOptions(appviewHost string, opts Options) *Service {
 		Directory: atproto.NewDirectory(timeout),
 		Timeout:   timeout,
 	}
+	publicResolver := &atproto.Resolver{
+		Directory: atproto.NewPublicDirectory(timeout),
+		Timeout:   timeout,
+	}
 	auth := atproto.NewAuthManagerWithClient(httpClient)
 	service := &Service{
-		watchScope:  appviewHost,
-		appviewHost: appviewHost,
-		resolver:    resolver,
-		sessions:    productionSessions{auth: auth, resolver: resolver, httpClient: httpClient},
-		auth:        auth,
-		git:         gitutil.NewClient(stdout, stderr),
-		knot:        productionKnotFactory{httpClient: httpClient},
-		spindle:     productionSpindleFactory{httpClient: httpClient},
-		httpClient:  httpClient,
+		watchScope:     appviewHost,
+		appviewHost:    appviewHost,
+		resolver:       resolver,
+		publicResolver: publicResolver,
+		sessions:       productionSessions{auth: auth, resolver: resolver, httpClient: httpClient},
+		auth:           auth,
+		git:            gitutil.NewClient(stdout, stderr),
+		knot:           productionKnotFactory{httpClient: httpClient},
+		spindle:        productionSpindleFactory{httpClient: httpClient},
+		httpClient:     httpClient,
 	}
 	service.appview = &tangled.Tangled{
 		Client: &atclient.APIClient{

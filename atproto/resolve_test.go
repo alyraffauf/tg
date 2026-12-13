@@ -148,3 +148,33 @@ func TestNewPublicHTTPClientDisablesProxy(t *testing.T) {
 		t.Fatal("NewPublicHTTPClient transport.Proxy != nil; environment proxy could bypass SSRF dialer")
 	}
 }
+
+func TestNewRestrictedHTTPClientAndPublicDirectory(t *testing.T) {
+	pub := NewRestrictedHTTPClient(5*time.Second, false)
+	if transport, ok := pub.Transport.(*http.Transport); !ok || transport.Proxy != nil {
+		t.Fatalf("public client Transport = %T, want *http.Transport with nil Proxy", pub.Transport)
+	}
+	priv := NewRestrictedHTTPClient(5*time.Second, true)
+	if transport, ok := priv.Transport.(*http.Transport); !ok || transport.Proxy != nil {
+		t.Fatalf("approved-private client Transport = %T, want *http.Transport with nil Proxy", priv.Transport)
+	}
+	if priv.CheckRedirect == nil {
+		t.Fatal("approved-private client must still disable redirects")
+	}
+
+	dir := NewPublicDirectory(5 * time.Second)
+	cdir, ok := dir.(*identity.CacheDirectory)
+	if !ok {
+		t.Fatalf("NewPublicDirectory() = %T, want *identity.CacheDirectory", dir)
+	}
+	bdir, ok := cdir.Inner.(*identity.BaseDirectory)
+	if !ok {
+		t.Fatalf("CacheDirectory.Inner = %T, want *identity.BaseDirectory", cdir.Inner)
+	}
+	if bdir.PLCClient == nil || bdir.PLCClient.CheckRedirect == nil {
+		t.Fatal("NewPublicDirectory PLCClient missing restricted CheckRedirect")
+	}
+	if pt, ok := bdir.PLCClient.Transport.(*http.Transport); !ok || pt.Proxy != nil {
+		t.Fatalf("NewPublicDirectory PLCClient transport = %T, want *http.Transport with nil Proxy", bdir.PLCClient.Transport)
+	}
+}

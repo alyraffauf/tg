@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -26,6 +27,9 @@ func (s *Service) ViewIssue(ctx context.Context, t Target, rkey string, opts ...
 }
 
 func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bool, options ViewOptions) (*ViewResult, error) {
+	if err := s.validateDirectViewOptions(pull, options); err != nil {
+		return nil, err
+	}
 	repo, err := s.resolveRepo(ctx, t)
 	if err != nil {
 		return nil, err
@@ -34,40 +38,25 @@ func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bo
 	if err != nil {
 		return nil, err
 	}
-	state := ticket.State
-	sourceBranch := ""
-	var base, head, roundCID string
-	var roundCount int
-	var rounds []PatchRound
+	state := normalizeViewTicketState(ticket.State, pull)
 	var patches []tangled.Patch
+	var patchMeta pullViewPatchSummary
 	if pull {
-		if state == "completed" {
-			state = "merged"
-		}
-		patches, err = s.appview.ListPatches(ctx, item.URI)
+		patches, patchMeta, err = s.loadPullViewPatches(ctx, repo, item.URI)
 		if err != nil {
 			return nil, err
-		}
-		roundCount = len(patches)
-		rounds = s.buildPatchRounds(ctx, patches)
-		if roundCount > 0 {
-			latest := patches[roundCount-1]
-			base, head, roundCID = latest.Value.Base.OID, latest.Value.Head.OID, latest.CID
-			if latest.Value.Source != nil {
-				sourceBranch = latest.Value.Source.Branch
-			}
 		}
 	}
 	body := ""
 	if ticket.Body != nil {
 		body = ticket.Body.Text
 	}
-	labels, warnings := s.ticketLabels(ctx, stringValue(repo.Value.RepoDid), ticket.TangledLabels)
+	labels, warnings := s.viewTicketLabels(ctx, stringValue(repo.Value.RepoDid), ticket.TangledLabels)
 	result := &ViewResult{
 		URI: item.URI, CID: item.CID, Rkey: rkey, Title: ticket.Title.Text, Body: body,
 		State: state, Author: s.resolveAuthor(ctx, item.Author), CreatedAt: ticket.CreatedAt,
-		TargetBranch: ticket.TargetBranch, SourceBranch: sourceBranch, Base: base, Head: head,
-		RoundCID: roundCID, RoundCount: roundCount, Rounds: rounds, Labels: labels, Warnings: warnings,
+		TargetBranch: ticket.TargetBranch, SourceBranch: patchMeta.sourceBranch, Base: patchMeta.base, Head: patchMeta.head,
+		RoundCID: patchMeta.roundCID, RoundCount: len(patches), Rounds: patchMeta.rounds, Labels: labels, Warnings: warnings,
 	}
 	if options.Comments {
 		comments, err := s.loadTicketComments(ctx, item.URI)
@@ -84,6 +73,65 @@ func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bo
 		result.Pipelines = pipelines
 	}
 	return result, nil
+}
+
+type pullViewPatchSummary struct {
+	sourceBranch string
+	base         string
+	head         string
+	roundCID     string
+	rounds       []PatchRound
+}
+
+func (s *Service) validateDirectViewOptions(pull bool, options ViewOptions) error {
+	if s.readVia != "knot" {
+		return nil
+	}
+	if options.Comments {
+		return errors.New("ticket comments require Bobbin (omit --via knot)")
+	}
+	if pull && options.Checks {
+		return errors.New("pull request checks require Bobbin (omit --via knot)")
+	}
+	return nil
+}
+
+func normalizeViewTicketState(state string, pull bool) string {
+	if pull && state == "completed" {
+		return "merged"
+	}
+	return state
+}
+
+func (s *Service) loadPullViewPatches(ctx context.Context, repo *tangled.Repo, ticketURI string) ([]tangled.Patch, pullViewPatchSummary, error) {
+	var patches []tangled.Patch
+	var err error
+	if s.readVia == "knot" {
+		patches, err = s.listKnotPatches(ctx, repo, ticketURI)
+	} else {
+		patches, err = s.appview.ListPatches(ctx, ticketURI)
+	}
+	if err != nil {
+		return nil, pullViewPatchSummary{}, err
+	}
+	summary := pullViewPatchSummary{rounds: s.buildPatchRounds(ctx, patches)}
+	if len(patches) > 0 {
+		latest := patches[len(patches)-1]
+		summary.base = latest.Value.Base.OID
+		summary.head = latest.Value.Head.OID
+		summary.roundCID = latest.CID
+		if latest.Value.Source != nil {
+			summary.sourceBranch = latest.Value.Source.Branch
+		}
+	}
+	return patches, summary, nil
+}
+
+func (s *Service) viewTicketLabels(ctx context.Context, repoDID string, tokens []tangled.LabelToken) ([]Label, []string) {
+	if s.readVia == "knot" {
+		return []Label{}, nil
+	}
+	return s.ticketLabels(ctx, repoDID, tokens)
 }
 
 func (s *Service) buildPatchRounds(ctx context.Context, patches []tangled.Patch) []PatchRound {

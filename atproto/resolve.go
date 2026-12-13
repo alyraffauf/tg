@@ -52,17 +52,47 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 // link-local, private, and unspecified addresses, ignores environment proxies,
 // and refuses redirects.
 func NewPublicHTTPClient(timeout time.Duration) *http.Client {
+	return NewRestrictedHTTPClient(timeout, false)
+}
+
+// NewRestrictedHTTPClient returns an HTTP client that always ignores
+// environment proxies and refuses redirects. When allowPrivate is false, it
+// also restricts dialing to public IP addresses via ssrf.PublicOnlyDialer.
+func NewRestrictedHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
 	client := NewHTTPClient(timeout)
-	ssrfDialer := ssrf.PublicOnlyDialer()
-	ssrfDialer.Timeout = client.Timeout
 	if transport, ok := client.Transport.(*http.Transport); ok {
 		transport.Proxy = nil
-		transport.DialContext = ssrfDialer.DialContext
+		if !allowPrivate {
+			ssrfDialer := ssrf.PublicOnlyDialer()
+			ssrfDialer.Timeout = client.Timeout
+			transport.DialContext = ssrfDialer.DialContext
+		}
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return errors.New("redirects are not allowed for restricted requests")
 	}
 	return client
+}
+
+// NewPublicDirectory returns an identity.Directory whose HTTP and PLC lookups
+// both enforce public-only dialing, disabled proxies, and no redirects.
+func NewPublicDirectory(timeout time.Duration) identity.Directory {
+	if timeout <= 0 {
+		timeout = DefaultResolveTimeout
+	}
+	dir := NewDirectory(timeout)
+	cdir, ok := dir.(*identity.CacheDirectory)
+	if !ok {
+		return dir
+	}
+	bdir, ok := cdir.Inner.(*identity.BaseDirectory)
+	if !ok {
+		return dir
+	}
+	publicClient := NewPublicHTTPClient(timeout)
+	bdir.HTTPClient = *publicClient
+	bdir.PLCClient = publicClient
+	return dir
 }
 
 // NewDirectory returns an identity.Directory whose HTTP, PLC, TLS handshake,

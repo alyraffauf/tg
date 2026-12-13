@@ -1,12 +1,14 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
@@ -131,76 +133,176 @@ func (s *Service) listTicketsDirectViaKnot(ctx context.Context, t Target, listOp
 	if err != nil {
 		return nil, err
 	}
-	var items []tangled.ListItem
+	entries, err := collectMatchingKnotTickets(ctx, reader, repoDID, listOptions.State, pull)
+	if err != nil {
+		return nil, err
+	}
+	sortDirectKnotTickets(entries, listOptions.Order)
+	items := make([]tangled.ListItem, 0, len(entries))
+	for _, entry := range entries {
+		items = append(items, entry.item)
+		if listOptions.MaxItems > 0 && int64(len(items)) >= listOptions.MaxItems {
+			break
+		}
+	}
+	return &tangled.List{Items: items}, nil
+}
+
+type directTicketEntry struct {
+	item      tangled.ListItem
+	createdAt time.Time
+	hasTime   bool
+}
+
+func collectMatchingKnotTickets(
+	ctx context.Context,
+	reader knotClient,
+	repoDID, wantState string,
+	pull bool,
+) ([]directTicketEntry, error) {
+	var entries []directTicketEntry
 	seenCursors := make(map[string]bool)
 	cursor := ""
 	for range maxRecordHistoryPages {
 		page, pageErr := reader.ListRecords(ctx, repoDID, tangled.IssueCollection, atproto.ListRecordsOpts{
-			Limit:   100,
-			Cursor:  cursor,
-			Reverse: listOptions.Order == "asc",
+			Limit:  100,
+			Cursor: cursor,
 		})
 		if pageErr != nil {
 			return nil, pageErr
 		}
-		var capped bool
-		items, capped = appendDirectKnotTickets(items, page.Records, listOptions, pull)
-		if capped {
-			return &tangled.List{Items: items}, nil
+		for _, rec := range page.Records {
+			if entry, ok := directKnotTicketItem(rec, wantState, pull); ok {
+				entries = append(entries, entry)
+			}
 		}
 		nextCursor, done, cursorErr := nextPaginationCursor(page.Cursor, len(page.Records), seenCursors, "knot ticket")
 		if cursorErr != nil {
 			return nil, cursorErr
 		}
 		if done {
-			break
+			return entries, nil
 		}
 		cursor = nextCursor
 	}
-	if listOptions.Order == "asc" {
-		slices.Reverse(items)
-	}
-	return &tangled.List{Items: items}, nil
+	return nil, fmt.Errorf("knot ticket list exceeded %d pages and could not be completely sorted", maxRecordHistoryPages)
 }
 
-func appendDirectKnotTickets(
-	items []tangled.ListItem,
-	records []atproto.RecordItem,
-	listOptions tangled.ListOpts,
-	pull bool,
-) ([]tangled.ListItem, bool) {
-	for _, rec := range records {
-		item, ok := directKnotTicketItem(rec, listOptions.State, pull)
-		if !ok {
-			continue
+func sortDirectKnotTickets(entries []directTicketEntry, order string) {
+	asc := order == "asc"
+	slices.SortStableFunc(entries, func(a, b directTicketEntry) int {
+		if a.hasTime && b.hasTime {
+			if c := a.createdAt.Compare(b.createdAt); c != 0 {
+				if asc {
+					return c
+				}
+				return -c
+			}
+		} else if a.hasTime != b.hasTime {
+			if a.hasTime {
+				return -1
+			}
+			return 1
 		}
-		items = append(items, item)
-		if listOptions.MaxItems > 0 && int64(len(items)) >= listOptions.MaxItems {
-			return items, true
+		if asc {
+			return cmp.Compare(a.item.URI, b.item.URI)
 		}
-	}
-	return items, false
+		return cmp.Compare(b.item.URI, a.item.URI)
+	})
 }
 
-func directKnotTicketItem(rec atproto.RecordItem, wantState string, pull bool) (tangled.ListItem, bool) {
+func directKnotTicketItem(rec atproto.RecordItem, wantState string, pull bool) (directTicketEntry, bool) {
 	rawVal, err := json.Marshal(rec.Value)
 	if err != nil {
-		return tangled.ListItem{}, false
+		return directTicketEntry{}, false
 	}
 	ticket, err := decodeTicket(rawVal, pull)
 	if err != nil {
-		return tangled.ListItem{}, false
+		return directTicketEntry{}, false
 	}
-	if wantState != "" && wantState != "all" && ticket.State != wantState {
-		return tangled.ListItem{}, false
+	state := ticket.State
+	if pull && state == "completed" {
+		state = "merged"
 	}
-	return tangled.ListItem{
-		URI:    rec.URI,
-		CID:    rec.CID,
-		Value:  rawVal,
-		Author: extractKnotEditor(rawVal),
-		State:  ticket.State,
+	if wantState != "" && wantState != "all" && state != wantState {
+		return directTicketEntry{}, false
+	}
+	parsedTime, timeErr := time.Parse(time.RFC3339Nano, ticket.CreatedAt)
+	return directTicketEntry{
+		item: tangled.ListItem{
+			URI:    rec.URI,
+			CID:    rec.CID,
+			Value:  rawVal,
+			Author: extractKnotEditor(rawVal),
+			State:  state,
+		},
+		createdAt: parsedTime,
+		hasTime:   timeErr == nil,
 	}, true
+}
+
+func (s *Service) listKnotPatches(ctx context.Context, repo *tangled.Repo, ticketURI string) ([]tangled.Patch, error) {
+	repoDID := stringValue(repo.Value.RepoDid)
+	reader, err := s.knotReaderForHost(ctx, repo.Value.Knot, repoDID, repo.IsPrivate(), "com.atproto.repo.listRecords")
+	if err != nil {
+		return nil, err
+	}
+	var patches []tangled.Patch
+	seenCursors := make(map[string]bool)
+	cursor := ""
+	for range maxRecordHistoryPages {
+		page, pageErr := reader.ListRecords(ctx, repoDID, tangled.PatchCollection, atproto.ListRecordsOpts{
+			Limit:  100,
+			Cursor: cursor,
+		})
+		if pageErr != nil {
+			return nil, pageErr
+		}
+		patches = appendMatchingKnotPatches(patches, page.Records, ticketURI)
+		nextCursor, done, cursorErr := nextPaginationCursor(page.Cursor, len(page.Records), seenCursors, "knot patch")
+		if cursorErr != nil {
+			return nil, cursorErr
+		}
+		if done {
+			sortKnotPatches(patches)
+			return patches, nil
+		}
+		cursor = nextCursor
+	}
+	return nil, fmt.Errorf("knot patch list exceeded %d pages", maxRecordHistoryPages)
+}
+
+func appendMatchingKnotPatches(patches []tangled.Patch, records []atproto.RecordItem, ticketURI string) []tangled.Patch {
+	for _, rec := range records {
+		rawVal, err := json.Marshal(rec.Value)
+		if err != nil {
+			continue
+		}
+		var patch tangled.Patch
+		patch.URI = rec.URI
+		patch.CID = rec.CID
+		if err := json.Unmarshal(rawVal, &patch.Value); err != nil {
+			continue
+		}
+		if patch.Value.Ticket != ticketURI {
+			continue
+		}
+		patches = append(patches, patch)
+	}
+	return patches
+}
+
+func sortKnotPatches(patches []tangled.Patch) {
+	slices.SortStableFunc(patches, func(a, b tangled.Patch) int {
+		ta, errA := time.Parse(time.RFC3339Nano, a.Value.CreatedAt)
+		tb, errB := time.Parse(time.RFC3339Nano, b.Value.CreatedAt)
+		if errA == nil && errB == nil {
+			if c := ta.Compare(tb); c != 0 {
+				return c
+			}
+		}
+		return cmp.Compare(a.URI, b.URI)
+	})
 }
 
 func nextPaginationCursor(cursor *string, recordCount int, seen map[string]bool, label string) (string, bool, error) {

@@ -279,3 +279,185 @@ func TestDirectKnotModeReadsRepoAndTicketsWithoutBobbin(t *testing.T) {
 		t.Fatalf("listed = %+v", listed)
 	}
 }
+
+func TestRecordHistoryAttestationMatchingAndLegacyRepo(t *testing.T) {
+	// Strict CID + optional change matching.
+	v1 := knot.RecordVersion{ChangeID: "chg-1", Editor: "did:plc:alice", CID: "bafy-a"}
+	v2 := knot.RecordVersion{ChangeID: "chg-2", Editor: "did:plc:alice", CID: "bafy-a"}
+	del := knot.RecordVersion{ChangeID: "chg-del", Editor: "did:plc:alice", CID: ""}
+
+	// Same change but wrong CID must NOT match.
+	wrongCID := []parsedAttestation{{URI: "at://a/1", Editor: "did:plc:alice", SubjectCID: "bafy-other", Change: "chg-1"}}
+	if got := matchVersionAttestation(v1, wrongCID); got != nil {
+		t.Fatalf("matched wrong CID: %+v", got)
+	}
+	// Same CID but explicitly different change must NOT match.
+	wrongChange := []parsedAttestation{{URI: "at://a/2", Editor: "did:plc:alice", SubjectCID: "bafy-a", Change: "chg-1"}}
+	if got := matchVersionAttestation(v2, wrongChange); got != nil {
+		t.Fatalf("matched wrong change ID: %+v", got)
+	}
+	// Absent change allows CID-only match.
+	cidOnly := []parsedAttestation{{URI: "at://a/3", Editor: "did:plc:alice", SubjectCID: "bafy-a"}}
+	if got := matchVersionAttestation(v2, cidOnly); got == nil || got.URI != "at://a/3" {
+		t.Fatalf("expected CID-only match, got %+v", got)
+	}
+	// Deletion (empty CID) must never match a strongRef attestation.
+	if got := matchVersionAttestation(del, cidOnly); got != nil {
+		t.Fatalf("deletion matched attestation: %+v", got)
+	}
+
+	// Legacy repo DID (atproto_pds only, no tangled_knot) with manifest at self supports RecordHistory.
+	const legacyRepoDID = "did:plc:g5uweck3xar3m745g43giuhr"
+	const editorDID = "did:plc:ewvi7nxzyoun6zhxrhs64oiz"
+	uri := "at://" + legacyRepoDID + "/org.tangled.track.ticket/1"
+	history := &watchHistory{
+		knotClient: &testKnot{
+			records: map[string]*atproto.GetRecordOutput{
+				tangled.RepoCollection + "/self": {
+					URI:   "at://" + legacyRepoDID + "/" + tangled.RepoCollection + "/self",
+					Value: map[string]any{"$type": tangled.RepoCollection},
+				},
+			},
+		},
+		pages: map[string]*knot.RecordVersions{
+			uri: {
+				URI: uri,
+				Versions: []knot.RecordVersion{
+					{ChangeID: "chg-1", Editor: editorDID, CreatedAt: "2026-10-01T00:00:00Z", CID: "bafy-v1"},
+				},
+			},
+		},
+	}
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	service.knot = &testKnotFactory{client: history}
+	service.resolver = stubIdentityResolver{
+		byDID: map[string]*identity.Identity{
+			legacyRepoDID: {
+				DID:      syntax.DID(legacyRepoDID),
+				Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: "https://knot.example"}},
+			},
+			editorDID: {
+				DID:      syntax.DID(editorDID),
+				Services: map[string]identity.ServiceEndpoint{"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: "https://pds.example"}},
+			},
+		},
+	}
+	res, err := service.RecordHistory(context.Background(), uri)
+	if err != nil {
+		t.Fatalf("RecordHistory(legacy repo DID) error = %v", err)
+	}
+	if len(res.Versions) != 1 || res.Host != "https://knot.example" {
+		t.Fatalf("legacy history = %+v", res)
+	}
+}
+
+func TestDirectKnotModePullViewMergedFilterAndConsistentOrder(t *testing.T) {
+	const repoDID = "did:plc:g5uweck3xar3m745g43giuhr"
+	const ownerDID = "did:plc:ewvi7nxzyoun6zhxrhs64oiz"
+	pr1URI := "at://" + repoDID + "/" + tangled.IssueCollection + "/1"
+	pr2URI := "at://" + repoDID + "/" + tangled.IssueCollection + "/2"
+
+	completedPR := map[string]any{
+		"$type":         tangled.IssueCollection,
+		"title":         map[string]any{"text": "Merged PR"},
+		"body":          map[string]any{"text": "Done"},
+		"state":         "completed",
+		"targetBranch":  "master",
+		"createdAt":     "2026-10-01T00:00:00Z",
+		"x-tngl-editor": ownerDID,
+	}
+	newerOpenPR := map[string]any{
+		"$type":         tangled.IssueCollection,
+		"title":         map[string]any{"text": "Open PR"},
+		"body":          map[string]any{"text": "WIP"},
+		"state":         "open",
+		"targetBranch":  "master",
+		"createdAt":     "2026-10-05T00:00:00Z",
+		"x-tngl-editor": ownerDID,
+	}
+	patchRec := map[string]any{
+		"$type":     tangled.PatchCollection,
+		"ticket":    pr1URI,
+		"base":      map[string]any{"oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		"head":      map[string]any{"oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+		"source":    map[string]any{"branch": "feat/direct"},
+		"createdAt": "2026-10-01T01:00:00Z",
+	}
+
+	k := &testKnot{
+		records: map[string]*atproto.GetRecordOutput{
+			tangled.RepoCollection + "/self": {
+				URI: "at://" + repoDID + "/" + tangled.RepoCollection + "/self",
+				Value: map[string]any{
+					"$type":       tangled.RepoCollection,
+					"declaration": map[string]any{"owner": ownerDID, "name": "direct-repo"},
+					"createdAt":   "2026-10-01T00:00:00Z",
+				},
+			},
+			tangled.IssueCollection + "/1": {
+				URI:   pr1URI,
+				Value: completedPR,
+			},
+		},
+		listRecordsByCollection: map[string][]atproto.RecordItem{
+			tangled.IssueCollection: {
+				{URI: pr2URI, CID: testCID, Value: newerOpenPR},
+				{URI: pr1URI, CID: testCID, Value: completedPR},
+			},
+			tangled.PatchCollection: {
+				{URI: "at://" + repoDID + "/" + tangled.PatchCollection + "/p1", CID: testCID, Value: patchRec},
+			},
+		},
+	}
+
+	service := testService(&testPDS{}, &testGit{}, k)
+	service.appview = &offlineWatchRepo{appviewClient: testAppview{}}
+	service.resolver = stubIdentityResolver{
+		byDID: map[string]*identity.Identity{
+			repoDID: {
+				DID: syntax.DID(repoDID),
+				Services: map[string]identity.ServiceEndpoint{
+					"atproto_pds":  {Type: "AtprotoPersonalDataServer", URL: "https://knot.example"},
+					"tangled_knot": {Type: "TangledKnot", URL: "https://knot.example"},
+				},
+			},
+			ownerDID: {DID: syntax.DID(ownerDID), Handle: syntax.Handle("alice.test")},
+		},
+	}
+	if err := service.SetReadVia("knot"); err != nil {
+		t.Fatal(err)
+	}
+
+	target := Target{RepoDID: repoDID}
+	pr, err := service.ViewPull(context.Background(), target, "1")
+	if err != nil {
+		t.Fatalf("ViewPull(via=knot) error = %v", err)
+	}
+	if pr.State != "merged" || pr.RoundCount != 1 || pr.SourceBranch != "feat/direct" {
+		t.Fatalf("ViewPull(via=knot) = %+v", pr)
+	}
+	if _, commentErr := service.ViewPull(context.Background(), target, "1", ViewOptions{Comments: true}); commentErr == nil {
+		t.Fatal("ViewPull(via=knot, Comments=true) succeeded, want Bobbin error")
+	}
+
+	merged, err := service.ListPulls(context.Background(), target, ListOptions{State: "merged"})
+	if err != nil {
+		t.Fatalf("ListPulls(state=merged) error = %v", err)
+	}
+	if len(merged.Items) != 1 || merged.Items[0].Title != "Merged PR" || merged.Items[0].State != "merged" {
+		t.Fatalf("merged = %+v", merged.Items)
+	}
+
+	// Ascending order with limit=1 must return the oldest PR (Merged PR), matching full ascending order.
+	ascAll, err := service.ListPulls(context.Background(), target, ListOptions{Order: "asc"})
+	if err != nil {
+		t.Fatalf("ListPulls(asc) error = %v", err)
+	}
+	ascOne, err := service.ListPulls(context.Background(), target, ListOptions{Order: "asc", Limit: 1})
+	if err != nil {
+		t.Fatalf("ListPulls(asc, limit=1) error = %v", err)
+	}
+	if len(ascAll.Items) != 2 || len(ascOne.Items) != 1 || ascAll.Items[0].Title != "Merged PR" || ascOne.Items[0].Title != ascAll.Items[0].Title {
+		t.Fatalf("ascAll=%+v ascOne=%+v", ascAll.Items, ascOne.Items)
+	}
+}

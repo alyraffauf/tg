@@ -9,7 +9,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -19,10 +18,7 @@ import (
 	"github.com/alyraffauf/tg/tangled"
 )
 
-const (
-	maxRecordHistoryPages = 100
-	attestationSkewWindow = 24 * time.Hour
-)
+const maxRecordHistoryPages = 100
 
 // RecordProbeOptions configures destination policy for direct record reads.
 type RecordProbeOptions struct {
@@ -56,7 +52,7 @@ func (s *Service) GetRecord(ctx context.Context, rawURI string, opts ...RecordPr
 	if _, didErr := syntax.ParseDID(did); didErr != nil {
 		return nil, fmt.Errorf("record URI authority must be a DID, got %q", did)
 	}
-	endpoint, err := s.resolveRecordHost(ctx, did)
+	endpoint, err := s.resolveRecordHost(ctx, did, options.PublicOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +93,7 @@ func (s *Service) ListRecords(ctx context.Context, didOrHandle, collection strin
 	if limit > 100 {
 		return nil, errors.New("record list limit must be between 1 and 100")
 	}
-	did, ident, err := s.resolveRecordAuthority(ctx, didOrHandle)
+	did, ident, err := s.resolveRecordAuthority(ctx, didOrHandle, options.PublicOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -152,12 +148,15 @@ func (s *Service) RecordHistory(ctx context.Context, rawURI string, opts ...Reco
 	if _, didErr := syntax.ParseDID(did); didErr != nil {
 		return nil, fmt.Errorf("record URI authority must be a DID, got %q", did)
 	}
-	endpoint, err := s.resolveRecordHost(ctx, did)
+	endpoint, err := s.resolveRecordHost(ctx, did, options.PublicOnly)
 	if err != nil {
 		return nil, err
 	}
-	if endpoint.kind != "knot" {
-		return nil, fmt.Errorf("%s lives on a PDS, which does not retain Knot record version history", atURI.String())
+	if endpoint.kind == "pds" {
+		endpoint, err = s.confirmLegacyKnotRepo(ctx, did, atURI.String(), endpoint, options.PublicOnly)
+		if err != nil {
+			return nil, err
+		}
 	}
 	client := s.knotProbeClient(endpoint.host, options.PublicOnly)
 	versions, err := collectAllRecordVersions(ctx, client, atURI.String())
@@ -180,30 +179,53 @@ func (s *Service) RecordHistory(ctx context.Context, rawURI string, opts ...Reco
 	}, nil
 }
 
-func (s *Service) resolveRecordAuthority(ctx context.Context, raw string) (string, *identity.Identity, error) {
+func (s *Service) confirmLegacyKnotRepo(
+	ctx context.Context,
+	did, recordURI string,
+	endpoint recordHostEndpoint,
+	publicOnly bool,
+) (recordHostEndpoint, error) {
+	knotEndpoint, err := parseKnotServiceEndpoint(endpoint.url)
+	if err != nil {
+		return recordHostEndpoint{}, fmt.Errorf("%s lives on a PDS, which does not retain Knot record version history", recordURI)
+	}
+	client := s.knotProbeClient(knotEndpoint.Authority, publicOnly)
+	manifest, err := client.GetRecord(ctx, did, tangled.RepoCollection, "self")
+	if err != nil || manifest == nil {
+		return recordHostEndpoint{}, fmt.Errorf("%s lives on a PDS, which does not retain Knot record version history", recordURI)
+	}
+	return recordHostEndpoint{
+		kind: "knot",
+		host: knotEndpoint.Authority,
+		url:  "https://" + knotEndpoint.Authority,
+	}, nil
+}
+
+func (s *Service) resolveRecordAuthority(ctx context.Context, raw string, publicOnly bool) (string, *identity.Identity, error) {
 	trimmed := strings.TrimPrefix(strings.TrimSpace(raw), "@")
 	if trimmed == "" {
 		return "", nil, errors.New("DID or handle is required")
 	}
+	resolver := s.resolverForProbe(publicOnly)
 	if strings.HasPrefix(trimmed, "did:") {
 		if _, err := syntax.ParseDID(trimmed); err != nil {
 			return "", nil, fmt.Errorf("invalid DID %q: %w", trimmed, err)
 		}
-		ident, err := s.resolver.ResolveDID(ctx, trimmed)
+		ident, err := resolver.ResolveDID(ctx, trimmed)
 		if err != nil {
 			return "", nil, err
 		}
 		return ident.DID.String(), ident, nil
 	}
-	ident, err := s.resolver.ResolveHandle(ctx, trimmed)
+	ident, err := resolver.ResolveHandle(ctx, trimmed)
 	if err != nil {
 		return "", nil, err
 	}
 	return ident.DID.String(), ident, nil
 }
 
-func (s *Service) resolveRecordHost(ctx context.Context, did string) (recordHostEndpoint, error) {
-	ident, err := s.resolver.ResolveDID(ctx, did)
+func (s *Service) resolveRecordHost(ctx context.Context, did string, publicOnly bool) (recordHostEndpoint, error) {
+	ident, err := s.resolverForProbe(publicOnly).ResolveDID(ctx, did)
 	if err != nil {
 		return recordHostEndpoint{}, err
 	}
@@ -261,12 +283,13 @@ func (s *Service) listRecordsFromHost(ctx context.Context, endpoint recordHostEn
 }
 
 func (s *Service) recordPDSClient(ctx context.Context, did, pdsURL string, publicOnly bool) (pdsClient, error) {
-	if publicOnly && !isApprovedPrivateEndpoint(pdsURL, os.Getenv("TG_KNOT_ALLOW_PRIVATE")) {
+	if publicOnly {
+		allowPrivate := isApprovedPrivateEndpoint(pdsURL, os.Getenv("TG_KNOT_ALLOW_PRIVATE"))
 		u, err := url.Parse(pdsURL)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
+		if err != nil || u.Host == "" || (u.Scheme != "https" && (!allowPrivate || u.Scheme != "http")) {
 			return nil, fmt.Errorf("restricted record read requires an https PDS origin, got %q", pdsURL)
 		}
-		return atproto.NewPublic(pdsURL, atproto.NewPublicHTTPClient(s.requestTimeout())), nil
+		return atproto.NewPublic(pdsURL, atproto.NewRestrictedHTTPClient(s.requestTimeout(), allowPrivate)), nil
 	}
 	pds, _, err := s.sessions.PublicPDS(ctx, did)
 	return pds, err
@@ -303,7 +326,6 @@ type parsedAttestation struct {
 	SubjectURI string
 	SubjectCID string
 	Change     string
-	CreatedAt  time.Time
 }
 
 func (s *Service) loadEditorAttestations(
@@ -315,36 +337,31 @@ func (s *Service) loadEditorAttestations(
 	if len(versions) == 0 {
 		return nil, nil
 	}
-	oldest := oldestVersionTime(versions)
 	editors := uniqueVersionEditors(versions)
 	var found []parsedAttestation
 	var unread []RecordHistoryUnread
 	for _, editor := range editors {
-		items, err := s.listEditorAttestationsForURI(ctx, editor, uri, oldest, publicOnly)
-		if err != nil {
-			unread = append(unread, RecordHistoryUnread{Editor: editor, Error: err.Error()})
+		editorVersions := versionsForEditor(versions, editor)
+		if len(editorVersions) == 0 {
 			continue
 		}
+		items, err := s.listEditorAttestationsForURI(ctx, editor, uri, editorVersions, publicOnly)
 		found = append(found, items...)
+		if err != nil {
+			unread = append(unread, RecordHistoryUnread{Editor: editor, Error: err.Error()})
+		}
 	}
 	return found, unread
 }
 
-func oldestVersionTime(versions []knot.RecordVersion) time.Time {
-	var oldest time.Time
+func versionsForEditor(versions []knot.RecordVersion, editor string) []knot.RecordVersion {
+	var matched []knot.RecordVersion
 	for _, v := range versions {
-		parsed, err := time.Parse(time.RFC3339Nano, v.CreatedAt)
-		if err != nil {
-			continue
-		}
-		if oldest.IsZero() || parsed.Before(oldest) {
-			oldest = parsed
+		if v.Editor == editor && v.CID != "" {
+			matched = append(matched, v)
 		}
 	}
-	if !oldest.IsZero() {
-		oldest = oldest.Add(-attestationSkewWindow)
-	}
-	return oldest
+	return matched
 }
 
 func uniqueVersionEditors(versions []knot.RecordVersion) []string {
@@ -363,10 +380,10 @@ func uniqueVersionEditors(versions []knot.RecordVersion) []string {
 func (s *Service) listEditorAttestationsForURI(
 	ctx context.Context,
 	editor, targetURI string,
-	cutoff time.Time,
+	editorVersions []knot.RecordVersion,
 	publicOnly bool,
 ) ([]parsedAttestation, error) {
-	pdsURL, err := s.resolver.ResolvePDS(ctx, editor)
+	pdsURL, err := s.resolverForProbe(publicOnly).ResolvePDS(ctx, editor)
 	if err != nil {
 		return nil, err
 	}
@@ -383,41 +400,45 @@ func (s *Service) listEditorAttestationsForURI(
 			Cursor: cursor,
 		})
 		if pageErr != nil {
-			return nil, pageErr
+			return matches, pageErr
 		}
-		pageMatches, oldestOnPage := filterAttestationPage(editor, targetURI, page.Records)
-		matches = append(matches, pageMatches...)
-		if !cutoff.IsZero() && !oldestOnPage.IsZero() && oldestOnPage.Before(cutoff) {
+		matches = append(matches, filterAttestationPage(editor, targetURI, page.Records)...)
+		if allVersionsMatched(editorVersions, matches) {
 			return matches, nil
 		}
 		nextCursor, done, cursorErr := nextPaginationCursor(page.Cursor, len(page.Records), seenCursors, "attestation")
 		if cursorErr != nil {
-			return nil, cursorErr
+			return matches, cursorErr
 		}
 		if done {
 			return matches, nil
 		}
 		cursor = nextCursor
 	}
-	return matches, nil
+	return matches, fmt.Errorf("attestation scan exceeded %d pages", maxRecordHistoryPages)
 }
 
-func filterAttestationPage(editor, targetURI string, records []atproto.RecordItem) ([]parsedAttestation, time.Time) {
+func allVersionsMatched(versions []knot.RecordVersion, attestations []parsedAttestation) bool {
+	for _, v := range versions {
+		if matchVersionAttestation(v, attestations) == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func filterAttestationPage(editor, targetURI string, records []atproto.RecordItem) []parsedAttestation {
 	var matches []parsedAttestation
-	var oldest time.Time
 	for _, rec := range records {
 		att, ok := decodeAttestationRecord(editor, rec)
 		if !ok {
 			continue
 		}
-		if !att.CreatedAt.IsZero() {
-			oldest = att.CreatedAt
-		}
 		if att.SubjectURI == targetURI {
 			matches = append(matches, att)
 		}
 	}
-	return matches, oldest
+	return matches
 }
 
 func decodeAttestationRecord(editor string, rec atproto.RecordItem) (parsedAttestation, bool) {
@@ -430,8 +451,7 @@ func decodeAttestationRecord(editor string, rec atproto.RecordItem) (parsedAttes
 			URI string `json:"uri"`
 			CID string `json:"cid"`
 		} `json:"subject"`
-		Change    string `json:"change"`
-		CreatedAt string `json:"createdAt"`
+		Change string `json:"change"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return parsedAttestation{}, false
@@ -439,14 +459,12 @@ func decodeAttestationRecord(editor string, rec atproto.RecordItem) (parsedAttes
 	if body.Subject.URI == "" || body.Subject.CID == "" {
 		return parsedAttestation{}, false
 	}
-	createdAt, _ := time.Parse(time.RFC3339Nano, body.CreatedAt)
 	return parsedAttestation{
 		URI:        rec.URI,
 		Editor:     editor,
 		SubjectURI: body.Subject.URI,
 		SubjectCID: body.Subject.CID,
 		Change:     body.Change,
-		CreatedAt:  createdAt,
 	}, true
 }
 
@@ -484,18 +502,24 @@ func buildRecordHistoryEntries(
 }
 
 func matchVersionAttestation(version knot.RecordVersion, attestations []parsedAttestation) *parsedAttestation {
-	var cidFallback *parsedAttestation
+	if version.CID == "" {
+		return nil
+	}
+	var cidOnlyMatch *parsedAttestation
 	for i := range attestations {
 		att := &attestations[i]
-		if att.Editor != version.Editor {
+		if att.Editor != version.Editor || att.SubjectCID != version.CID {
 			continue
 		}
-		if att.Change != "" && att.Change == version.ChangeID {
-			return att
+		if att.Change != "" {
+			if att.Change == version.ChangeID {
+				return att
+			}
+			continue
 		}
-		if cidFallback == nil && version.CID != "" && att.SubjectCID == version.CID {
-			cidFallback = att
+		if cidOnlyMatch == nil {
+			cidOnlyMatch = att
 		}
 	}
-	return cidFallback
+	return cidOnlyMatch
 }
