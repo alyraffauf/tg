@@ -469,6 +469,8 @@ type testAppview struct {
 	listPullsHook        func(tangled.ListOpts) (*tangled.List, error)
 	listIssuesHook       func(tangled.ListOpts) (*tangled.List, error)
 	searchTicketsHook    func(string, tangled.TicketSearchOpts, bool) (*tangled.List, error)
+	collaborators        *tangled.CollaboratorList
+	collaboratorsErr     error
 	labelDefinitionsHook func(repoDID string) (*tangled.LabelDefinitionList, error)
 }
 
@@ -537,6 +539,16 @@ func (a testAppview) SearchTickets(_ context.Context, repo string, options tangl
 		return a.issues, nil
 	}
 	return nil, errors.New("not implemented")
+}
+
+func (a testAppview) ListCollaborators(context.Context, string) (*tangled.CollaboratorList, error) {
+	if a.collaboratorsErr != nil {
+		return nil, a.collaboratorsErr
+	}
+	if a.collaborators != nil {
+		return a.collaborators, nil
+	}
+	return &tangled.CollaboratorList{}, nil
 }
 
 func (a testAppview) ListLabelDefinitions(_ context.Context, repoDID string) (*tangled.LabelDefinitionList, error) {

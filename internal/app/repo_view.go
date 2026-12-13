@@ -28,17 +28,42 @@ func (s *Service) ViewRepo(ctx context.Context, t Target) (*RepoItem, error) {
 		}
 	}
 	return &RepoItem{
-		Labels:      labels,
-		Warnings:    warnings,
-		Name:        name,
-		Author:      s.ownerHandle(ctx, tangledRepo.OwnerDID),
-		URI:         tangledRepo.URI,
-		Knot:        tangledRepo.Value.Knot,
-		Description: stringValue(tangledRepo.Value.Description),
-		CreatedAt:   tangledRepo.Value.CreatedAt,
-		RepoDid:     repoDID,
-		Private:     tangledRepo.IsPrivate(),
+		Labels:             labels,
+		Warnings:           warnings,
+		Name:               name,
+		Author:             s.ownerHandle(ctx, tangledRepo.OwnerDID),
+		URI:                tangledRepo.URI,
+		Knot:               tangledRepo.Value.Knot,
+		Description:        stringValue(tangledRepo.Value.Description),
+		Website:            stringValue(tangledRepo.Value.Website),
+		Spindle:            stringValue(tangledRepo.Value.Spindle),
+		Topics:             tangledRepo.Value.Topics,
+		ContributionPolicy: tangledRepo.Manifest.ContributionPolicy,
+		Source:             repoSourceFromManifest(tangledRepo.Manifest.Source),
+		CreatedAt:          tangledRepo.Value.CreatedAt,
+		RepoDid:            repoDID,
+		Private:            tangledRepo.IsPrivate(),
 	}, nil
+}
+
+func repoSourceFromManifest(source *tangled.ManifestSource) *RepoSource {
+	if source == nil {
+		return nil
+	}
+	switch source.Type {
+	case "org.tangled.repo.defs#sourceTangled":
+		if source.DID == "" {
+			return nil
+		}
+		return &RepoSource{Kind: "tangled", Repo: source.DID}
+	case "org.tangled.repo.defs#sourceExternal":
+		if source.URI == "" {
+			return nil
+		}
+		return &RepoSource{Kind: "external", URL: source.URI}
+	default:
+		return nil
+	}
 }
 
 var readmeNames = []string{

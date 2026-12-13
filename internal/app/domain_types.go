@@ -66,22 +66,61 @@ type Item struct {
 	Labels []Label `json:"labels"`
 }
 
+// RepoSource identifies the upstream repository a Tangled repo was forked or
+// imported from.
+type RepoSource struct {
+	Kind string `json:"kind"`
+	Repo string `json:"repo,omitempty"`
+	URL  string `json:"url,omitempty"`
+}
+
 // RepoItem is a single repository in a listing or view.
 type RepoItem struct {
-	Name        string    `json:"name"`
-	URI         string    `json:"uri"`
-	Author      string    `json:"author"`
-	Knot        string    `json:"knot"`
-	Description string    `json:"description,omitempty"`
-	CreatedAt   string    `json:"createdAt"`
-	RepoDid     string    `json:"repoDid,omitempty"`
-	Private     bool      `json:"private,omitempty"`
-	Stars       int64     `json:"stars,omitempty"`
-	Pipeline    *Pipeline `json:"pipeline,omitempty"`
+	Name               string      `json:"name"`
+	URI                string      `json:"uri"`
+	Author             string      `json:"author"`
+	Knot               string      `json:"knot"`
+	Description        string      `json:"description,omitempty"`
+	Website            string      `json:"website,omitempty"`
+	Spindle            string      `json:"spindle,omitempty"`
+	Topics             []string    `json:"topics,omitempty"`
+	ContributionPolicy string      `json:"contributionPolicy,omitempty"`
+	Source             *RepoSource `json:"source,omitempty"`
+	CreatedAt          string      `json:"createdAt"`
+	RepoDid            string      `json:"repoDid,omitempty"`
+	Private            bool        `json:"private,omitempty"`
+	Stars              int64       `json:"stars,omitempty"`
+	Pipeline           *Pipeline   `json:"pipeline,omitempty"`
 	// Labels lists the repository's label definitions. ViewRepo always sets
 	// it, so JSON has [] for none; listings leave it nil and omit the field.
 	Labels   []Label  `json:"labels,omitzero"`
 	Warnings []string `json:"warnings,omitempty"`
+}
+
+// Collaborator is one collaborator entry on a repository.
+type Collaborator struct {
+	Subject        Author `json:"subject"`
+	AddedBy        Author `json:"addedBy"`
+	CreatedAt      string `json:"createdAt"`
+	VerifiedAt     string `json:"verifiedAt,omitempty"`
+	EffectiveSince string `json:"effectiveSince"`
+}
+
+// CollaboratorListResult lists a repository's collaborators.
+type CollaboratorListResult struct {
+	Items    []Collaborator  `json:"items"`
+	Total    *int64          `json:"total,omitempty"`
+	Warnings []RecordWarning `json:"warnings,omitempty"`
+}
+
+// RepoPermissionsResult reports the active viewer's advisory permissions on a repository.
+type RepoPermissionsResult struct {
+	RepoDID            string `json:"repoDid"`
+	Viewer             string `json:"viewer,omitempty"`
+	Role               string `json:"role"`
+	CanPush            bool   `json:"canPush"`
+	CanContribute      *bool  `json:"canContribute"`
+	ContributionPolicy string `json:"contributionPolicy,omitempty"`
 }
 
 // Pipeline is one CI pipeline associated with a repository.

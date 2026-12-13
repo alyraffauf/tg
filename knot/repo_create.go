@@ -13,6 +13,7 @@ type CreateRepoInput struct {
 	ExternalSource string `json:"-"`
 	Description    string `json:"description,omitempty"`
 	DefaultBranch  string `json:"defaultBranch,omitempty"`
+	Spindle        string `json:"spindle,omitempty"`
 	Private        bool   `json:"private,omitempty"`
 }
 
@@ -28,6 +29,9 @@ func (c *Client) CreateRepo(ctx context.Context, in CreateRepoInput) (string, er
 	}
 	if in.DefaultBranch != "" {
 		input["defaultBranch"] = in.DefaultBranch
+	}
+	if in.Spindle != "" {
+		input["spindle"] = in.Spindle
 	}
 	if in.Private {
 		input["private"] = true

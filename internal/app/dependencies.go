@@ -40,6 +40,7 @@ type appviewClient interface {
 	ListIssues(context.Context, string, tangled.ListOpts) (*tangled.List, error)
 	ListPulls(context.Context, string, tangled.ListOpts) (*tangled.List, error)
 	SearchTickets(context.Context, string, tangled.TicketSearchOpts, bool) (*tangled.List, error)
+	ListCollaborators(context.Context, string) (*tangled.CollaboratorList, error)
 	ListLabelDefinitions(context.Context, string) (*tangled.LabelDefinitionList, error)
 	Search(context.Context, string, int64) (*tangled.SearchResult, error)
 	CountStars(context.Context, string) (int64, error)

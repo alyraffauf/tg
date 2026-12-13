@@ -85,12 +85,23 @@ class Pipeline(TGOutput):
     workflows: list[PipelineWorkflow] | None
 
 
+class RepoSource(TGOutput):
+    kind: str
+    repo: str = ""
+    url: str = ""
+
+
 class RepoItem(TGOutput):
     name: str
     uri: str
     author: str
     knot: str
     description: str = ""
+    website: str = ""
+    spindle: str = ""
+    topics: list[str] = Field(default_factory=list)
+    contribution_policy: str = ""
+    source: RepoSource | None = None
     created_at: str
     repo_did: str = ""
     private: bool = False
@@ -98,6 +109,29 @@ class RepoItem(TGOutput):
     pipeline: Pipeline | None = None
     labels: list[Label] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+
+
+class Collaborator(TGOutput):
+    subject: Author
+    added_by: Author
+    created_at: str
+    verified_at: str = ""
+    effective_since: str
+
+
+class CollaboratorListResult(TGOutput):
+    items: list[Collaborator] = Field(default_factory=list)
+    total: int | None = None
+    warnings: list[RecordWarning] = Field(default_factory=list)
+
+
+class RepoPermissionsResult(TGOutput):
+    repo_did: str
+    viewer: str = ""
+    role: str
+    can_push: bool
+    can_contribute: bool | None = None
+    contribution_policy: str = ""
 
 
 class StringItem(TGOutput):

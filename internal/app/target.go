@@ -24,13 +24,25 @@ type Target struct {
 	ownerDID string
 }
 
-func (t Target) String() string { return t.Handle + "/" + t.Repo }
+func (t Target) String() string {
+	if t.Handle == "" && t.Repo == "" && t.RepoDID != "" {
+		return t.RepoDID
+	}
+	return t.Handle + "/" + t.Repo
+}
 
-// ParseTarget parses a "handle/repo" (or "did:plc:.../repo") argument.
+// ParseTarget parses a "handle/repo", "did:plc:.../repo", or bare repository
+// DID ("did:plc:...") argument.
 func ParseTarget(arg string) (Target, error) {
+	if !strings.Contains(arg, "/") {
+		if did, err := syntax.ParseDID(arg); err == nil {
+			return Target{RepoDID: did.String()}, nil
+		}
+		return Target{}, fmt.Errorf("expected handle/repo or repository DID, got %q", arg)
+	}
 	parts := strings.SplitN(arg, "/", 2)
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" || strings.Contains(parts[1], "/") {
-		return Target{}, fmt.Errorf("expected handle/repo, got %q", arg)
+		return Target{}, fmt.Errorf("expected handle/repo or repository DID, got %q", arg)
 	}
 	return Target{Handle: parts[0], Repo: parts[1]}, nil
 }

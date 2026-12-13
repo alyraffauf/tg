@@ -14,6 +14,7 @@ from tgmcp.models import (
     AttestationRetryResult,
     AuthAccountListResult,
     AuthStatusResult,
+    CollaboratorListResult,
     CreatedRecordResult,
     DeletedRecordResult,
     ItemListResult,
@@ -38,6 +39,7 @@ from tgmcp.models import (
     RepoForkResult,
     RepoItem,
     RepoListResult,
+    RepoPermissionsResult,
     SpindleInfoResult,
     SSHKeyAddResult,
     SSHKeyListResult,
@@ -65,8 +67,8 @@ WRITE = {
 type RepoTarget = Annotated[
     str,
     Field(
-        description="Tangled repository as handle/repo, such as aly.codes/tg",
-        pattern=r"^[^\s/]+/[^\s/]+$",
+        description="Tangled repository as handle/repo (such as aly.codes/tg) or bare repository DID (did:plc:...)",
+        pattern=r"^(?:[^\s/]+/[^\s/]+|did:[a-z]+:[^\s/]+)$",
     ),
 ]
 
@@ -97,6 +99,22 @@ type LabelName = Annotated[
 async def view_repo(repo: RepoTarget) -> RepoItem:
     """Get repository metadata, its label definitions, and its latest pipeline, if available."""
     return await runner.run_json(["repo", "view", "--", repo], RepoItem)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_collaborators(repo: RepoTarget) -> CollaboratorListResult:
+    """List collaborator grants on a repository."""
+    return await runner.run_json(
+        ["repo", "collaborators", "--", repo], CollaboratorListResult
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def repo_permissions(repo: RepoTarget) -> RepoPermissionsResult:
+    """Inspect the active account's advisory role and permissions on a repository."""
+    return await runner.run_json(
+        ["repo", "permissions", "--", repo], RepoPermissionsResult
+    )
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -683,6 +701,8 @@ async def create_repo(
     name: RecordKey,
     description: str = "",
     knot: NonEmptyText | None = None,
+    spindle: NonEmptyText | None = None,
+    default_branch: NonEmptyText | None = None,
     private: bool = False,
     clone: bool = False,
     working_directory: AbsolutePath | None = None,
@@ -708,6 +728,8 @@ async def create_repo(
         *optional_flags(
             description=description,
             knot=knot,
+            spindle=spindle,
+            default_branch=default_branch,
             push=push_path,
             remote=remote,
             ssh_port=ssh_port,

@@ -155,6 +155,8 @@ func renderRepoMarkdownValue(writer io.Writer, data any) (bool, error) {
 		})
 	case *app.RepoForkResult:
 		return true, renderRepoForkMarkdown(writer, v)
+	case *app.RepoPermissionsResult:
+		return true, renderRepoPermissionsMarkdown(writer, v)
 	case *app.PRCreateResult:
 		return true, renderPRCreateMarkdown(writer, v)
 	case *app.PRCheckoutResult:
@@ -653,6 +655,21 @@ func renderRepoViewMarkdown(writer io.Writer, item *app.RepoItem, readme string)
 	if item.Private {
 		fields = append(fields, detailField{"Visibility", "private"})
 	}
+	if item.Website != "" {
+		fields = append(fields, detailField{"Website", escapeMarkdownInline(item.Website)})
+	}
+	if item.Spindle != "" {
+		fields = append(fields, detailField{"Spindle", markdownCode(item.Spindle)})
+	}
+	if item.ContributionPolicy != "" {
+		fields = append(fields, detailField{"Contributions", escapeMarkdownInline(item.ContributionPolicy)})
+	}
+	if len(item.Topics) > 0 {
+		fields = append(fields, detailField{"Topics", joinMarkdownCodeList(item.Topics)})
+	}
+	if source := formatRepoSource(item.Source); source != "" {
+		fields = append(fields, detailField{"Source", markdownCode(source)})
+	}
 	if len(item.Labels) > 0 {
 		fields = append(fields, detailField{"Labels", markdownLabelList(item.Labels)})
 	}
@@ -673,6 +690,43 @@ func renderRepoViewMarkdown(writer io.Writer, item *app.RepoItem, readme string)
 	}
 	_, err := io.WriteString(writer, out.String())
 	return err
+}
+
+func renderCollaboratorListMarkdown(writer io.Writer, items []app.Collaborator) error {
+	if len(items) == 0 {
+		_, err := io.WriteString(writer, "_No collaborators found._\n")
+		return err
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		verified := ""
+		if item.VerifiedAt != "" {
+			verified = shortDate(item.VerifiedAt)
+		}
+		rows = append(rows, []string{
+			escapeMarkdownTableProse(item.Subject.Handle),
+			escapeMarkdownTableProse(item.AddedBy.Handle),
+			escapeMarkdownTableProse(shortDate(item.EffectiveSince)),
+			escapeMarkdownTableProse(verified),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Collaborator", "Added By", "Effective", "Verified"}, rows)
+}
+
+func renderRepoPermissionsMarkdown(writer io.Writer, perms *app.RepoPermissionsResult) error {
+	fields := []detailField{{"Repo DID", markdownCode(perms.RepoDID)}}
+	if perms.Viewer != "" {
+		fields = append(fields, detailField{"Viewer", markdownCode(perms.Viewer)})
+	}
+	fields = append(fields,
+		detailField{"Role", escapeMarkdownInline(perms.Role)},
+		detailField{"Can Push", strconv.FormatBool(perms.CanPush)},
+		detailField{"Can Contribute", formatOptionalBool(perms.CanContribute)},
+	)
+	if perms.ContributionPolicy != "" {
+		fields = append(fields, detailField{"Policy", escapeMarkdownInline(perms.ContributionPolicy)})
+	}
+	return renderMarkdownFields(writer, "Permissions", fields)
 }
 
 func renderPipelineListMarkdown(writer io.Writer, pipelines []app.Pipeline) error {

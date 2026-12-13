@@ -16,6 +16,7 @@ const (
 	RepoCollection            = "org.tangled.repo.manifest"
 	DeclarationCollection     = "org.tangled.repo.declaration"
 	AttestationCollection     = "org.tangled.graph.attestation"
+	CollaboratorCollection    = "org.tangled.graph.collaborator"
 	LabelDefinitionCollection = "org.tangled.label.definition"
 
 	// LabelTokenType is the only tangledLabels union member tg understands.
@@ -82,19 +83,28 @@ func (t *Ticket) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ManifestSource describes the upstream repository a Tangled repository was
+// forked or imported from.
+type ManifestSource struct {
+	Type string `json:"$type"`
+	DID  string `json:"did,omitempty"`
+	URI  string `json:"uri,omitempty"`
+}
+
 type Manifest struct {
 	Type        string `json:"$type"`
 	Declaration struct {
 		Owner string `json:"owner"`
 		Name  string `json:"name"`
 	} `json:"declaration"`
-	Description        *string  `json:"description,omitempty"`
-	Website            *string  `json:"website,omitempty"`
-	Spindle            *string  `json:"spindle,omitempty"`
-	Topics             []string `json:"topics,omitempty"`
-	Visibility         string   `json:"visibility,omitempty"`
-	ContributionPolicy string   `json:"contributionPolicy,omitempty"`
-	CreatedAt          string   `json:"createdAt"`
+	Description        *string         `json:"description,omitempty"`
+	Website            *string         `json:"website,omitempty"`
+	Spindle            *string         `json:"spindle,omitempty"`
+	Topics             []string        `json:"topics,omitempty"`
+	Source             *ManifestSource `json:"source,omitempty"`
+	Visibility         string          `json:"visibility,omitempty"`
+	ContributionPolicy string          `json:"contributionPolicy,omitempty"`
+	CreatedAt          string          `json:"createdAt"`
 }
 
 type Patch struct {

@@ -493,7 +493,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 51
+    assert len(tools) == 53
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -1127,4 +1127,92 @@ async def test_ticket_search_comments_checks_and_replies(
         "--reply-to=c1",
         "--",
         "7",
+    ]
+
+
+async def test_collaborators_permissions_bare_did_and_create_options(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "items": [
+                    {
+                        "subject": {"did": "did:plc:bob", "handle": "bob.example"},
+                        "addedBy": {"did": "did:plc:alice", "handle": "alice.example"},
+                        "createdAt": "2026-01-01T00:00:00Z",
+                        "effectiveSince": "2026-01-01T00:00:00Z",
+                    }
+                ],
+                "total": 1,
+            }
+        )
+    )
+    collabs = await client.call_tool("list_collaborators", {"repo": "did:plc:repo123"})
+    assert collabs.structured_content is not None
+    assert collabs.structured_content["total"] == 1
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "repo",
+        "collaborators",
+        "--",
+        "did:plc:repo123",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repoDid": "did:plc:repo123",
+                "viewer": "did:plc:bob",
+                "role": "collaborator",
+                "canPush": True,
+                "canContribute": True,
+                "contributionPolicy": "members",
+            }
+        )
+    )
+    perms = await client.call_tool("repo_permissions", {"repo": "did:plc:repo123"})
+    assert perms.structured_content is not None
+    assert perms.structured_content["role"] == "collaborator"
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "repo",
+        "permissions",
+        "--",
+        "did:plc:repo123",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repoDid": "did:plc:new",
+                "declared": True,
+                "handle": "alice.example",
+                "name": "demo",
+                "uri": "at://did:plc:new/org.tangled.repo.manifest/self",
+                "knot": "knot1.tangled.sh",
+                "cloned": False,
+                "pushed": False,
+                "defaultBranch": "main",
+            }
+        )
+    )
+    await client.call_tool(
+        "create_repo",
+        {
+            "name": "demo",
+            "spindle": "spindle.example",
+            "default_branch": "main",
+        },
+    )
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "repo",
+        "create",
+        "--description=",
+        "--spindle=spindle.example",
+        "--default-branch=main",
+        "--remote=origin",
+        "--",
+        "demo",
     ]

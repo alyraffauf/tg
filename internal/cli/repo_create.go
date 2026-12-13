@@ -12,7 +12,7 @@ import (
 )
 
 func newRepoCreateCommand(createRepo func(context.Context, app.CreateRepoInput) (*app.RepoCreateResult, error), defaultKnot, defaultSSHPort, defaultProtocol string) *cobra.Command {
-	var description, knotHost, pushPath, remote, sshPort, policy string
+	var description, knotHost, spindleHost, defaultBranch, pushPath, remote, sshPort, policy string
 	var clone, private bool
 
 	command := &cobra.Command{
@@ -37,7 +37,7 @@ Run "tg auth login" first.`,
 				return err
 			}
 			result, err := createRepo(ctx, app.CreateRepoInput{
-				ContributionPolicy: policy, KnotHost: knotHost, SSHPort: parsedSSHPort, Name: args[0], Description: description,
+				ContributionPolicy: policy, KnotHost: knotHost, Spindle: spindleHost, DefaultBranch: defaultBranch, SSHPort: parsedSSHPort, Name: args[0], Description: description,
 				Private: private, Clone: clone, CloneProtocol: defaultProtocol, PushPath: pushPath, RemoteName: remote,
 			})
 			if result != nil {
@@ -51,6 +51,8 @@ Run "tg auth login" first.`,
 	command.Flags().StringVar(&policy, "contribution-policy", "", "Who may contribute: anyone, members or collaborators (default: knot policy)")
 	command.Flags().StringVar(&description, "description", "", "Repository description")
 	command.Flags().StringVar(&knotHost, "knot", defaultKnot, "Knot host")
+	command.Flags().StringVar(&spindleHost, "spindle", "", "Spindle hostname or DID for CI")
+	command.Flags().StringVar(&defaultBranch, "default-branch", "", "Default branch name for the new repository")
 	command.Flags().BoolVar(&private, "private", false, "Create a private repository")
 	command.Flags().StringVar(&sshPort, "ssh-port", defaultSSHPort, "SSH port for an explicitly selected Knot")
 	command.Flags().BoolVar(&clone, "clone", false, "Clone the new repository")

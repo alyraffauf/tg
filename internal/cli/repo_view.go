@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -12,7 +13,7 @@ import (
 
 func newRepoViewCommand(service *app.Service) *cobra.Command {
 	command := &cobra.Command{
-		Use:   "view <handle/repo>",
+		Use:   "view <handle/repo | repo-did>",
 		Short: "View a repository",
 		Long:  `View a repository and its latest pipeline status, when available.`,
 		Args:  cobra.ExactArgs(1),
@@ -68,6 +69,27 @@ func renderRepoViewDetail(out io.Writer, item *app.RepoItem, readme string) {
 		plainFields = append(plainFields, detailField{"Visibility", "private"})
 		fields = append(fields, detailField{"Visibility", "private"})
 	}
+	if item.Website != "" {
+		plainFields = append(plainFields, detailField{"Website", item.Website})
+		fields = append(fields, detailField{"Website", item.Website})
+	}
+	if item.Spindle != "" {
+		plainFields = append(plainFields, detailField{"Spindle", item.Spindle})
+		fields = append(fields, detailField{"Spindle", item.Spindle})
+	}
+	if item.ContributionPolicy != "" {
+		plainFields = append(plainFields, detailField{"Contributions", item.ContributionPolicy})
+		fields = append(fields, detailField{"Contributions", item.ContributionPolicy})
+	}
+	if len(item.Topics) > 0 {
+		topics := strings.Join(item.Topics, ", ")
+		plainFields = append(plainFields, detailField{"Topics", topics})
+		fields = append(fields, detailField{"Topics", topics})
+	}
+	if source := formatRepoSource(item.Source); source != "" {
+		plainFields = append(plainFields, detailField{"Source", source})
+		fields = append(fields, detailField{"Source", source})
+	}
 	if labels := labelNames(item.Labels); labels != "" {
 		plainFields = append(plainFields, detailField{"Labels", labels})
 	}
@@ -89,4 +111,14 @@ func renderRepoViewDetail(out io.Writer, item *app.RepoItem, readme string) {
 		body:        readme,
 		plainFields: plainFields,
 	})
+}
+
+func formatRepoSource(source *app.RepoSource) string {
+	if source == nil {
+		return ""
+	}
+	if source.Kind == "tangled" {
+		return source.Repo
+	}
+	return source.URL
 }

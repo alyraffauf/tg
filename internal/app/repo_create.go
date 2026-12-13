@@ -21,6 +21,8 @@ type provisionRepoInput struct {
 	KnotHost           string
 	Name               string
 	Description        string
+	DefaultBranch      string
+	Spindle            string
 	Private            bool
 }
 
@@ -41,6 +43,8 @@ type CreateRepoInput struct {
 	SSHPort            int
 	Name               string
 	Description        string
+	DefaultBranch      string
+	Spindle            string
 	Private            bool
 	Clone              bool
 	CloneProtocol      string
@@ -55,7 +59,7 @@ func (s *Service) CreateRepo(ctx context.Context, in CreateRepoInput) (*RepoCrea
 		return nil, err
 	}
 	provisioned, err := s.provisionRepo(ctx, provisionRepoInput{
-		KnotHost: in.KnotHost, Name: in.Name, Description: in.Description, ContributionPolicy: in.ContributionPolicy, Private: in.Private,
+		KnotHost: in.KnotHost, Name: in.Name, Description: in.Description, DefaultBranch: in.DefaultBranch, Spindle: in.Spindle, ContributionPolicy: in.ContributionPolicy, Private: in.Private,
 	})
 	if provisioned == nil {
 		return nil, err
@@ -63,7 +67,7 @@ func (s *Service) CreateRepo(ctx context.Context, in CreateRepoInput) (*RepoCrea
 	result := &RepoCreateResult{
 		RepoDID: provisioned.RepoDID, Declared: provisioned.Declared, Private: provisioned.Private,
 		Handle: provisioned.Handle, Name: in.Name, URI: provisioned.URI,
-		Knot: provisioned.KnotHost, Warnings: provisioned.Warnings,
+		Knot: provisioned.KnotHost, DefaultBranch: in.DefaultBranch, Warnings: provisioned.Warnings,
 	}
 	if err != nil {
 		return result, err
@@ -95,6 +99,13 @@ func normalizeCreateRepoInput(in *CreateRepoInput) (bool, error) {
 			return false, err
 		}
 		in.KnotHost = knotHost
+	}
+	if in.Spindle != "" {
+		spindleDID, err := normalizeSpindleValue(in.Spindle)
+		if err != nil {
+			return false, err
+		}
+		in.Spindle = spindleDID
 	}
 	return directKnot, nil
 }
@@ -165,6 +176,8 @@ func (s *Service) provisionRepo(ctx context.Context, in provisionRepoInput) (*pr
 	did, err := s.knot.New(host, token).CreateRepo(ctx, knot.CreateRepoInput{
 		Name:           in.Name,
 		Description:    in.Description,
+		DefaultBranch:  in.DefaultBranch,
+		Spindle:        in.Spindle,
 		Source:         in.Source,
 		ExternalSource: in.ExternalSource,
 		Private:        in.Private,
@@ -186,7 +199,16 @@ func (s *Service) provisionRepo(ctx context.Context, in provisionRepoInput) (*pr
 		}
 		return provisioned, err
 	}
-	return s.declareProvisionedRepo(ctx, pds, actor, host, did, key, in.Private, provisioned)
+	provisioned, err = s.declareProvisionedRepo(ctx, pds, actor, host, did, key, in.Private, provisioned)
+	if err != nil {
+		return provisioned, err
+	}
+	if in.Private && in.Spindle != "" {
+		if spindleErr := s.declarePrivateRepoOnSpindle(ctx, pds, in.Spindle, did); spindleErr != nil {
+			provisioned.Warnings = append(provisioned.Warnings, fmt.Sprintf("private repository created, but registering with Spindle failed: %v", spindleErr))
+		}
+	}
+	return provisioned, nil
 }
 
 func (s *Service) checkRepoCreationPreconditions(ctx context.Context, pds pdsClient, actor, host, key string, private bool) error {
