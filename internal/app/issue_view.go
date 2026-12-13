@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/alyraffauf/tg/tangled"
 )
@@ -166,19 +167,33 @@ func (s *Service) loadPullPipelines(ctx context.Context, target Target, repo *ta
 		}
 		pipelines = appendMatchingPullPipelines(pipelines, batch, ticketURI)
 	}
-	slices.SortStableFunc(pipelines, func(a, b Pipeline) int {
-		if a.CreatedAt > b.CreatedAt {
-			return -1
-		}
-		if a.CreatedAt < b.CreatedAt {
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(pipelines, comparePullPipelinesNewestFirst)
 	if latestOnly && len(pipelines) > 1 {
 		pipelines = pipelines[:1]
 	}
 	return pipelines, nil
+}
+
+func comparePullPipelinesNewestFirst(a, b Pipeline) int {
+	aTime, aErr := time.Parse(time.RFC3339Nano, a.CreatedAt)
+	bTime, bErr := time.Parse(time.RFC3339Nano, b.CreatedAt)
+	switch {
+	case aErr == nil && bErr == nil:
+		if cmp := bTime.Compare(aTime); cmp != 0 {
+			return cmp
+		}
+	case aErr == nil:
+		return -1
+	case bErr == nil:
+		return 1
+	}
+	if a.CreatedAt > b.CreatedAt {
+		return -1
+	}
+	if a.CreatedAt < b.CreatedAt {
+		return 1
+	}
+	return 0
 }
 
 func patchHeadCommits(patches []tangled.Patch, latestOnly bool) []string {
@@ -200,7 +215,8 @@ func patchHeadCommits(patches []tangled.Patch, latestOnly bool) []string {
 
 func appendMatchingPullPipelines(dst, batch []Pipeline, ticketURI string) []Pipeline {
 	for _, p := range batch {
-		if pullURI, _ := p.Trigger["pull"].(string); pullURI != "" && ticketURI != "" && pullURI != ticketURI {
+		pullURI, ok := p.Trigger["pull"].(string)
+		if !ok || pullURI == "" || ticketURI == "" || pullURI != ticketURI {
 			continue
 		}
 		dst = append(dst, p)

@@ -58,3 +58,21 @@ func TestRenderTicketViewMarkdownIncludesRoundsChecksAndComments(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderTicketCommentsStripsTerminalControlChars(t *testing.T) {
+	var buf bytes.Buffer
+	renderTicketComments(&buf, []app.Comment{{
+		Rkey:      "c1\x1b]0;title\x07",
+		Author:    app.Author{Handle: "evil\x1b[31m.test"},
+		ReplyTo:   "at://did:plc:repo/org.tangled.feed.comment/p1\x1b[2J",
+		Body:      "hello \x1b[31mred\x1b[0m\n\tindented\x07",
+		CreatedAt: "2026-10-02T00:05:00Z",
+	}})
+	out := buf.String()
+	if strings.ContainsAny(out, "\x1b\x07") {
+		t.Fatalf("rendered comments retained control chars: %q", out)
+	}
+	if !strings.Contains(out, "hello [31mred[0m\n\tindented") {
+		t.Fatalf("unexpected sanitized body: %q", out)
+	}
+}

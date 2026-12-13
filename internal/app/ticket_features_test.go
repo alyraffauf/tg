@@ -138,9 +138,10 @@ func TestViewPullExposesAllRoundsAndChecks(t *testing.T) {
 
 	pipelineClient := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{
 		Pipelines: []spindle.Pipeline{
+			{ID: "unattributed", Commit: p2.Value.Head.OID, CreatedAt: "2026-10-02T03:00:00Z", Trigger: map[string]any{"$type": "org.tangled.event.pullRequest"}},
 			{ID: "other-pr", Commit: p2.Value.Head.OID, CreatedAt: "2026-10-02T02:00:00Z", Trigger: map[string]any{"$type": "org.tangled.event.pullRequest", "pull": "at://did:plc:repo/org.tangled.track.ticket/999"}},
-			{ID: "pipe-new", Commit: p2.Value.Head.OID, CreatedAt: "2026-10-02T01:00:00Z", Trigger: map[string]any{"$type": "org.tangled.event.pullRequest", "pull": ticketURI}},
-			{ID: "pipe-old", Commit: p1.Value.Head.OID, CreatedAt: "2026-10-01T01:00:00Z", Trigger: map[string]any{"$type": "org.tangled.event.pullRequest", "pull": ticketURI}},
+			{ID: "pipe-new", Commit: p2.Value.Head.OID, CreatedAt: "2026-10-02T01:00:00.5Z", Trigger: map[string]any{"$type": "org.tangled.event.pullRequest", "pull": ticketURI}},
+			{ID: "pipe-old", Commit: p1.Value.Head.OID, CreatedAt: "2026-10-02T01:00:00Z", Trigger: map[string]any{"$type": "org.tangled.event.pullRequest", "pull": ticketURI}},
 		},
 	}}}
 	service.spindle = testSpindleFactory{client: pipelineClient}
@@ -185,8 +186,17 @@ func TestListIssuesRoutesSearchAndPreservesTotals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListIssues() error = %v", err)
 	}
-	if captured.Query != "timeout" || captured.Sort != "relevance" || captured.Since != "2026-01-01T00:00:00Z" || captured.Until != "2026-01-31T23:59:59Z" {
+	if captured.Query != "timeout" || captured.Sort != "relevance" || captured.Since != "2026-01-01T00:00:00Z" || captured.Until != "2026-01-31T23:59:59.999999999Z" {
 		t.Fatalf("captured = %+v", captured)
+	}
+	if _, err := service.ListIssues(context.Background(), migrationTarget(), ListOptions{
+		Since: "2026-01-01T00:00:00.500Z",
+		Until: "2026-01-01T00:00:00.750Z",
+	}); err != nil {
+		t.Fatalf("fractional ListIssues() error = %v", err)
+	}
+	if captured.Since != "2026-01-01T00:00:00.5Z" || captured.Until != "2026-01-01T00:00:00.75Z" {
+		t.Fatalf("fractional captured = %+v", captured)
 	}
 	if result.Total == nil || *result.Total != 14 {
 		t.Fatalf("total = %v", result.Total)

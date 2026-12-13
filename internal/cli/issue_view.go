@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -79,17 +80,26 @@ func renderTicketComments(writer io.Writer, comments []app.Comment) {
 		_, _ = fmt.Fprintf(writer, "\nComments (%d):\n", len(comments))
 	}
 	for _, comment := range comments {
-		header := fmt.Sprintf("%s · %s · %s", comment.Author.Handle, localTimestamp(comment.CreatedAt), comment.Rkey)
+		header := terminalCommentText(fmt.Sprintf("%s · %s · %s", comment.Author.Handle, localTimestamp(comment.CreatedAt), comment.Rkey))
 		if comment.ReplyTo != "" {
-			header += " (reply to " + shortRecordKey(comment.ReplyTo) + ")"
+			header += " (reply to " + terminalCommentText(shortRecordKey(comment.ReplyTo)) + ")"
 		}
 		if caps.interactive {
 			_ = writeStyledWithCaps(writer, caps, "\n"+theme.renderRule(width)+"\n"+theme.muted.Render(header)+"\n\n")
 		} else {
 			_, _ = fmt.Fprintf(writer, "\n--- %s ---\n", header)
 		}
-		renderMarkdownWithCaps(writer, comment.Body, caps)
+		renderMarkdownWithCaps(writer, terminalCommentText(comment.Body), caps)
 	}
+}
+
+func terminalCommentText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, text)
 }
 
 func shortRecordKey(uri string) string {

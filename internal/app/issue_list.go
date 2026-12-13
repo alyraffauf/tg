@@ -196,13 +196,13 @@ func normalizeTicketTimeRange(rawSince, rawUntil string) (since, until string, e
 func parseTicketTimestamp(raw string, endOfDay bool) (time.Time, string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
-		return parsed, parsed.UTC().Format(time.RFC3339), nil
+		return parsed, parsed.UTC().Format(time.RFC3339Nano), nil
 	}
 	if parsed, err := time.Parse("2006-01-02", trimmed); err == nil {
 		if endOfDay {
-			parsed = parsed.Add(24*time.Hour - time.Second)
+			parsed = parsed.Add(24*time.Hour - time.Nanosecond)
 		}
-		return parsed, parsed.UTC().Format(time.RFC3339), nil
+		return parsed, parsed.UTC().Format(time.RFC3339Nano), nil
 	}
 	return time.Time{}, "", errors.New("expected RFC 3339 timestamp or YYYY-MM-DD date")
 }
