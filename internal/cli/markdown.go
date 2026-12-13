@@ -48,6 +48,7 @@ func renderMarkdownValue(writer io.Writer, data any) error {
 		renderRecordMarkdownValue,
 		renderRepoMarkdownValue,
 		renderPipelineMarkdownValue,
+		renderActorMarkdownValue,
 	} {
 		handled, err := render(writer, data)
 		if handled {
@@ -1109,4 +1110,114 @@ func markdownFenceLang(filename string) string {
 	default:
 		return ""
 	}
+}
+
+//nolint:forbidigo // type-switched Markdown renderer for actor results
+func renderActorMarkdownValue(writer io.Writer, data any) (bool, error) {
+	switch v := data.(type) {
+	case *app.ActorProfileResult:
+		return true, renderActorProfileMarkdown(writer, v)
+	case *app.ActorActivityResult:
+		return true, renderActorActivityMarkdown(writer, v)
+	case *app.ActorSearchResult:
+		return true, renderActorSearchMarkdown(writer, v)
+	case *app.LatestCommitResult:
+		return true, renderLatestCommitMarkdown(writer, v)
+	default:
+		return false, nil
+	}
+}
+
+func renderActorProfileMarkdown(writer io.Writer, profile *app.ActorProfileResult) error {
+	title := profile.Handle
+	if title == "" {
+		title = profile.DID
+	}
+	fields := []detailField{
+		{"DID", markdownCode(profile.DID)},
+	}
+	if !profile.HasProfile {
+		fields = append(fields, detailField{"Profile", "none"})
+		return renderMarkdownFields(writer, escapeMarkdownInline(title), fields)
+	}
+	if profile.PreferredHandle != "" {
+		fields = append(fields, detailField{"Preferred Handle", escapeMarkdownInline(profile.PreferredHandle)})
+	}
+	if profile.IsOrganization {
+		fields = append(fields, detailField{"Type", "organization"})
+	}
+	if profile.Pronouns != "" {
+		fields = append(fields, detailField{"Pronouns", escapeMarkdownInline(profile.Pronouns)})
+	}
+	if profile.Location != "" {
+		fields = append(fields, detailField{"Location", escapeMarkdownInline(profile.Location)})
+	}
+	if len(profile.Links) > 0 {
+		fields = append(fields, detailField{"Links", strings.Join(profile.Links, ", ")})
+	}
+	if profile.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(profile.URI)})
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "# %s\n\n", escapeMarkdownInline(title))
+	for _, field := range fields {
+		if field.value != "" {
+			fmt.Fprintf(&out, "- **%s:** %s\n", field.label, field.value)
+		}
+	}
+	if strings.TrimSpace(profile.Description) != "" {
+		out.WriteByte('\n')
+		out.WriteString(strings.TrimRight(profile.Description, "\n"))
+		out.WriteByte('\n')
+	}
+	_, err := io.WriteString(writer, out.String())
+	return err
+}
+
+func renderActorActivityMarkdown(writer io.Writer, activity *app.ActorActivityResult) error {
+	if len(activity.Months) == 0 {
+		_, err := io.WriteString(writer, "No activity.\n")
+		return err
+	}
+	rows := make([][]string, 0, len(activity.Months))
+	for _, month := range activity.Months {
+		label := month.Start
+		if len(label) >= 7 {
+			label = label[:7]
+		}
+		rows = append(rows, []string{
+			markdownCodeTableCell(label),
+			strconv.Itoa(month.Commits),
+			strconv.Itoa(month.CommitRepoCount),
+			strconv.Itoa(len(month.Issues)),
+			strconv.Itoa(len(month.Pulls)),
+			strconv.Itoa(len(month.Repos)),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Month", "Commits", "Commit Repos", "Issues", "PRs", "Repos"}, rows)
+}
+
+func renderActorSearchMarkdown(writer io.Writer, found *app.ActorSearchResult) error {
+	if len(found.Actors) == 0 {
+		_, err := io.WriteString(writer, "No matching actors.\n")
+		return err
+	}
+	rows := make([][]string, 0, len(found.Actors))
+	for _, actor := range found.Actors {
+		rows = append(rows, []string{
+			escapeMarkdownTableProse(actor.Handle),
+			markdownCodeTableCell(actor.DID),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Handle", "DID"}, rows)
+}
+
+func renderLatestCommitMarkdown(writer io.Writer, commit *app.LatestCommitResult) error {
+	return renderMarkdownFields(writer, "Latest commit", []detailField{
+		{"DID", markdownCode(commit.DID)},
+		{"Host", fmt.Sprintf("%s (%s)", markdownCode(commit.Host), escapeMarkdownInline(commit.HostKind))},
+		{"Rev", markdownCode(commit.Rev)},
+		{"Time", escapeMarkdownInline(commit.Time)},
+		{"CID", markdownCode(commit.CID)},
+	})
 }

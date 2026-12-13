@@ -550,3 +550,100 @@ type PullWatchInput struct {
 	MaxEvents int
 	MaxBytes  int
 }
+
+// ActorProfileResult is returned by ActorProfile.
+type ActorProfileResult struct {
+	DID                string   `json:"did"`
+	Handle             string   `json:"handle,omitempty"`
+	HasProfile         bool     `json:"hasProfile"`
+	URI                string   `json:"uri,omitempty"`
+	CID                string   `json:"cid,omitempty"`
+	Description        string   `json:"description,omitempty"`
+	Location           string   `json:"location,omitempty"`
+	Pronouns           string   `json:"pronouns,omitempty"`
+	Links              []string `json:"links,omitempty"`
+	PinnedRepositories []string `json:"pinnedRepositories,omitempty"`
+	PreferredHandle    string   `json:"preferredHandle,omitempty"`
+	Stats              []string `json:"stats,omitempty"`
+	IsOrganization     bool     `json:"isOrganization,omitempty"`
+}
+
+// ActorActivityRepoRef identifies a repository referenced by profile activity.
+type ActorActivityRepoRef struct {
+	DID         string `json:"did,omitempty"`
+	Name        string `json:"name"`
+	OwnerDID    string `json:"ownerDid"`
+	OwnerHandle string `json:"ownerHandle"`
+	URI         string `json:"uri"`
+}
+
+// ActorActivityCommit is a recent commit in a profile activity month.
+type ActorActivityCommit struct {
+	SHA     string `json:"sha"`
+	Subject string `json:"subject"`
+}
+
+// ActorActivityCommitRepo groups commits for one repository in a month.
+type ActorActivityCommitRepo struct {
+	Commits int                   `json:"commits"`
+	Recent  []ActorActivityCommit `json:"recent"`
+	Repo    ActorActivityRepoRef  `json:"repo"`
+}
+
+// ActorActivityTicket is an issue or pull request entry in a profile activity month.
+type ActorActivityTicket struct {
+	CommentCount int                  `json:"commentCount"`
+	CreatedAt    string               `json:"createdAt"`
+	Repo         ActorActivityRepoRef `json:"repo"`
+	State        string               `json:"state"`
+	Title        string               `json:"title"`
+	URI          string               `json:"uri"`
+}
+
+// ActorActivityRepo is a created or forked repository in a profile activity month.
+type ActorActivityRepo struct {
+	Description string               `json:"description,omitempty"`
+	Kind        string               `json:"kind"`
+	Repo        ActorActivityRepoRef `json:"repo"`
+}
+
+// ActorActivityMonth summarizes one UTC calendar month of actor activity.
+type ActorActivityMonth struct {
+	Start           string                    `json:"start"`
+	Commits         int                       `json:"commits"`
+	CommitRepoCount int                       `json:"commitRepoCount"`
+	CommitRepos     []ActorActivityCommitRepo `json:"commitRepos"`
+	Issues          []ActorActivityTicket     `json:"issues"`
+	Pulls           []ActorActivityTicket     `json:"pulls"`
+	Repos           []ActorActivityRepo       `json:"repos"`
+}
+
+// ActorActivityResult is returned by ActorActivity.
+type ActorActivityResult struct {
+	DID       string               `json:"did"`
+	Handle    string               `json:"handle,omitempty"`
+	Months    []ActorActivityMonth `json:"months"`
+	Truncated bool                 `json:"truncated"`
+}
+
+// ActorSearchMatch is one handle match from SearchActors.
+type ActorSearchMatch struct {
+	DID    string `json:"did"`
+	Handle string `json:"handle"`
+	URI    string `json:"uri,omitempty"`
+}
+
+// ActorSearchResult is returned by SearchActors.
+type ActorSearchResult struct {
+	Actors []ActorSearchMatch `json:"actors"`
+}
+
+// LatestCommitResult is returned by LatestCommit.
+type LatestCommitResult struct {
+	DID      string `json:"did"`
+	HostKind string `json:"hostKind"`
+	Host     string `json:"host"`
+	CID      string `json:"cid"`
+	Rev      string `json:"rev"`
+	Time     string `json:"time"`
+}

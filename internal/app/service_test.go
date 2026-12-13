@@ -129,6 +129,18 @@ type testPDS struct {
 	serviceAuthAudiences      []string
 	serviceAuthLexiconMethods []string
 	serviceAuthErr            error
+	latestCommit              *atproto.LatestCommit
+	latestCommitErr           error
+}
+
+func (p *testPDS) GetLatestCommit(context.Context, string) (*atproto.LatestCommit, error) {
+	if p.latestCommitErr != nil {
+		return nil, p.latestCommitErr
+	}
+	if p.latestCommit != nil {
+		return p.latestCommit, nil
+	}
+	return &atproto.LatestCommit{CID: testCID, Rev: "3m7k6x2abc222", Time: "2026-10-01T00:00:00Z"}, nil
 }
 
 func (p *testPDS) PutRecord(ctx context.Context, input atproto.PutRecordInput) (string, string, error) {
@@ -328,6 +340,18 @@ type testKnot struct {
 	mintLinkURL           string
 	mintLinkErr           error
 	mintLinkCalls         int
+	latestCommit          *atproto.LatestCommit
+	latestCommitErr       error
+}
+
+func (k *testKnot) GetLatestCommit(context.Context, string) (*atproto.LatestCommit, error) {
+	if k.latestCommitErr != nil {
+		return nil, k.latestCommitErr
+	}
+	if k.latestCommit != nil {
+		return k.latestCommit, nil
+	}
+	return &atproto.LatestCommit{CID: testCID, Rev: "3m7k6x2abc222", Time: "2026-10-01T00:00:00Z"}, nil
 }
 
 func (k *testKnot) RefreshLease(_ context.Context, repoDID string) ([]knot.SpaceLease, error) {
@@ -471,6 +495,12 @@ type testAppview struct {
 	searchTicketsHook    func(string, tangled.TicketSearchOpts, bool) (*tangled.List, error)
 	collaborators        *tangled.CollaboratorList
 	collaboratorsErr     error
+	profile              *tangled.ActorProfileRecord
+	profileErr           error
+	profileActivity      *tangled.ProfileActivityOutput
+	profileActivityErr   error
+	actorMatches         []tangled.ActorMatch
+	actorMatchesErr      error
 	labelDefinitionsHook func(repoDID string) (*tangled.LabelDefinitionList, error)
 }
 
@@ -549,6 +579,24 @@ func (a testAppview) ListCollaborators(context.Context, string) (*tangled.Collab
 		return a.collaborators, nil
 	}
 	return &tangled.CollaboratorList{}, nil
+}
+
+func (a testAppview) GetProfile(context.Context, string) (*tangled.ActorProfileRecord, error) {
+	return a.profile, a.profileErr
+}
+
+func (a testAppview) GetProfileActivity(context.Context, string, int) (*tangled.ProfileActivityOutput, error) {
+	if a.profileActivityErr != nil {
+		return nil, a.profileActivityErr
+	}
+	if a.profileActivity != nil {
+		return a.profileActivity, nil
+	}
+	return &tangled.ProfileActivityOutput{}, nil
+}
+
+func (a testAppview) SearchActorsTypeahead(context.Context, string, int) ([]tangled.ActorMatch, error) {
+	return a.actorMatches, a.actorMatchesErr
 }
 
 func (a testAppview) ListLabelDefinitions(_ context.Context, repoDID string) (*tangled.LabelDefinitionList, error) {

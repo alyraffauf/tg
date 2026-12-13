@@ -20,6 +20,7 @@ const (
 	AttestationCollection     = "org.tangled.graph.attestation"
 	CollaboratorCollection    = "org.tangled.graph.collaborator"
 	LabelDefinitionCollection = "org.tangled.label.definition"
+	ActorProfileCollection    = "org.tangled.actor.profile"
 
 	// LabelTokenType is the only tangledLabels union member tg understands.
 	LabelTokenType = "org.tangled.label.defs#labelToken" //nolint:gosec // lexicon type identifier, not a credential

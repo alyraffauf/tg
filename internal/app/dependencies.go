@@ -41,6 +41,9 @@ type appviewClient interface {
 	ListPulls(context.Context, string, tangled.ListOpts) (*tangled.List, error)
 	SearchTickets(context.Context, string, tangled.TicketSearchOpts, bool) (*tangled.List, error)
 	ListCollaborators(context.Context, string) (*tangled.CollaboratorList, error)
+	GetProfile(context.Context, string) (*tangled.ActorProfileRecord, error)
+	GetProfileActivity(context.Context, string, int) (*tangled.ProfileActivityOutput, error)
+	SearchActorsTypeahead(context.Context, string, int) ([]tangled.ActorMatch, error)
 	ListLabelDefinitions(context.Context, string) (*tangled.LabelDefinitionList, error)
 	Search(context.Context, string, int64) (*tangled.SearchResult, error)
 	CountStars(context.Context, string) (int64, error)
@@ -59,6 +62,7 @@ type pdsClient interface {
 	ListRecords(context.Context, string, string, atproto.ListRecordsOpts) (*atproto.ListRecordsOutput, error)
 	ListAllRecords(context.Context, string, string, atproto.ListRecordsOpts) ([]atproto.RecordItem, error)
 	GetServiceAuth(context.Context, string, string) (string, error)
+	GetLatestCommit(context.Context, string) (*atproto.LatestCommit, error)
 }
 
 type sessionProvider interface {
@@ -96,6 +100,7 @@ type knotClient interface {
 	GetDefaultBranch(context.Context, string) (*knot.DefaultBranch, error)
 	RefreshLease(context.Context, string) ([]knot.SpaceLease, error)
 	MintLink(context.Context, string, string, map[string]any) (*knot.MintedLink, error)
+	GetLatestCommit(context.Context, string) (*atproto.LatestCommit, error)
 }
 
 type knotClientFactory interface {

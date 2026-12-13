@@ -493,7 +493,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 53
+    assert len(tools) == 57
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -1215,4 +1215,108 @@ async def test_collaborators_permissions_bare_did_and_create_options(
         "--remote=origin",
         "--",
         "demo",
+    ]
+
+
+async def test_actor_profile_activity_search_and_latest_commit(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "did": "did:plc:alice",
+                "handle": "alice.test",
+                "hasProfile": True,
+                "uri": "at://did:plc:alice/org.tangled.actor.profile/self",
+                "description": "Builder",
+                "location": "NYC",
+            }
+        )
+    )
+    prof = await client.call_tool("actor_profile", {"actor": "alice.test"})
+    assert prof.structured_content is not None
+    assert prof.structured_content["hasProfile"] is True
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "actor",
+        "profile",
+        "--",
+        "alice.test",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "did": "did:plc:alice",
+                "handle": "alice.test",
+                "months": [
+                    {
+                        "start": "2026-10-01T00:00:00Z",
+                        "commits": 4,
+                        "commitRepoCount": 1,
+                    }
+                ],
+                "truncated": False,
+            }
+        )
+    )
+    act = await client.call_tool("actor_activity", {"actor": "alice.test", "months": 3})
+    assert act.structured_content is not None
+    assert act.structured_content["months"][0]["commits"] == 4
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "actor",
+        "activity",
+        "--months=3",
+        "--",
+        "alice.test",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "actors": [
+                    {
+                        "did": "did:plc:alice",
+                        "handle": "alice.test",
+                        "uri": "at://did:plc:alice/org.tangled.actor.profile/self",
+                    }
+                ]
+            }
+        )
+    )
+    found = await client.call_tool("search_actors", {"prefix": "ali", "limit": 5})
+    assert found.structured_content is not None
+    assert len(found.structured_content["actors"]) == 1
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "actor",
+        "search",
+        "--limit=5",
+        "--",
+        "ali",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "did": "did:plc:alice",
+                "hostKind": "pds",
+                "host": "https://pds.example",
+                "cid": "bafycid",
+                "rev": "3m7k6x2abc222",
+                "time": "2026-10-01T00:00:00Z",
+            }
+        )
+    )
+    commit = await client.call_tool("latest_commit", {"target": "alice.test"})
+    assert commit.structured_content is not None
+    assert commit.structured_content["hostKind"] == "pds"
+    assert fake_tg.requests[3]["arguments"] == [
+        "--json",
+        "actor",
+        "latest-commit",
+        "--public-only",
+        "--",
+        "alice.test",
     ]

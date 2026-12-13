@@ -10,6 +10,9 @@ from fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from tgmcp.models import (
+    ActorActivityResult,
+    ActorProfileResult,
+    ActorSearchResult,
     AttestationListResult,
     AttestationRetryResult,
     AuthAccountListResult,
@@ -18,6 +21,7 @@ from tgmcp.models import (
     CreatedRecordResult,
     DeletedRecordResult,
     ItemListResult,
+    LatestCommitResult,
     MergePullResult,
     Pipeline,
     PipelineApproveResult,
@@ -645,6 +649,52 @@ async def auth_status() -> AuthStatusResult:
 async def list_accounts() -> AuthAccountListResult:
     """List accounts saved in tg."""
     return await runner.run_json(["auth", "list"], AuthAccountListResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def actor_profile(
+    actor: Annotated[str, Field(min_length=1)] | None = None,
+) -> ActorProfileResult:
+    """View a Tangled user or organization profile. Omit actor for the active logged-in account."""
+    arguments = ["actor", "profile"]
+    if actor is not None:
+        arguments.extend(["--", actor])
+    return await runner.run_json(arguments, ActorProfileResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def actor_activity(
+    actor: Annotated[str, Field(min_length=1)] | None = None,
+    months: Annotated[int, Field(ge=1, le=12)] = 6,
+) -> ActorActivityResult:
+    """View an actor's monthly contribution activity graph (commits, issues, PRs, repos)."""
+    arguments = ["actor", "activity", f"--months={months}"]
+    if actor is not None:
+        arguments.extend(["--", actor])
+    return await runner.run_json(arguments, ActorActivityResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def search_actors(
+    prefix: Annotated[str, Field(min_length=1, max_length=254)],
+    limit: Annotated[int, Field(ge=1, le=100)] = 10,
+) -> ActorSearchResult:
+    """Search Tangled handles by prefix using Bobbin's typeahead endpoint."""
+    return await runner.run_json(
+        ["actor", "search", f"--limit={limit}", "--", prefix],
+        ActorSearchResult,
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def latest_commit(
+    target: Annotated[str, Field(min_length=1)] | None = None,
+) -> LatestCommitResult:
+    """Get the latest ATProto commit CID, rev, and timestamp for an account or repository."""
+    arguments = ["actor", "latest-commit", "--public-only"]
+    if target is not None:
+        arguments.extend(["--", target])
+    return await runner.run_json(arguments, LatestCommitResult)
 
 
 type AbsolutePath = Annotated[

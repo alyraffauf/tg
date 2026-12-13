@@ -544,3 +544,89 @@ class PullWatchResult(TGOutput):
     stop_reason: str
     errors: list[PullWatchError]
     coverage: dict[str, str]
+
+
+class ActorProfileResult(TGOutput):
+    did: str
+    handle: str = ""
+    has_profile: bool = False
+    uri: str = ""
+    cid: str = ""
+    description: str = ""
+    location: str = ""
+    pronouns: str = ""
+    links: list[str] = Field(default_factory=list)
+    pinned_repositories: list[str] = Field(default_factory=list)
+    preferred_handle: str = ""
+    stats: list[str] = Field(default_factory=list)
+    is_organization: bool = False
+
+
+class ActorActivityRepoRef(TGOutput):
+    did: str = ""
+    name: str
+    owner_did: str
+    owner_handle: str
+    uri: str
+
+
+class ActorActivityCommit(TGOutput):
+    sha: str
+    subject: str
+
+
+class ActorActivityCommitRepo(TGOutput):
+    commits: int
+    recent: list[ActorActivityCommit] = Field(default_factory=list)
+    repo: ActorActivityRepoRef
+
+
+class ActorActivityTicket(TGOutput):
+    comment_count: int
+    created_at: str
+    repo: ActorActivityRepoRef
+    state: str
+    title: str
+    uri: str
+
+
+class ActorActivityRepo(TGOutput):
+    description: str = ""
+    kind: str
+    repo: ActorActivityRepoRef
+
+
+class ActorActivityMonth(TGOutput):
+    start: str
+    commits: int
+    commit_repo_count: int
+    commit_repos: list[ActorActivityCommitRepo] = Field(default_factory=list)
+    issues: list[ActorActivityTicket] = Field(default_factory=list)
+    pulls: list[ActorActivityTicket] = Field(default_factory=list)
+    repos: list[ActorActivityRepo] = Field(default_factory=list)
+
+
+class ActorActivityResult(TGOutput):
+    did: str
+    handle: str = ""
+    months: list[ActorActivityMonth] = Field(default_factory=list)
+    truncated: bool = False
+
+
+class ActorSearchMatch(TGOutput):
+    did: str
+    handle: str
+    uri: str = ""
+
+
+class ActorSearchResult(TGOutput):
+    actors: list[ActorSearchMatch] = Field(default_factory=list)
+
+
+class LatestCommitResult(TGOutput):
+    did: str
+    host_kind: str
+    host: str
+    cid: str
+    rev: str
+    time: str
