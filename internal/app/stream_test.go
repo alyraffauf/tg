@@ -134,10 +134,17 @@ func TestStreamEventsTicketScopingAndPrivateRepoRejection(t *testing.T) {
 	const editorDID = "did:plc:editor111111111111111111"
 	ticketURI := "at://" + repoDID + "/" + tangled.IssueCollection + "/42"
 	otherURI := "at://" + repoDID + "/" + tangled.IssueCollection + "/99"
+	patchURI := "at://" + repoDID + "/" + tangled.PatchCollection + "/p1"
+	patchCommentURI := "at://" + repoDID + "/" + tangled.FeedCommentCollection + "/pc1"
 
 	js := &stubJetstream{
 		events: []tangled.JetstreamEvent{
 			// Matching ticket edit.
+			{
+				DID: repoDID, TimeUS: 100, Kind: "commit",
+				Commit: &tangled.JetstreamCommit{Operation: "update", Collection: tangled.IssueCollection, RKey: "42", CID: testCID},
+			},
+			// Duplicate replay at same cursor (e.g. reconnect) must be skipped and not counted toward --limit.
 			{
 				DID: repoDID, TimeUS: 100, Kind: "commit",
 				Commit: &tangled.JetstreamCommit{Operation: "update", Collection: tangled.IssueCollection, RKey: "42", CID: testCID},
@@ -152,14 +159,24 @@ func TestStreamEventsTicketScopingAndPrivateRepoRejection(t *testing.T) {
 				DID: repoDID, TimeUS: 102, Kind: "commit",
 				Commit: &tangled.JetstreamCommit{Operation: "create", Collection: tangled.PatchCollection, RKey: "p1", CID: testCID, Record: json.RawMessage(`{"ticket":"42"}`)},
 			},
+			// Comment targeting the patch round URI (not ticketURI directly).
+			{
+				DID: repoDID, TimeUS: 103, Kind: "commit",
+				Commit: &tangled.JetstreamCommit{Operation: "create", Collection: tangled.FeedCommentCollection, RKey: "pc1", CID: testCID, Record: json.RawMessage(`{"subject":{"uri":"` + patchURI + `"}}`)},
+			},
+			// Recordless delete of that patch comment.
+			{
+				DID: repoDID, TimeUS: 104, Kind: "commit",
+				Commit: &tangled.JetstreamCommit{Operation: "delete", Collection: tangled.FeedCommentCollection, RKey: "pc1"},
+			},
 			// Matching attestation on editor's PDS DID (NOT repoDID).
 			{
-				DID: editorDID, TimeUS: 103, Kind: "commit",
+				DID: editorDID, TimeUS: 105, Kind: "commit",
 				Commit: &tangled.JetstreamCommit{Operation: "create", Collection: tangled.AttestationCollection, RKey: "a1", CID: testCID, Record: json.RawMessage(`{"subject":{"uri":"` + ticketURI + `"}}`)},
 			},
 			// Unrelated comment (filtered out).
 			{
-				DID: repoDID, TimeUS: 104, Kind: "commit",
+				DID: repoDID, TimeUS: 106, Kind: "commit",
 				Commit: &tangled.JetstreamCommit{Operation: "create", Collection: tangled.FeedCommentCollection, RKey: "c1", CID: testCID, Record: json.RawMessage(`{"subject":{"uri":"` + otherURI + `"}}`)},
 			},
 		},
@@ -198,8 +215,27 @@ func TestStreamEventsTicketScopingAndPrivateRepoRejection(t *testing.T) {
 	if len(js.lastOpts.DIDs) != 0 {
 		t.Fatalf("ticket stream should not restrict wantedDids to repoDID alone, got %v", js.lastOpts.DIDs)
 	}
-	if len(matched) != 3 {
-		t.Fatalf("matched = %d (%+v), want 3", len(matched), matched)
+	if len(matched) != 5 {
+		t.Fatalf("matched = %d (%+v), want 5 (deduped ticket edit, patch, patch comment, comment delete, attestation)", len(matched), matched)
+	}
+	if matched[2].URI != patchCommentURI || matched[3].URI != patchCommentURI || matched[3].Operation != "delete" {
+		t.Fatalf("patch comment + delete events = %+v", matched)
+	}
+
+	// Reconnect replay at same cursor must not consume --limit.
+	var limited []StreamEvent
+	if err := service.StreamEvents(context.Background(), StreamOptions{
+		Target:     &target,
+		TicketRKey: "42",
+		Limit:      2,
+	}, func(ev StreamEvent) error {
+		limited = append(limited, ev)
+		return nil
+	}); err != nil {
+		t.Fatalf("StreamEvents(limit=2) error = %v", err)
+	}
+	if len(limited) != 2 || limited[0].URI != ticketURI || limited[1].URI != patchURI {
+		t.Fatalf("limited = %+v, want distinct ticket edit then patch", limited)
 	}
 
 	// Private repositories are rejected.

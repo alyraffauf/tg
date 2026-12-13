@@ -24,7 +24,7 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "stream",
 		Short: "Stream live Tangled events from Jetstream",
-		Long:  "Subscribe to Tangled's Jetstream firehose with optional repository, actor, ticket, collection, and cursor filters. Defaults to org.tangled.* when no DID or collection filter is provided.",
+		Long:  "Subscribe to Tangled's Jetstream firehose with optional repository, actor, ticket, collection, and cursor filters. Defaults to org.tangled.* when no DID or collection filter is provided. Without --issue/--pr, --repo and --actor combine as a union of DIDs; with --issue or --pr, --actor restricts matches within that ticket scope.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if issueRKey != "" && pullRKey != "" {
@@ -62,8 +62,7 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 				case mdOut:
 					return renderStreamEventMarkdown(out, event)
 				default:
-					renderStreamEvent(out, event)
-					return nil
+					return renderStreamEvent(out, event)
 				}
 			})
 		},
@@ -79,7 +78,7 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 	return command
 }
 
-func renderStreamEvent(writer io.Writer, event app.StreamEvent) {
+func renderStreamEvent(writer io.Writer, event app.StreamEvent) error {
 	ts := terminalCommentText(localTimestamp(event.Time))
 	if ts == "" {
 		ts = "-"
@@ -90,9 +89,11 @@ func renderStreamEvent(writer io.Writer, event app.StreamEvent) {
 		if event.CID != "" {
 			line += "  " + terminalCommentText(event.CID)
 		}
-		_, _ = fmt.Fprintln(writer, line)
+		_, err := fmt.Fprintln(writer, line)
+		return err
 	case "identity":
-		_, _ = fmt.Fprintf(writer, "%s  identity  %s  handle=%s\n", ts, terminalCommentText(event.DID), terminalCommentText(event.Handle))
+		_, err := fmt.Fprintf(writer, "%s  identity  %s  handle=%s\n", ts, terminalCommentText(event.DID), terminalCommentText(event.Handle))
+		return err
 	case "account":
 		active := false
 		if event.Active != nil {
@@ -102,9 +103,11 @@ func renderStreamEvent(writer io.Writer, event app.StreamEvent) {
 		if event.Status != "" {
 			line += "  status=" + terminalCommentText(event.Status)
 		}
-		_, _ = fmt.Fprintln(writer, line)
+		_, err := fmt.Fprintln(writer, line)
+		return err
 	default:
-		_, _ = fmt.Fprintf(writer, "%s  %s  %s\n", ts, terminalCommentText(event.Kind), terminalCommentText(event.DID))
+		_, err := fmt.Fprintf(writer, "%s  %s  %s\n", ts, terminalCommentText(event.Kind), terminalCommentText(event.DID))
+		return err
 	}
 }
 

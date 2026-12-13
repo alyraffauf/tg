@@ -2,11 +2,18 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/alyraffauf/tg/internal/app"
 )
+
+type failingStreamWriter struct{}
+
+func (failingStreamWriter) Write([]byte) (int, error) {
+	return 0, errors.New("disk full")
+}
 
 func TestRenderStreamEventHumanAndMarkdown(t *testing.T) {
 	active := true
@@ -42,10 +49,15 @@ func TestRenderStreamEventHumanAndMarkdown(t *testing.T) {
 	var term bytes.Buffer
 	var md bytes.Buffer
 	for _, ev := range events {
-		renderStreamEvent(&term, ev)
+		if err := renderStreamEvent(&term, ev); err != nil {
+			t.Fatal(err)
+		}
 		if err := renderStreamEventMarkdown(&md, ev); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := renderStreamEvent(failingStreamWriter{}, events[0]); err == nil {
+		t.Fatal("renderStreamEvent ignored write error")
 	}
 	if strings.Contains(term.String(), "\x1b") {
 		t.Fatalf("terminal stream output retained escape sequence: %q", term.String())
