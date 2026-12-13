@@ -1,12 +1,10 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -27,34 +25,13 @@ func newActorCommand(service *app.Service) *cobra.Command {
 	return command
 }
 
-func completeActorHandles(service *app.Service) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-		if service == nil || len(args) > 0 || strings.TrimSpace(toComplete) == "" {
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-		ctx, cancel := context.WithTimeout(cmd.Context(), 3*time.Second)
-		defer cancel()
-		result, err := service.SearchActors(ctx, toComplete, 10)
-		if err != nil {
-			return nil, cobra.ShellCompDirectiveNoFileComp
-		}
-		completions := make([]string, 0, len(result.Actors))
-		for _, actor := range result.Actors {
-			if actor.Handle != "" {
-				completions = append(completions, actor.Handle)
-			}
-		}
-		return completions, cobra.ShellCompDirectiveNoFileComp
-	}
-}
-
 func newActorProfileCommand(service *app.Service) *cobra.Command {
 	return &cobra.Command{
 		Use:               "profile [handle|did]",
 		Short:             "View a Tangled actor profile",
 		Long:              "Fetch a Tangled user or organization profile. Omit the argument to inspect your active logged-in account.",
 		Args:              cobra.MaximumNArgs(1),
-		ValidArgsFunction: completeActorHandles(service),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			actor := ""
 			if len(args) > 0 {
@@ -78,7 +55,7 @@ func newActorActivityCommand(service *app.Service) *cobra.Command {
 		Short:             "View an actor's contribution activity",
 		Long:              "Show monthly commits, issues, pull requests, and repositories for an actor. Omit the argument to inspect your active account.",
 		Args:              cobra.MaximumNArgs(1),
-		ValidArgsFunction: completeActorHandles(service),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			actor := ""
 			if len(args) > 0 {
@@ -127,7 +104,8 @@ func newActorLatestCommitCommand(service *app.Service) *cobra.Command {
 
 Accepts a handle, account DID, repository DID, or handle/repo. Omit the argument
 to inspect your active logged-in account.`,
-		Args: cobra.MaximumNArgs(1),
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := ""
 			if len(args) > 0 {

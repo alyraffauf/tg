@@ -1,0 +1,121 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
+)
+
+type stubHandleSearcher struct {
+	result     *app.ActorSearchResult
+	err        error
+	lastPrefix string
+	lastLimit  int
+	calls      int
+}
+
+func (s *stubHandleSearcher) SearchActors(_ context.Context, prefix string, limit int) (*app.ActorSearchResult, error) {
+	s.calls++
+	s.lastPrefix = prefix
+	s.lastLimit = limit
+	return s.result, s.err
+}
+
+func TestCompleteHandleArgAndFlag(t *testing.T) {
+	searcher := &stubHandleSearcher{
+		result: &app.ActorSearchResult{
+			Actors: []app.ActorSearchMatch{
+				{DID: "did:plc:1", Handle: "alice.test"},
+				{DID: "did:plc:2", Handle: "alice.test"},        // duplicate
+				{DID: "did:plc:3", Handle: "alison.test\tevil"}, // control/tab rejected
+				{DID: "did:plc:4", Handle: "alicia.test"},
+			},
+		},
+	}
+
+	fn := completeHandleArgWith(searcher, 0)
+	cmd := &cobra.Command{Use: "test"}
+
+	// Empty, DID, handle/repo, and wrong arg index do not hit network.
+	for _, tc := range []struct {
+		args []string
+		word string
+	}{
+		{nil, ""},
+		{nil, "did:plc:123"},
+		{nil, "alice.test/repo"},
+		{[]string{"existing"}, "ali"},
+	} {
+		got, dir := fn(cmd, tc.args, tc.word)
+		if len(got) != 0 || dir != cobra.ShellCompDirectiveNoFileComp {
+			t.Fatalf("fn(%v, %q) = (%v, %v), want empty/NoFileComp", tc.args, tc.word, got, dir)
+		}
+	}
+	if searcher.calls != 0 {
+		t.Fatalf("searcher called %d times on skipped inputs", searcher.calls)
+	}
+
+	// Normal prefix returns deduplicated sanitized handles.
+	got, dir := fn(cmd, nil, "ali")
+	if dir != cobra.ShellCompDirectiveNoFileComp || !slices.Equal(got, []string{"alice.test", "alicia.test"}) {
+		t.Fatalf("fn(ali) = (%v, %v)", got, dir)
+	}
+	if searcher.lastPrefix != "ali" || searcher.lastLimit != handleCompletionLimit {
+		t.Fatalf("search args = (%q, %d)", searcher.lastPrefix, searcher.lastLimit)
+	}
+
+	// Leading @ is stripped for lookup and preserved in completions.
+	gotAt, _ := fn(cmd, nil, "@ali")
+	if !slices.Equal(gotAt, []string{"@alice.test", "@alicia.test"}) || searcher.lastPrefix != "ali" {
+		t.Fatalf("fn(@ali) = %v (prefix %q)", gotAt, searcher.lastPrefix)
+	}
+
+	// Flag completion works regardless of positional args and fails silently on errors.
+	flagFn := completeHandleFlagWith(searcher)
+	gotFlag, _ := flagFn(cmd, []string{"repo"}, "ali")
+	if !slices.Equal(gotFlag, []string{"alice.test", "alicia.test"}) {
+		t.Fatalf("flagFn = %v", gotFlag)
+	}
+
+	searcher.err = errors.New("offline")
+	gotErr, dirErr := flagFn(cmd, nil, "ali")
+	if len(gotErr) != 0 || dirErr != cobra.ShellCompDirectiveNoFileComp {
+		t.Fatalf("error case = (%v, %v), want empty/NoFileComp", gotErr, dirErr)
+	}
+}
+
+func TestHandleCompletionsRegisteredOnCommands(t *testing.T) {
+	root := NewRoot(nil)
+	for _, path := range [][]string{
+		{"actor", "profile"},
+		{"actor", "activity"},
+		{"actor", "latest-commit"},
+		{"auth", "login"},
+		{"repo", "list"},
+		{"ssh-key", "list"},
+		{"string", "list"},
+		{"string", "view"},
+	} {
+		cmd, _, err := root.Find(path)
+		if err != nil {
+			t.Fatalf("Find(%v) error = %v", path, err)
+		}
+		if cmd.ValidArgsFunction == nil {
+			t.Fatalf("%v missing ValidArgsFunction", path)
+		}
+	}
+	for _, path := range [][]string{{"issue", "list"}, {"pr", "list"}} {
+		cmd, _, err := root.Find(path)
+		if err != nil {
+			t.Fatalf("Find(%v) error = %v", path, err)
+		}
+		if _, ok := cmd.GetFlagCompletionFunc("author"); !ok {
+			t.Fatalf("%v missing --author flag completion", path)
+		}
+	}
+}

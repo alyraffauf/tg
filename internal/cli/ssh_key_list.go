@@ -15,7 +15,8 @@ func newSSHKeyListCommand(service *app.Service) *cobra.Command {
 		Long: `List SSH keys on a Tangled account.
 
 Without a handle, tg lists keys on your account.`,
-		Args: cobra.MaximumNArgs(1),
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			handle, err := resolveHandleOrSelf(ctx, args, service)

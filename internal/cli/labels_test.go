@@ -95,7 +95,7 @@ func TestListLabelFlagsPreserveExactNamesAndOtherFilters(t *testing.T) {
 	}
 	var flags listFlags
 	command := &cobra.Command{}
-	flags.add(command, "open")
+	flags.add(command, nil, "open")
 	if err := command.ParseFlags(args); err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,8 @@ func newStringViewCommand(service *app.Service) *cobra.Command {
 		Long: `View a string by its record key, the last part of its at:// URI.
 
 Without a handle, tg uses your account.`,
-		Args: cobra.RangeArgs(1, 2),
+		Args:              cobra.RangeArgs(1, 2),
+		ValidArgsFunction: completeHandleArgAt(service, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			rkey := args[0]

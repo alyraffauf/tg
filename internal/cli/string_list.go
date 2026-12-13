@@ -15,7 +15,8 @@ func newStringListCommand(service *app.Service) *cobra.Command {
 		Long: `List strings on a Tangled account.
 
 Without a handle, tg lists strings on your account.`,
-		Args: cobra.MaximumNArgs(1),
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			handle, err := resolveHandleOrSelf(ctx, args, service)

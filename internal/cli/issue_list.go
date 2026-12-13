@@ -24,7 +24,7 @@ type listFlags struct {
 	columns string
 }
 
-func (flags *listFlags) add(command *cobra.Command, states string) {
+func (flags *listFlags) add(command *cobra.Command, service *app.Service, states string) {
 	command.Flags().StringArrayVar(&flags.labels, "label", nil, "Filter by exact label name (repeat to require all labels)")
 	command.Flags().StringVar(&flags.author, "author", "", "Filter by author handle or DID")
 	command.Flags().StringVar(&flags.state, "state", "", "Filter by state: "+states)
@@ -35,6 +35,7 @@ func (flags *listFlags) add(command *cobra.Command, states string) {
 	command.Flags().StringVar(&flags.until, "until", "", "Only items created at or before this RFC 3339 timestamp or YYYY-MM-DD date")
 	command.Flags().StringVar(&flags.sort, "sort", "", "Sort mode: created or relevance")
 	command.Flags().StringVar(&flags.columns, "columns", "", "Comma-separated table columns for human and Markdown output (branch is for PRs): "+validListColumnNames())
+	_ = command.RegisterFlagCompletionFunc("author", completeHandleFlag(service))
 	_ = command.RegisterFlagCompletionFunc("columns", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return completeListColumns(toComplete), cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
 	})
@@ -105,6 +106,6 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			})
 		},
 	}
-	flags.add(command, "open, closed or completed")
+	flags.add(command, service, "open, closed or completed")
 	return command
 }

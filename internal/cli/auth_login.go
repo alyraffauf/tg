@@ -28,10 +28,11 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 	var useInsecureFileStore bool
 
 	command := &cobra.Command{
-		Use:   "login <handle> [app-password]",
-		Short: "Log in with OAuth or an app password",
-		Long:  `Log in with OAuth, or pass an app password. The login URL is printed in case the browser does not open. If the browser cannot be opened, or when logging in over SSH, paste the callback URL after authorizing. Use --insecure to store credentials in plaintext when no OS keyring is available.`,
-		Args:  cobra.RangeArgs(1, 2),
+		Use:               "login <handle> [app-password]",
+		Short:             "Log in with OAuth or an app password",
+		Long:              `Log in with OAuth, or pass an app password. The login URL is printed in case the browser does not open. If the browser cannot be opened, or when logging in over SSH, paste the callback URL after authorizing. Use --insecure to store credentials in plaintext when no OS keyring is available.`,
+		Args:              cobra.RangeArgs(1, 2),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := args[0]
 			password, usePassword, err := loginPassword(args, passwordStdin, cmd.InOrStdin())
