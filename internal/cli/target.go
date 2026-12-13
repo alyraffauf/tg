@@ -48,7 +48,7 @@ type accountHandleResolver interface {
 // authenticated user's handle. It does not fall back to CWD git detection.
 func resolveHandleOrSelf(ctx context.Context, args []string, service accountHandleResolver) (string, error) {
 	if len(args) == 1 {
-		return args[0], nil
+		return strings.TrimPrefix(args[0], "@"), nil
 	}
 	return service.HandleOrSelf(ctx, "")
 }

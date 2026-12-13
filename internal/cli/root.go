@@ -153,10 +153,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		command.FParseErrWhitelist.UnknownFlags = true
 	}
 	command.InitDefaultHelpFlag()
-	if err := command.ParseFlags(args); err != nil {
-		if completing {
-			return flagSettings{}, nil
-		}
+	if err := command.ParseFlags(args); err != nil && !completing {
 		return flagSettings{}, err
 	}
 	flags := root.PersistentFlags()

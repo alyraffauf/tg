@@ -1,9 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -33,7 +38,9 @@ func TestCompleteHandleArgAndFlag(t *testing.T) {
 				{DID: "did:plc:1", Handle: "alice.test"},
 				{DID: "did:plc:2", Handle: "alice.test"},        // duplicate
 				{DID: "did:plc:3", Handle: "alison.test\tevil"}, // control/tab rejected
-				{DID: "did:plc:4", Handle: "alicia.test"},
+				{DID: "did:plc:4", Handle: "alice.test/repo"},   // malformed handle rejected
+				{DID: "did:plc:5", Handle: "handle.invalid"},    // invalid handle sentinel rejected
+				{DID: "did:plc:6", Handle: "alicia.test"},
 			},
 		},
 	}
@@ -116,6 +123,34 @@ func TestHandleCompletionsRegisteredOnCommands(t *testing.T) {
 		}
 		if _, ok := cmd.GetFlagCompletionFunc("author"); !ok {
 			t.Fatalf("%v missing --author flag completion", path)
+		}
+	}
+}
+
+func TestAuthorFlagCompletionPreservesExplicitAppview(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xrpc/org.tangled.actor.searchActorsTypeahead" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"actors": []map[string]string{{"did": "did:plc:1", "handle": "alice.test"}},
+		})
+	}))
+	defer server.Close()
+
+	for _, args := range [][]string{
+		{"__complete", "--appview", server.URL, "issue", "list", "--author", "ali"},
+		{"__complete", "--appview", server.URL, "issue", "list", "--author=ali"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if err := ExecuteWith(args, strings.NewReader(""), &stdout, &stderr); err != nil {
+			t.Fatalf("ExecuteWith(%v) error = %v (stderr=%q)", args, err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "alice.test") {
+			t.Fatalf("ExecuteWith(%v) stdout = %q, want alice.test", args, stdout.String())
 		}
 	}
 }

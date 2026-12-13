@@ -34,7 +34,7 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			identifier := args[0]
+			identifier := strings.TrimPrefix(args[0], "@")
 			password, usePassword, err := loginPassword(args, passwordStdin, cmd.InOrStdin())
 			if err != nil {
 				return err

@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/internal/app"
@@ -92,14 +92,9 @@ func completeHandles(cmd *cobra.Command, searcher handleSearcher, toComplete str
 }
 
 func sanitizeCompletionHandle(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	h, err := syntax.ParseHandle(strings.TrimSpace(raw))
+	if err != nil || h.IsInvalidHandle() {
 		return ""
 	}
-	for _, r := range trimmed {
-		if unicode.IsControl(r) || unicode.IsSpace(r) {
-			return ""
-		}
-	}
-	return trimmed
+	return h.String()
 }

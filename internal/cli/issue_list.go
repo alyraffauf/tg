@@ -57,7 +57,7 @@ func (flags *listFlags) options(command *cobra.Command) (app.ListOptions, error)
 	}
 	return app.ListOptions{
 		Labels: flags.labels,
-		Author: flags.author,
+		Author: strings.TrimPrefix(flags.author, "@"),
 		State:  flags.state,
 		Limit:  flags.limit,
 		Order:  flags.order,
