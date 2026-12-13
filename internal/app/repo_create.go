@@ -82,6 +82,9 @@ func normalizeCreateRepoInput(in *CreateRepoInput) (bool, error) {
 	if _, err := syntax.ParseRecordKey(in.Name); err != nil {
 		return false, fmt.Errorf("invalid repository name %q: %w", in.Name, err)
 	}
+	if in.PushPath != "" && in.DefaultBranch != "" {
+		return false, errors.New("--push cannot be combined with --default-branch")
+	}
 	if in.Clone {
 		cloneProtocol, err := validateCloneProtocol(in.CloneProtocol)
 		if err != nil {
@@ -93,21 +96,28 @@ func normalizeCreateRepoInput(in *CreateRepoInput) (bool, error) {
 	if directKnot && ((in.Clone && in.CloneProtocol == "ssh") || in.PushPath != "") && (in.SSHPort < 1 || in.SSHPort > 65535) {
 		return false, errors.New("SSH port must be between 1 and 65535")
 	}
+	if err := normalizeCreateRepoEndpoints(in); err != nil {
+		return false, err
+	}
+	return directKnot, nil
+}
+
+func normalizeCreateRepoEndpoints(in *CreateRepoInput) error {
 	if in.KnotHost != "" {
 		knotHost, err := parseKnotHostname(in.KnotHost)
 		if err != nil {
-			return false, err
+			return err
 		}
 		in.KnotHost = knotHost
 	}
 	if in.Spindle != "" {
 		spindleDID, err := normalizeSpindleValue(in.Spindle)
 		if err != nil {
-			return false, err
+			return err
 		}
 		in.Spindle = spindleDID
 	}
-	return directKnot, nil
+	return nil
 }
 
 func (s *Service) setupCreatedRepoLocalGit(

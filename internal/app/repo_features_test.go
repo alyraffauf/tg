@@ -196,4 +196,30 @@ func TestCreateRepoForwardsSpindleAndDefaultBranch(t *testing.T) {
 	if origin.createInput.Spindle != "did:web:spindle.example" || origin.createInput.DefaultBranch != "main" {
 		t.Fatalf("createInput = %+v", origin.createInput)
 	}
+
+	if _, err := service.CreateRepo(context.Background(), CreateRepoInput{
+		Name:          "demo2",
+		KnotHost:      "knot.example",
+		DefaultBranch: "main",
+		PushPath:      ".",
+	}); err == nil {
+		t.Fatal("CreateRepo() accepted both PushPath and DefaultBranch")
+	}
+}
+
+func TestRepoSourceFromManifestStripsCredentials(t *testing.T) {
+	got := repoSourceFromManifest(&tangled.ManifestSource{
+		Type: "org.tangled.repo.defs#sourceExternal",
+		URI:  "https://" + "upload-tok:pw" + "@knot.example/did:plc:repo.git",
+	})
+	if got == nil || got.Kind != "external" || got.URL != "https://knot.example/did:plc:repo.git" {
+		t.Fatalf("source = %+v", got)
+	}
+	gotUserOnly := repoSourceFromManifest(&tangled.ManifestSource{
+		Type: "org.tangled.repo.defs#sourceExternal",
+		URI:  "https://" + "upload-tok" + "@knot.example/did:plc:repo.git",
+	})
+	if gotUserOnly == nil || gotUserOnly.URL != "https://knot.example/did:plc:repo.git" {
+		t.Fatalf("user-only source = %+v", gotUserOnly)
+	}
 }

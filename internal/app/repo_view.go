@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	"github.com/alyraffauf/tg/tangled"
 )
@@ -57,10 +58,12 @@ func repoSourceFromManifest(source *tangled.ManifestSource) *RepoSource {
 		}
 		return &RepoSource{Kind: "tangled", Repo: source.DID}
 	case "org.tangled.repo.defs#sourceExternal":
-		if source.URI == "" {
+		u, err := url.Parse(source.URI)
+		if err != nil || source.URI == "" {
 			return nil
 		}
-		return &RepoSource{Kind: "external", URL: source.URI}
+		u.User = nil
+		return &RepoSource{Kind: "external", URL: u.String()}
 	default:
 		return nil
 	}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
@@ -70,5 +71,25 @@ func TestRenderRepoCollaboratorsPermissionsAndMetadata(t *testing.T) {
 		if !strings.Contains(repoMD.String(), want) {
 			t.Errorf("repo view markdown missing %q:\n%s", want, repoMD.String())
 		}
+	}
+}
+
+type fakeBrowseRepoViewer struct {
+	repo *app.RepoItem
+}
+
+func (f fakeBrowseRepoViewer) ViewRepo(context.Context, app.Target) (*app.RepoItem, error) {
+	return f.repo, nil
+}
+
+func TestResolveBrowseURLHandlesBareRepoDID(t *testing.T) {
+	got, err := resolveBrowseURL(context.Background(), fakeBrowseRepoViewer{
+		repo: &app.RepoItem{Author: "alice.test", Name: "demo"},
+	}, app.Target{RepoDID: "did:plc:ewvi7nxzyoun6zhxrhs64oiz"})
+	if err != nil {
+		t.Fatalf("resolveBrowseURL() error = %v", err)
+	}
+	if got != "https://tangled.org/alice.test/demo" {
+		t.Fatalf("url = %q, want https://tangled.org/alice.test/demo", got)
 	}
 }
