@@ -77,7 +77,11 @@ func (m *AuthManager) SetActAs(orgSelector string) {
 // ActAs switches the persisted active session to orgSelector while remembering
 // the controller account so ExitOrg can restore it.
 func (m *AuthManager) ActAs(orgSelector string) (Account, Account, error) {
-	org, controller, err := m.store.ActAs(strings.TrimSpace(orgSelector))
+	controllerSelector, err := m.controllerForActAs()
+	if err != nil {
+		return Account{}, Account{}, err
+	}
+	org, controller, err := m.store.ActAs(strings.TrimSpace(orgSelector), controllerSelector)
 	if err != nil {
 		return Account{}, Account{}, err
 	}
@@ -89,6 +93,23 @@ func (m *AuthManager) ActAs(orgSelector string) (Account, Account, error) {
 	m.selector = org.DID
 	m.actAsSelector = ""
 	return org, controller, nil
+}
+
+func (m *AuthManager) controllerForActAs() (string, error) {
+	if m.selector != "" {
+		account, source, err := m.baseActiveAccount()
+		if err != nil {
+			return "", err
+		}
+		if source == sessionSourceInsecureFile {
+			return "", errors.New("organization delegation requires a keyring-backed controller account")
+		}
+		return account.DID, nil
+	}
+	if m.insecureStore != nil && m.insecureStore.activeDID() != "" {
+		return "", errors.New("organization delegation requires a keyring-backed controller account")
+	}
+	return "", nil
 }
 
 // ExitOrg leaves organization delegation and restores the controller account.
@@ -719,8 +740,12 @@ func (m *AuthManager) LogoutAll(ctx context.Context) error {
 	if len(accounts) == 0 && !hasFileAccount {
 		return ErrNotAuthenticated
 	}
-	originalSelector := m.selector
-	defer func() { m.selector = originalSelector }()
+	originalSelector, originalActAs := m.selector, m.actAsSelector
+	m.actAsSelector = ""
+	defer func() {
+		m.selector = originalSelector
+		m.actAsSelector = originalActAs
+	}()
 	var errs []error
 	for _, account := range accounts {
 		m.selector = account.DID

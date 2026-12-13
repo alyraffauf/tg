@@ -329,18 +329,21 @@ func (s *KeyringStore) SelectAccount(selector string) (Account, error) {
 	return account, s.saveIndexLocked(index)
 }
 
-// ActAs activates orgSelector as the active account while recording the current
-// controller account so ExitOrg can return to it.
-func (s *KeyringStore) ActAs(orgSelector string) (org, controller Account, err error) {
+// ActAs activates orgSelector as the active account while recording the
+// controller account so ExitOrg can return to it. When controllerSelector is
+// empty, the persisted controller (if already delegated) or active DID is used.
+func (s *KeyringStore) ActAs(orgSelector, controllerSelector string) (org, controller Account, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	index, err := s.loadIndexLocked()
 	if err != nil {
 		return Account{}, Account{}, err
 	}
-	controllerSelector := index.ControllerDID
 	if controllerSelector == "" {
-		controllerSelector = index.ActiveDID
+		controllerSelector = index.ControllerDID
+		if controllerSelector == "" {
+			controllerSelector = index.ActiveDID
+		}
 	}
 	controller, err = findAccount(index, controllerSelector)
 	if err != nil {

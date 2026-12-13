@@ -116,7 +116,7 @@ func (s *Service) finishWrite(ctx context.Context, pds pdsClient, actor string, 
 // lookupReceiptChange queries org.tangled.repo.listRecordVersions as a
 // best-effort fallback when an older knot omits x-tngl-change from its write
 // receipt. ListRecordVersions returns newest-first, so the first matching CID
-// wins (preferring the current editor when editor metadata is present).
+// attributable to actor wins.
 func (s *Service) lookupReceiptChange(ctx context.Context, repo *tangled.Repo, actor string, receipt knot.Receipt) string {
 	reader, err := s.knotReaderForHost(ctx, repo.Value.Knot, stringValue(repo.Value.RepoDid), repo.IsPrivate(), "org.tangled.repo.listRecordVersions")
 	if err != nil {
@@ -124,39 +124,33 @@ func (s *Service) lookupReceiptChange(ctx context.Context, repo *tangled.Repo, a
 	}
 	seenCursors := make(map[string]bool)
 	cursor := ""
-	fallback := ""
 	for range maxChangeLookupPages {
 		page, pageErr := reader.ListRecordVersions(ctx, receipt.URI, cursor)
 		if pageErr != nil || page == nil {
-			return fallback
+			return ""
 		}
-		if exact, candidate := matchReceiptVersion(page.Versions, actor, receipt.CID); exact != "" {
-			return exact
-		} else if fallback == "" && candidate != "" {
-			fallback = candidate
+		if changeID := matchReceiptVersion(page.Versions, actor, receipt.CID); changeID != "" {
+			return changeID
 		}
 		if page.Cursor == "" || len(page.Versions) == 0 || seenCursors[page.Cursor] {
-			return fallback
+			return ""
 		}
 		seenCursors[page.Cursor] = true
 		cursor = page.Cursor
 	}
-	return fallback
+	return ""
 }
 
-func matchReceiptVersion(versions []knot.RecordVersion, actor, targetCID string) (exact, fallback string) {
+func matchReceiptVersion(versions []knot.RecordVersion, actor, targetCID string) string {
 	for _, version := range versions {
 		if version.CID != targetCID || version.ChangeID == "" {
 			continue
 		}
 		if version.Editor == "" || actor == "" || version.Editor == actor {
-			return version.ChangeID, ""
-		}
-		if fallback == "" {
-			fallback = version.ChangeID
+			return version.ChangeID
 		}
 	}
-	return "", fallback
+	return ""
 }
 
 type ticketEditInput struct {

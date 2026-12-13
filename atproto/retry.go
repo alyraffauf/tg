@@ -78,8 +78,23 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 }
 
+type noHTTPRetryKey struct{}
+
+// WithoutHTTPRetry returns a shallow clone of req whose context disables
+// automatic RetryTransport retries (for example, when carrying a single-use
+// bearer token).
+func WithoutHTTPRetry(req *http.Request) *http.Request {
+	if req == nil {
+		return nil
+	}
+	return req.WithContext(context.WithValue(req.Context(), noHTTPRetryKey{}, true))
+}
+
 func isRetryableRequest(req *http.Request) bool {
 	if req == nil || req.Method != http.MethodGet {
+		return false
+	}
+	if disabled, _ := req.Context().Value(noHTTPRetryKey{}).(bool); disabled {
 		return false
 	}
 	return req.Body == nil || req.Body == http.NoBody

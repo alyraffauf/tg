@@ -110,6 +110,37 @@ func TestAwaitRecordFailsFastOnRejectedAndNonRetryable4xx(t *testing.T) {
 	}
 }
 
+func TestAwaitRecordStopsWhenBudgetExpiresAfterSleep(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "NotSettled", "message": "still indexing"})
+	}))
+	defer server.Close()
+
+	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+	client := &Tangled{
+		Client:            &atclient.APIClient{Client: server.Client(), Host: server.URL},
+		AwaitBudget:       500 * time.Millisecond,
+		AwaitInitialDelay: 250 * time.Millisecond,
+		AwaitMaxDelay:     1 * time.Second,
+		AwaitNow:          func() time.Time { return now },
+		AwaitSleep: func(_ context.Context, d time.Duration) error {
+			now = now.Add(d)
+			return nil
+		},
+	}
+	if err := client.AwaitRecord(context.Background(), "at://did:plc:repo/org.tangled.track.ticket/1", ""); err == nil {
+		t.Fatal("AwaitRecord() = nil, want NotSettled error")
+	}
+	// Attempt 1 at t=0 -> sleep 250ms (t=250ms) -> Attempt 2 at t=250ms -> sleep 250ms (t=500ms, budget exhausted) -> stop without Attempt 3.
+	if attempts.Load() != 2 {
+		t.Fatalf("attempts = %d, want 2 (no extra request after budget exhausted)", attempts.Load())
+	}
+}
+
 func TestViewerAuthModes(t *testing.T) {
 	var lastAuth, lastViewer string
 	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

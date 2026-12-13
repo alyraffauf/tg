@@ -20,57 +20,80 @@ const (
 	defaultAwaitMaxDelay     = 2 * time.Second
 )
 
+type awaitPolicy struct {
+	budget       time.Duration
+	initialDelay time.Duration
+	maxDelay     time.Duration
+	now          func() time.Time
+	sleep        func(context.Context, time.Duration) error
+}
+
+func (t *Tangled) awaitPolicy() awaitPolicy {
+	policy := awaitPolicy{
+		budget:       t.AwaitBudget,
+		initialDelay: t.AwaitInitialDelay,
+		maxDelay:     t.AwaitMaxDelay,
+		now:          t.AwaitNow,
+		sleep:        t.AwaitSleep,
+	}
+	if policy.budget <= 0 {
+		policy.budget = defaultAwaitBudget
+	}
+	if policy.initialDelay <= 0 {
+		policy.initialDelay = defaultAwaitInitialDelay
+	}
+	if policy.maxDelay <= 0 {
+		policy.maxDelay = defaultAwaitMaxDelay
+	}
+	if policy.now == nil {
+		policy.now = time.Now
+	}
+	if policy.sleep == nil {
+		policy.sleep = sleepAwaitContext
+	}
+	return policy
+}
+
 func (t *Tangled) AwaitRecord(ctx context.Context, uri, cid string) error {
 	params := map[string]any{"uri": uri}
 	if cid != "" {
 		params["cid"] = cid
 	}
-	budget := t.AwaitBudget
-	if budget <= 0 {
-		budget = defaultAwaitBudget
-	}
-	delay := t.AwaitInitialDelay
-	if delay <= 0 {
-		delay = defaultAwaitInitialDelay
-	}
-	maxDelay := t.AwaitMaxDelay
-	if maxDelay <= 0 {
-		maxDelay = defaultAwaitMaxDelay
-	}
-	nowFn := t.AwaitNow
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	sleepFn := t.AwaitSleep
-	if sleepFn == nil {
-		sleepFn = sleepAwaitContext
-	}
-	deadline := nowFn().Add(budget)
+	policy := t.awaitPolicy()
+	delay := policy.initialDelay
+	pollCtx, cancel := context.WithTimeout(ctx, policy.budget)
+	defer cancel()
+	deadline := policy.now().Add(policy.budget)
 
 	for {
+		if err := pollCtx.Err(); err != nil {
+			return err
+		}
 		var out struct {
 			Status string `json:"status"`
 			Detail string `json:"detail"`
 		}
-		err := t.Client.Get(ctx, syntax.NSID("org.tangled.bobbin.awaitRecord"), params, &out)
+		err := t.Client.Get(pollCtx, syntax.NSID("org.tangled.bobbin.awaitRecord"), params, &out)
 		if err == nil {
 			if out.Status == "indexed" || out.Status == "deleted" {
 				return nil
 			}
 			return fmt.Errorf("record rejected by Bobbin: %s", out.Detail)
 		}
-		if ctx.Err() != nil || !isRetryableAwaitError(err) {
+		if pollCtx.Err() != nil || !isRetryableAwaitError(err) {
 			return err
 		}
-		remaining := deadline.Sub(nowFn())
+		remaining := deadline.Sub(policy.now())
 		if remaining <= 0 {
 			return err
 		}
-		wait := min(delay, remaining)
-		if sleepErr := sleepFn(ctx, wait); sleepErr != nil {
+		if sleepErr := policy.sleep(pollCtx, min(delay, remaining)); sleepErr != nil {
 			return sleepErr
 		}
-		delay = min(delay*2, maxDelay)
+		if deadline.Sub(policy.now()) <= 0 {
+			return err
+		}
+		delay = min(delay*2, policy.maxDelay)
 	}
 }
 

@@ -767,7 +767,7 @@ func TestKeyringStore_ActAsAndExitOrg(t *testing.T) {
 		t.Fatalf("ExitOrg before ActAs = %v, want ErrNotActingAsOrg", err)
 	}
 
-	org, controller, err := store.ActAs("acme.test")
+	org, controller, err := store.ActAs("acme.test", "")
 	if err != nil {
 		t.Fatalf("ActAs(acme.test) error = %v", err)
 	}
@@ -779,7 +779,7 @@ func TestKeyringStore_ActAsAndExitOrg(t *testing.T) {
 	}
 
 	// Switching directly to a second org preserves the original personal controller.
-	org2, controller2, err := store.ActAs("beta.test")
+	org2, controller2, err := store.ActAs("beta.test", "")
 	if err != nil {
 		t.Fatalf("ActAs(beta.test) error = %v", err)
 	}
@@ -800,7 +800,7 @@ func TestKeyringStore_ActAsAndExitOrg(t *testing.T) {
 	}
 
 	// Logging out while delegated restores the controller account.
-	if _, _, err = store.ActAs("acme.test"); err != nil {
+	if _, _, err = store.ActAs("acme.test", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.DeletePasswordSession(ctx, orgOneDID); err != nil {

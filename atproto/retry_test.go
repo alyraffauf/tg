@@ -122,3 +122,34 @@ func TestRetryTransportParsesHTTPDateRetryAfter(t *testing.T) {
 		t.Fatal("retryDelay(30s) = ok, want false when exceeding maxWait")
 	}
 }
+
+func TestRetryTransportSkipsWithoutHTTPRetry(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	client := &http.Client{
+		Transport: &RetryTransport{
+			Base: server.Client().Transport,
+			Sleep: func(context.Context, time.Duration) error {
+				t.Fatal("should not sleep when WithoutHTTPRetry is set")
+				return nil
+			},
+		},
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(WithoutHTTPRetry(req))
+	if err != nil {
+		t.Fatalf("Do() error = %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests || attempts.Load() != 1 {
+		t.Fatalf("status=%d attempts=%d, want 429/1", resp.StatusCode, attempts.Load())
+	}
+}

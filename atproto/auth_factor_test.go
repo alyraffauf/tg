@@ -133,4 +133,36 @@ func TestAuthManagerSetActAsAndControllerDID(t *testing.T) {
 	if err != nil || ctrl != userDID.String() {
 		t.Fatalf("ControllerDID with SetActAs = (%q, %v), want %q", ctrl, err, userDID)
 	}
+
+	// Persistent ActAs with explicit --account override records that selected account as controller.
+	bobDID := mustDID(t, "did:plc:bobbobbobbobbobbobbobbob")
+	if err = store.SavePasswordSession(ctx, samplePasswordSession(bobDID, "https://pds.example")); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.SetAccountHandle(bobDID.String(), "bob.test"); err != nil {
+		t.Fatal(err)
+	}
+	manager.SetActAs("")
+	manager.SetAccount("bob.test")
+	orgAcc, ctrlAcc, err := manager.ActAs("acme.test")
+	if err != nil {
+		t.Fatalf("ActAs(acme.test) with --account bob.test error = %v", err)
+	}
+	if orgAcc.DID != orgDID.String() || ctrlAcc.DID != bobDID.String() {
+		t.Fatalf("ActAs = (%+v, %+v), want org=%s ctrl=%s", orgAcc, ctrlAcc, orgDID, bobDID)
+	}
+	restored, _, err := manager.ExitOrg()
+	if err != nil || restored.DID != bobDID.String() {
+		t.Fatalf("ExitOrg() = (%+v, %v), want %s", restored, err, bobDID)
+	}
+
+	// LogoutAll clears every saved account even when --act-as is set.
+	manager.SetActAs("acme.test")
+	if err = manager.LogoutAll(ctx); err != nil {
+		t.Fatalf("LogoutAll with SetActAs error = %v", err)
+	}
+	remaining, _, err := store.Accounts()
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("remaining accounts after LogoutAll = (%+v, %v), want empty", remaining, err)
+	}
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
+
+	"github.com/alyraffauf/tg/atproto"
 )
 
 // NewViewerHTTPClient clones base with a redirect policy that blocks
@@ -157,6 +159,7 @@ func (a ViewerAuth) doSigned(c *http.Client, req *http.Request, endpoint syntax.
 			return nil, err
 		}
 		if token != "" {
+			req = atproto.WithoutHTTPRetry(req)
 			req.Header.Del("Atproto-Proxy")
 			req.Header.Set("Authorization", "Bearer "+token)
 		}

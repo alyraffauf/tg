@@ -73,6 +73,32 @@ func TestFinishWriteFallbackChangeLookup(t *testing.T) {
 	if record["change"] != "change-newest" {
 		t.Fatalf("attestation change = %v, want change-newest", record["change"])
 	}
+
+	// If the only matching CID belongs to another editor, omit change rather than misattributing it.
+	pdsOther := &testPDS{}
+	otherKnot := &versionsTestKnot{
+		testKnot: &testKnot{},
+		versions: map[string]*knot.RecordVersions{
+			receiptURI: {
+				URI: receiptURI,
+				Versions: []knot.RecordVersion{
+					{ChangeID: "change-other", Editor: "did:plc:someone-else", CID: testCID},
+				},
+			},
+		},
+	}
+	service.knot = &testKnotFactory{client: otherKnot}
+	warnings = service.finishWrite(context.Background(), pdsOther, "did:plc:owner", repo, receipt)
+	if len(warnings) != 0 || len(pdsOther.puts) != 1 {
+		t.Fatalf("warnings=%v puts=%d", warnings, len(pdsOther.puts))
+	}
+	otherRecord, ok := pdsOther.puts[0].Record.(map[string]any)
+	if !ok {
+		t.Fatalf("record type = %T", pdsOther.puts[0].Record)
+	}
+	if _, hasChange := otherRecord["change"]; hasChange {
+		t.Fatalf("attestation misattributed another editor's change: %+v", otherRecord)
+	}
 }
 
 func TestBobbinReadAuthProxiedSignedAndNone(t *testing.T) {
