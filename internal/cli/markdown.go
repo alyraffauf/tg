@@ -185,6 +185,10 @@ func renderPipelineMarkdownValue(writer io.Writer, data any) (bool, error) {
 		})
 	case *app.PipelineRetryResult:
 		return true, renderPipelineRetryMarkdown(writer, v)
+	case *app.PipelineStatusesResult:
+		return true, renderPipelineStatusesMarkdown(writer, v)
+	case *app.SpindleInfoResult:
+		return true, renderSpindleInfoMarkdown(writer, v)
 	default:
 		return false, nil
 	}
@@ -266,6 +270,62 @@ func renderPipelineRetryMarkdown(writer io.Writer, result *app.PipelineRetryResu
 		fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(result.Workflows)})
 	}
 	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderPipelineStatusesMarkdown(writer io.Writer, result *app.PipelineStatusesResult) error {
+	if result == nil || len(result.Items) == 0 {
+		_, err := io.WriteString(writer, "_No pipelines found for the requested commits._\n")
+		return err
+	}
+	rows := make([][]string, 0, len(result.Items))
+	for _, item := range result.Items {
+		pipelineID := ""
+		summary := ""
+		created := ""
+		if item.Pipeline != nil {
+			pipelineID = markdownCodeTableCell(item.Pipeline.ID)
+			summary = escapeMarkdownTableProse(pipelineStatusSummaryWithTheme(uiTheme{}, item.Pipeline.Workflows))
+			created = escapeMarkdownTableProse(shortDate(item.Pipeline.CreatedAt))
+		}
+		rows = append(rows, []string{
+			markdownCodeTableCell(shortCommit(item.Commit)),
+			pipelineID,
+			escapeMarkdownTableProse(item.State),
+			summary,
+			created,
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Commit", "Pipeline", "State", "Status", "Created"}, rows)
+}
+
+func renderSpindleInfoMarkdown(writer io.Writer, info *app.SpindleInfoResult) error {
+	fields := []detailField{{"Host", markdownCode(info.Host)}}
+	if info.DID != "" {
+		fields = append(fields, detailField{"DID", markdownCode(info.DID)})
+	}
+	if info.Version != "" {
+		fields = append(fields, detailField{"Version", escapeMarkdownInline(info.Version)})
+	}
+	if len(info.Capabilities) > 0 {
+		fields = append(fields, detailField{"Capabilities", joinMarkdownCodeList(info.Capabilities)})
+	}
+	if info.ContactEmail != "" {
+		fields = append(fields, detailField{"Contact", escapeMarkdownInline(info.ContactEmail)})
+	}
+	if info.PrivacyPolicy != "" {
+		fields = append(fields, detailField{"Privacy Policy", escapeMarkdownInline(info.PrivacyPolicy)})
+	}
+	if info.TermsOfService != "" {
+		fields = append(fields, detailField{"Terms of Service", escapeMarkdownInline(info.TermsOfService)})
+	}
+	healthValue := "unhealthy"
+	if info.Healthy {
+		healthValue = fmt.Sprintf("ok (HTTP %d, %dms)", info.HealthStatus, info.HealthLatencyMs)
+	} else if info.HealthError != "" {
+		healthValue = "unhealthy (" + escapeMarkdownInline(info.HealthError) + ")"
+	}
+	fields = append(fields, detailField{"Health", healthValue})
+	return renderMarkdownFields(writer, "Spindle", fields)
 }
 
 func renderRepoCreateMarkdown(writer io.Writer, repo *app.RepoCreateResult) error {

@@ -5,25 +5,41 @@ import (
 	"fmt"
 )
 
+const defaultQueryPipelinesLimit = 250
+
 func (c *Client) QueryPipelines(ctx context.Context, repoDID, cursor string, triggers ...string) (*QueryPipelinesOutput, error) {
-	params := map[string]any{"repo": repoDID, "limit": 250}
-	if len(triggers) > 0 {
-		params["triggers"] = triggers
+	return c.QueryPipelinesWithOptions(ctx, QueryPipelinesInput{
+		Repo:     repoDID,
+		Cursor:   cursor,
+		Limit:    defaultQueryPipelinesLimit,
+		Triggers: triggers,
+	})
+}
+
+// QueryPipelinesWithOptions queries pipelines with optional commit, trigger,
+// cursor, and page-size filters.
+func (c *Client) QueryPipelinesWithOptions(ctx context.Context, input QueryPipelinesInput) (*QueryPipelinesOutput, error) {
+	limit := input.Limit
+	if limit <= 0 || limit > defaultQueryPipelinesLimit {
+		limit = defaultQueryPipelinesLimit
 	}
-	if cursor != "" {
-		params["cursor"] = cursor
+	params := map[string]any{"repo": input.Repo, "limit": limit}
+	if len(input.Commits) > 0 {
+		params["commits"] = input.Commits
+	}
+	if len(input.Triggers) > 0 {
+		params["triggers"] = input.Triggers
+	}
+	if input.Cursor != "" {
+		params["cursor"] = input.Cursor
 	}
 	var output QueryPipelinesOutput
 	if err := c.Get(ctx, nsidQueryPipelines, params, &output); err != nil {
-		return nil, fmt.Errorf("query pipelines for %q: %w", repoDID, err)
+		return nil, fmt.Errorf("query pipelines for %q: %w", input.Repo, err)
 	}
 	return &output, nil
 }
 
 func (c *Client) QueryLatestPipeline(ctx context.Context, repoDID string) (*QueryPipelinesOutput, error) {
-	var output QueryPipelinesOutput
-	if err := c.Get(ctx, nsidQueryPipelines, map[string]any{"repo": repoDID, "limit": 1}, &output); err != nil {
-		return nil, fmt.Errorf("query latest pipeline for %q: %w", repoDID, err)
-	}
-	return &output, nil
+	return c.QueryPipelinesWithOptions(ctx, QueryPipelinesInput{Repo: repoDID, Limit: 1})
 }

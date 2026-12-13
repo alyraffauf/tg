@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -235,6 +236,7 @@ func TestTriggerPipelineUsesFullSHAWithoutGitResolution(t *testing.T) {
 type testPipelineClient struct {
 	responses      []*spindle.QueryPipelinesOutput
 	cursors        []string
+	queryInputs    []spindle.QueryPipelinesInput
 	err            error
 	cancelInput    spindle.CancelPipelineInput
 	pipeline       *spindle.Pipeline
@@ -245,6 +247,11 @@ type testPipelineClient struct {
 	retryInput     spindle.RetryPipelineInput
 	retryOutput    *spindle.RetryPipelineOutput
 	logEvents      []spindle.PipelineLogEvent
+	subscribeOpts  []spindle.SubscribeLogsOptions
+	description    *spindle.Description
+	describeErr    error
+	health         *spindle.Health
+	healthErr      error
 	cancelCalls    int
 	subscribeCalls int
 	declaredRepos  []string
@@ -288,14 +295,27 @@ func (f testSpindleFactory) NewWithToken(string, string) (pipelineClient, error)
 	return f.client, nil
 }
 
-func (c *testPipelineClient) QueryPipelines(_ context.Context, _, cursor string, _ ...string) (*spindle.QueryPipelinesOutput, error) {
-	c.cursors = append(c.cursors, cursor)
+func (c *testPipelineClient) QueryPipelines(ctx context.Context, repoDID, cursor string, triggers ...string) (*spindle.QueryPipelinesOutput, error) {
+	return c.QueryPipelinesWithOptions(ctx, spindle.QueryPipelinesInput{Repo: repoDID, Cursor: cursor, Triggers: triggers})
+}
+
+func (c *testPipelineClient) QueryPipelinesWithOptions(_ context.Context, input spindle.QueryPipelinesInput) (*spindle.QueryPipelinesOutput, error) {
+	c.cursors = append(c.cursors, input.Cursor)
+	c.queryInputs = append(c.queryInputs, input)
 	if c.err != nil {
 		return nil, c.err
 	}
 	response := c.responses[0]
 	c.responses = c.responses[1:]
 	return response, nil
+}
+
+func (c *testPipelineClient) DescribeSpindle(context.Context) (*spindle.Description, error) {
+	return c.description, c.describeErr
+}
+
+func (c *testPipelineClient) Health(context.Context) (*spindle.Health, error) {
+	return c.health, c.healthErr
 }
 
 func (c *testPipelineClient) SubscribePipelineLogs(_ context.Context, _ string, _ []string, onEvent func(spindle.PipelineLogEvent) error, _ ...string) error {
@@ -306,6 +326,11 @@ func (c *testPipelineClient) SubscribePipelineLogs(_ context.Context, _ string, 
 		}
 	}
 	return nil
+}
+
+func (c *testPipelineClient) SubscribePipelineLogsWithOptions(ctx context.Context, _ string, opts spindle.SubscribeLogsOptions, onEvent func(spindle.PipelineLogEvent) error) error {
+	c.subscribeOpts = append(c.subscribeOpts, opts)
+	return c.SubscribePipelineLogs(ctx, "", opts.Workflows, onEvent, opts.Repo)
 }
 
 func (c *testPipelineClient) ApprovePipeline(_ context.Context, input spindle.ApprovePipelineInput) error {
@@ -383,5 +408,132 @@ func TestPipelineLogsPreserveStepOutcome(t *testing.T) {
 	err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "pipeline", nil, func(event PipelineLogEvent) error { events = append(events, event); return nil })
 	if err != nil || len(events) != 1 || events[0].Control.Outcome != "failed" {
 		t.Fatalf("events=%+v err=%v", events, err)
+	}
+}
+
+func TestListPipelinesFiltersByCommitsTriggersAndLimit(t *testing.T) {
+	commitA := strings.Repeat("a", 40)
+	commitB := strings.Repeat("b", 40)
+	client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{
+		Pipelines: []spindle.Pipeline{
+			{ID: "p1", Commit: commitA, CreatedAt: "2026-10-02T00:00:00Z"},
+			{ID: "p2", Commit: commitB, CreatedAt: "2026-10-01T00:00:00Z"},
+		},
+		Cursor: "more",
+	}}}
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+		Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+	}}}
+	service.spindle = testSpindleFactory{client: client}
+
+	got, err := service.ListPipelines(context.Background(), Target{Handle: "owner.test", Repo: "example"}, PipelineListOptions{
+		Commits:  []string{strings.ToUpper(commitA), commitB, commitA},
+		Triggers: []string{"pr", "manual"},
+		Limit:    1,
+	})
+	if err != nil {
+		t.Fatalf("ListPipelines() error = %v", err)
+	}
+	if len(got) != 1 || got[0].ID != "p1" {
+		t.Fatalf("got = %+v", got)
+	}
+	if len(client.queryInputs) != 1 {
+		t.Fatalf("calls = %d, want 1", len(client.queryInputs))
+	}
+	input := client.queryInputs[0]
+	if input.Limit != 1 || !slices.Equal(input.Commits, []string{commitA, commitB}) || !slices.Equal(input.Triggers, []string{"org.tangled.event.pullRequest", "org.tangled.ci.trigger.manual"}) {
+		t.Fatalf("query input = %+v", input)
+	}
+}
+
+func TestPipelineStatusesBatchesCommitsAndSelectsNewest(t *testing.T) {
+	commits := make([]string, 27)
+	for i := range commits {
+		commits[i] = fmt.Sprintf("%040x", i+1)
+	}
+	client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{
+		{Pipelines: []spindle.Pipeline{
+			{ID: "old", Commit: commits[0], CreatedAt: "2026-10-01T00:00:00Z", Workflows: []spindle.Workflow{{Status: "failed"}}},
+			{ID: "new", Commit: commits[0], CreatedAt: "2026-10-02T00:00:00Z", Workflows: []spindle.Workflow{{Status: "success"}}},
+		}},
+		{Pipelines: []spindle.Pipeline{
+			{ID: "batch2", Commit: commits[26], CreatedAt: "2026-10-03T00:00:00Z", Workflows: []spindle.Workflow{{Status: "failed"}}},
+		}},
+	}}
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+		Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+	}}}
+	service.spindle = testSpindleFactory{client: client}
+
+	result, err := service.PipelineStatuses(context.Background(), Target{Handle: "owner.test", Repo: "example"}, commits)
+	if err != nil {
+		t.Fatalf("PipelineStatuses() error = %v", err)
+	}
+	if len(client.queryInputs) != 2 || len(client.queryInputs[0].Commits) != 25 || len(client.queryInputs[1].Commits) != 2 {
+		t.Fatalf("batches = %+v", client.queryInputs)
+	}
+	if len(result.Items) != 2 || !result.HasFailures {
+		t.Fatalf("result = %+v", result)
+	}
+	if result.Items[0].Pipeline.ID != "new" || result.Items[0].State != "success" {
+		t.Fatalf("items[0] = %+v", result.Items[0])
+	}
+	if result.Items[1].Pipeline.ID != "batch2" || result.Items[1].State != "failed" {
+		t.Fatalf("items[1] = %+v", result.Items[1])
+	}
+}
+
+func TestPipelineLogsSetsLiveFlagFromWorkflowStates(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   string
+		wantLive bool
+	}{
+		{"running", "running", true},
+		{"blocked", "blocked", true},
+		{"success", "success", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &testPipelineClient{
+				pipeline: &spindle.Pipeline{Repo: "did:plc:repo", Workflows: []spindle.Workflow{{Status: tc.status}}},
+			}
+			service := testService(&testPDS{}, &testGit{}, &testKnot{})
+			service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo")}}}
+			service.spindle = testSpindleFactory{client: client}
+			if err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", nil, func(PipelineLogEvent) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if len(client.subscribeOpts) != 1 || client.subscribeOpts[0].Live != tc.wantLive {
+				t.Fatalf("subscribeOpts = %+v, want Live=%t", client.subscribeOpts, tc.wantLive)
+			}
+		})
+	}
+}
+
+func TestSpindleInfoCombinesDescribeAndHealth(t *testing.T) {
+	client := &testPipelineClient{
+		description: &spindle.Description{
+			DID:          "did:web:spindle.example",
+			Version:      "0.5.0",
+			Capabilities: []string{"tangled1.0"},
+			Contact:      &spindle.ContactInfo{Email: "ci@example.com"},
+		},
+		health: &spindle.Health{Status: 200, LatencyMs: 12},
+	}
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+		Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+	}}}
+	service.spindle = testSpindleFactory{client: client}
+
+	target := Target{Handle: "owner.test", Repo: "example"}
+	info, err := service.SpindleInfo(context.Background(), &target, "")
+	if err != nil {
+		t.Fatalf("SpindleInfo() error = %v", err)
+	}
+	if info.DID != "did:web:spindle.example" || info.Version != "0.5.0" || !info.Healthy || info.HealthStatus != 200 || info.ContactEmail != "ci@example.com" {
+		t.Fatalf("info = %+v", info)
 	}
 }

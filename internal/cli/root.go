@@ -63,7 +63,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 	rootCmd.AddCommand(repo)
 
 	pipeline := newPipelineCommand(service)
-	pipeline.AddCommand(newPipelineListCommand(service), newPipelineViewCommand(service), newPipelineStatusCommand(service), newPipelineCancelCommand(service), newPipelineTriggerCommand(service), newPipelineApproveCommand(service), newPipelineRetryCommand(service), newPipelineLogsCommand(service))
+	pipeline.AddCommand(newPipelineListCommand(service), newPipelineViewCommand(service), newPipelineStatusCommand(service), newPipelineCancelCommand(service), newPipelineTriggerCommand(service), newPipelineApproveCommand(service), newPipelineRetryCommand(service), newPipelineLogsCommand(service), newPipelineSpindleCommand(service))
 	rootCmd.AddCommand(pipeline)
 
 	keys := newSSHKeyCommand(service)

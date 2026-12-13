@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"strconv"
 	"strings"
@@ -12,7 +13,10 @@ import (
 )
 
 func newPipelineListCommand(service *app.Service) *cobra.Command {
-	return &cobra.Command{
+	var commits []string
+	var triggers []string
+	var limit int
+	command := &cobra.Command{
 		Use:   "list [handle/repo]",
 		Short: "List pipelines",
 		Long: `List pipelines for a repository.
@@ -20,11 +24,18 @@ func newPipelineListCommand(service *app.Service) *cobra.Command {
 Without a repository, tg uses the origin remote in the current directory.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.Flags().Changed("limit") && limit <= 0 {
+				return errors.New("pipeline limit must be positive")
+			}
 			target, err := resolveTarget(cmd.Context(), args, service)
 			if err != nil {
 				return err
 			}
-			pipelines, err := service.ListPipelines(cmd.Context(), target)
+			pipelines, err := service.ListPipelines(cmd.Context(), target, app.PipelineListOptions{
+				Commits:  commits,
+				Triggers: triggers,
+				Limit:    limit,
+			})
 			if err != nil {
 				return err
 			}
@@ -33,6 +44,10 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			})
 		},
 	}
+	command.Flags().StringArrayVar(&commits, "commit", nil, "Filter by commit SHA (repeat for multiple commits)")
+	command.Flags().StringArrayVar(&triggers, "trigger", nil, "Filter by trigger kind: push, pr, manual, schedule, or NSID (repeat for multiple)")
+	command.Flags().IntVar(&limit, "limit", 0, "Maximum number of pipelines to return")
+	return command
 }
 
 func renderPipelineList(writer io.Writer, pipelines []app.Pipeline) {

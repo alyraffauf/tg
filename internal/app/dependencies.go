@@ -103,6 +103,7 @@ type knotClientFactory interface {
 
 type pipelineClient interface {
 	QueryPipelines(context.Context, string, string, ...string) (*spindle.QueryPipelinesOutput, error)
+	QueryPipelinesWithOptions(context.Context, spindle.QueryPipelinesInput) (*spindle.QueryPipelinesOutput, error)
 	QueryLatestPipeline(context.Context, string) (*spindle.QueryPipelinesOutput, error)
 	GetPipeline(context.Context, string, ...string) (*spindle.Pipeline, error)
 	CancelPipeline(context.Context, spindle.CancelPipelineInput) error
@@ -110,7 +111,10 @@ type pipelineClient interface {
 	ApprovePipeline(context.Context, spindle.ApprovePipelineInput) error
 	RetryPipeline(context.Context, spindle.RetryPipelineInput) (*spindle.RetryPipelineOutput, error)
 	DeclareRepo(context.Context, string) error
+	DescribeSpindle(context.Context) (*spindle.Description, error)
+	Health(context.Context) (*spindle.Health, error)
 	SubscribePipelineLogs(context.Context, string, []string, func(spindle.PipelineLogEvent) error, ...string) error
+	SubscribePipelineLogsWithOptions(context.Context, string, spindle.SubscribeLogsOptions, func(spindle.PipelineLogEvent) error) error
 }
 
 type spindleClientFactory interface {

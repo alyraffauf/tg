@@ -21,7 +21,8 @@ func (s *Service) PipelineLogs(ctx context.Context, target Target, pipelineID st
 	if err != nil {
 		return err
 	}
-	if _, err = fetchOwnedPipeline(ctx, client, target, repoDID, pipelineID); err != nil {
+	pipeline, err := fetchOwnedPipeline(ctx, client, target, repoDID, pipelineID)
+	if err != nil {
 		return err
 	}
 	logClient := client
@@ -31,13 +32,26 @@ func (s *Service) PipelineLogs(ctx context.Context, target Target, pipelineID st
 			return err
 		}
 	}
-	return logClient.SubscribePipelineLogs(ctx, pipelineID, workflows, func(event spindle.PipelineLogEvent) error {
+	return logClient.SubscribePipelineLogsWithOptions(ctx, pipelineID, spindle.SubscribeLogsOptions{
+		Repo:      repoDID,
+		Workflows: workflows,
+		Live:      pipelineHasUnfinishedWorkflow(pipeline.Workflows),
+	}, func(event spindle.PipelineLogEvent) error {
 		return onEvent(PipelineLogEvent{
 			Type:    event.Type,
 			Control: convertControl(event.Control),
 			Data:    convertData(event.Data),
 		})
-	}, repoDID)
+	})
+}
+
+func pipelineHasUnfinishedWorkflow(workflows []spindle.Workflow) bool {
+	for _, workflow := range workflows {
+		if workflow.Status == "pending" || workflow.Status == "blocked" || workflow.Status == "running" {
+			return true
+		}
+	}
+	return false
 }
 
 func convertControl(c *spindle.PipelineLogControl) *PipelineLogControl {

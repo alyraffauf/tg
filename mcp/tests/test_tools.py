@@ -493,7 +493,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 49
+    assert len(tools) == 51
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -928,4 +928,73 @@ async def test_private_repo_create_edit_and_fork(
         "--",
         "alice.example/secret",
         "secret-fork",
+    ]
+
+
+async def test_pipeline_filters_statuses_and_spindle_info(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    commit = "a" * 40
+    fake_tg.configure(stdout="[]")
+    await client.call_tool(
+        "list_pipelines",
+        {
+            "repo": "alice.example/repo",
+            "commits": [commit],
+            "triggers": ["pr", "manual"],
+            "limit": 5,
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pipeline",
+        "list",
+        f"--commit={commit}",
+        "--trigger=pr",
+        "--trigger=manual",
+        "--limit",
+        "5",
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps({"items": [], "hasFailures": False}),
+        exit_code=0,
+    )
+    statuses = await client.call_tool(
+        "pipeline_statuses",
+        {"repo": "alice.example/repo", "commits": [commit]},
+    )
+    assert statuses.structured_content == {"items": [], "hasFailures": False}
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pipeline",
+        "status",
+        f"--commit={commit}",
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "host": "https://spindle.example",
+                "did": "did:web:spindle.example",
+                "version": "1.0.0",
+                "capabilities": ["tangled1.0"],
+                "healthy": True,
+                "healthStatus": 200,
+                "healthLatencyMs": 10,
+            }
+        )
+    )
+    info = await client.call_tool("spindle_info", {"host": "spindle.example"})
+    assert info.structured_content is not None
+    assert info.structured_content["healthy"] is True
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "pipeline",
+        "spindle",
+        "--host=spindle.example",
     ]

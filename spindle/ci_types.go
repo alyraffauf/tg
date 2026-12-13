@@ -1,6 +1,9 @@
 package spindle
 
 import (
+	"encoding/json"
+	"time"
+
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
@@ -12,7 +15,52 @@ const (
 	nsidApprovePipeline syntax.NSID = "org.tangled.ci.approvePipeline"
 	nsidRetryPipeline   syntax.NSID = "org.tangled.ci.retryPipeline"
 	nsidSubscribeLogs   syntax.NSID = "org.tangled.ci.subscribePipelineLogs"
+	nsidDescribeSpindle syntax.NSID = "org.tangled.spindle.describeSpindle"
 )
+
+// QueryPipelinesInput filters and paginates org.tangled.ci.queryPipelines.
+type QueryPipelinesInput struct {
+	Repo     string
+	Cursor   string
+	Limit    int
+	Commits  []string
+	Triggers []string
+}
+
+// SubscribeLogsOptions configures org.tangled.ci.subscribePipelineLogs.
+type SubscribeLogsOptions struct {
+	Repo        string
+	Workflows   []string
+	Live        bool
+	RetryDelays []time.Duration
+}
+
+// Description is returned by org.tangled.spindle.describeSpindle.
+type Description struct {
+	DID          string        `json:"did"`
+	Version      string        `json:"version"`
+	Capabilities []string      `json:"capabilities,omitempty"`
+	Contact      *ContactInfo  `json:"contact,omitempty"`
+	Links        *ServiceLinks `json:"links,omitempty"`
+}
+
+// ContactInfo holds optional spindle operator contact information.
+type ContactInfo struct {
+	Email string `json:"email,omitempty"`
+}
+
+// ServiceLinks holds optional policy document URLs for a spindle.
+type ServiceLinks struct {
+	PrivacyPolicy  string `json:"privacyPolicy,omitempty"`
+	TermsOfService string `json:"termsOfService,omitempty"`
+}
+
+// Health describes the response from a spindle health probe.
+type Health struct {
+	Status    int             `json:"status"`
+	LatencyMs int64           `json:"latencyMs"`
+	Body      json.RawMessage `json:"body,omitempty"`
+}
 
 // Workflow is one workflow executed by a pipeline.
 type Workflow struct {

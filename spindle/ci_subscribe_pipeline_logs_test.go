@@ -283,3 +283,89 @@ func TestSubscribePipelineLogsRejectsUnconfirmedCompletion(t *testing.T) {
 		t.Fatalf("received=%d err=%v", received, err)
 	}
 }
+
+func TestSubscribePipelineLogsLiveReconnectsAndDeduplicatesPerWorkflow(t *testing.T) {
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	dataFrame := func(workflow, content string) []byte {
+		return append(
+			cborMap([2][]byte{cborString("t"), cborString("#data")}),
+			cborMap(
+				[2][]byte{cborString("workflow"), cborString(workflow)},
+				[2][]byte{cborString("content"), cborString(content)},
+			)...,
+		)
+	}
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		if attempts == 1 {
+			_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("build.yml", "line 1"))
+			_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("test.yml", "t1"))
+			// Drop abruptly without a normal close frame.
+			return
+		}
+		// Replay in a different interleave order, plus new lines, then close cleanly.
+		_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("test.yml", "t1"))
+		_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("build.yml", "line 1"))
+		_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("build.yml", "line 2"))
+		_ = conn.WriteMessage(websocket.BinaryMessage, dataFrame("test.yml", "t2"))
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "done"))
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	err = client.SubscribePipelineLogsWithOptions(context.Background(), "pipeline", SubscribeLogsOptions{
+		Repo:        "did:plc:repo",
+		Live:        true,
+		RetryDelays: []time.Duration{time.Millisecond, time.Millisecond},
+	}, func(event PipelineLogEvent) error {
+		if event.Data != nil {
+			got = append(got, event.Data.Workflow+":"+event.Data.Content)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("SubscribePipelineLogsWithOptions() error = %v", err)
+	}
+	want := []string{"build.yml:line 1", "test.yml:t1", "build.yml:line 2", "test.yml:t2"}
+	if attempts != 2 || len(got) != len(want) {
+		t.Fatalf("attempts=%d got=%v want=%v", attempts, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d]=%q, want %q (all=%v)", i, got[i], want[i], got)
+		}
+	}
+}
+
+func TestSubscribePipelineLogsDoesNotRetryHTTP404(t *testing.T) {
+	attempts := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	client, err := New(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = client.SubscribePipelineLogsWithOptions(context.Background(), "missing", SubscribeLogsOptions{
+		Repo:        "did:plc:repo",
+		Live:        true,
+		RetryDelays: []time.Duration{time.Millisecond, time.Millisecond},
+	}, func(PipelineLogEvent) error { return nil })
+	if err == nil || attempts != 1 {
+		t.Fatalf("attempts=%d err=%v, want 1 attempt with error", attempts, err)
+	}
+}

@@ -2,7 +2,9 @@ package spindle
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,16 +15,90 @@ import (
 
 const maxPipelineLogMessageBytes = 8 << 20
 
+var defaultLogRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+type logEventCounterKey struct {
+	eventType string
+	workflow  string
+}
+
+type logStreamError struct {
+	err       error
+	retryable bool
+}
+
+func (e *logStreamError) Error() string { return e.err.Error() }
+func (e *logStreamError) Unwrap() error { return e.err }
+
 // SubscribePipelineLogs streams log events from a pipeline over WebSocket.
 // The spindle closes the connection when logs are fully delivered.
 func (c *Client) SubscribePipelineLogs(ctx context.Context, pipelineID string, workflows []string, onEvent func(PipelineLogEvent) error, repo ...string) error {
-	streamURL, err := c.subscribeLogsURL(pipelineID, workflows, repo)
+	var repoDID string
+	if len(repo) > 0 {
+		repoDID = repo[0]
+	}
+	return c.SubscribePipelineLogsWithOptions(ctx, pipelineID, SubscribeLogsOptions{
+		Repo:      repoDID,
+		Workflows: workflows,
+	}, onEvent)
+}
+
+// SubscribePipelineLogsWithOptions streams log events from a pipeline over
+// WebSocket. When opts.Live is true, unexpected connection drops are retried
+// with backoff while skipping already-emitted events per workflow.
+func (c *Client) SubscribePipelineLogsWithOptions(ctx context.Context, pipelineID string, opts SubscribeLogsOptions, onEvent func(PipelineLogEvent) error) error {
+	var repo []string
+	if opts.Repo != "" {
+		repo = []string{opts.Repo}
+	}
+	streamURL, err := c.subscribeLogsURL(pipelineID, opts.Workflows, repo)
 	if err != nil {
 		return err
 	}
-	conn, err := c.dialLogStream(ctx, streamURL)
+	delays := opts.RetryDelays
+	if delays == nil {
+		delays = defaultLogRetryDelays
+	}
+	emitted := make(map[logEventCounterKey]int)
+	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			if err := waitLogRetry(ctx, delays[attempt-1]); err != nil {
+				return err
+			}
+		}
+		err := c.runPipelineLogAttempt(ctx, streamURL, emitted, onEvent)
+		if err == nil {
+			return nil
+		}
+		var streamErr *logStreamError
+		if !opts.Live || !errors.As(err, &streamErr) || !streamErr.retryable || attempt >= len(delays) {
+			return err
+		}
+	}
+}
+
+func waitLogRetry(ctx context.Context, delay time.Duration) error {
+	if delay <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func (c *Client) runPipelineLogAttempt(ctx context.Context, streamURL string, emitted map[logEventCounterKey]int, onEvent func(PipelineLogEvent) error) error {
+	conn, statusCode, err := c.dialLogStream(ctx, streamURL)
 	if err != nil {
-		return err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		retryable := statusCode == 0 || statusCode == http.StatusTooManyRequests || statusCode >= http.StatusInternalServerError
+		return &logStreamError{err: err, retryable: retryable}
 	}
 	defer func() { _ = conn.Close() }()
 	conn.SetReadLimit(maxPipelineLogMessageBytes)
@@ -38,7 +114,7 @@ func (c *Client) SubscribePipelineLogs(ctx context.Context, pipelineID string, w
 		}
 	}()
 
-	return readPipelineLogStream(ctx, conn, onEvent)
+	return readPipelineLogStream(ctx, conn, emitted, onEvent)
 }
 
 func (c *Client) subscribeLogsURL(pipelineID string, workflows, repo []string) (string, error) {
@@ -66,7 +142,7 @@ func (c *Client) subscribeLogsURL(pipelineID string, workflows, repo []string) (
 	return u.String(), nil
 }
 
-func (c *Client) dialLogStream(ctx context.Context, streamURL string) (*websocket.Conn, error) {
+func (c *Client) dialLogStream(ctx context.Context, streamURL string) (*websocket.Conn, int, error) {
 	var headers http.Header
 	if token, ok := c.Auth.(bearerAuth); ok && token != "" {
 		headers = http.Header{"Authorization": []string{"Bearer " + string(token)}}
@@ -77,16 +153,22 @@ func (c *Client) dialLogStream(ctx context.Context, streamURL string) (*websocke
 	}
 	dialer := websocket.Dialer{HandshakeTimeout: handshakeTimeout}
 	conn, resp, err := dialer.DialContext(ctx, streamURL, headers)
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
+	statusCode := 0
+	if resp != nil {
+		statusCode = resp.StatusCode
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("connect pipeline log subscription: %w", err)
+		return nil, statusCode, fmt.Errorf("connect pipeline log subscription: %w", err)
 	}
-	return conn, nil
+	return conn, statusCode, nil
 }
 
-func readPipelineLogStream(ctx context.Context, conn *websocket.Conn, onEvent func(PipelineLogEvent) error) error {
+func readPipelineLogStream(ctx context.Context, conn *websocket.Conn, emitted map[logEventCounterKey]int, onEvent func(PipelineLogEvent) error) error {
+	replay := make(map[logEventCounterKey]int, len(emitted))
+	maps.Copy(replay, emitted)
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
@@ -96,7 +178,10 @@ func readPipelineLogStream(ctx context.Context, conn *websocket.Conn, onEvent fu
 			if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 				return nil
 			}
-			return fmt.Errorf("pipeline log stream ended unexpectedly; received logs may be incomplete: %w", err)
+			return &logStreamError{
+				err:       fmt.Errorf("pipeline log stream ended unexpectedly; received logs may be incomplete: %w", err),
+				retryable: true,
+			}
 		}
 		event, ok, err := decodeLogEvent(data)
 		if err != nil {
@@ -105,10 +190,27 @@ func readPipelineLogStream(ctx context.Context, conn *websocket.Conn, onEvent fu
 		if !ok {
 			continue
 		}
+		key := logEventKey(event)
+		if remaining := replay[key]; remaining > 0 {
+			replay[key] = remaining - 1
+			continue
+		}
+		emitted[key]++
 		if err := onEvent(event); err != nil {
 			return err
 		}
 	}
+}
+
+func logEventKey(event PipelineLogEvent) logEventCounterKey {
+	workflow := ""
+	switch {
+	case event.Data != nil:
+		workflow = event.Data.Workflow
+	case event.Control != nil:
+		workflow = event.Control.Workflow
+	}
+	return logEventCounterKey{eventType: event.Type, workflow: workflow}
 }
 
 // decodeLogEvent decodes one WebSocket frame into an event. Frames with fewer

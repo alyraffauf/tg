@@ -329,6 +329,31 @@ class PipelineStatusResult(TGOutput):
     has_failures: bool
 
 
+class PipelineCommitStatus(TGOutput):
+    commit: str
+    state: str
+    pipeline: Pipeline | None = None
+
+
+class PipelineStatusesResult(TGOutput):
+    items: list[PipelineCommitStatus] = Field(default_factory=list)
+    has_failures: bool = False
+
+
+class SpindleInfoResult(TGOutput):
+    host: str
+    did: str = ""
+    version: str = ""
+    capabilities: list[str] = Field(default_factory=list)
+    contact_email: str = ""
+    privacy_policy: str = ""
+    terms_of_service: str = ""
+    healthy: bool = False
+    health_status: int = 0
+    health_latency_ms: int = 0
+    health_error: str = ""
+
+
 class PipelineCancelResult(TGOutput):
     pipeline: str
     workflows: list[str] = Field(default_factory=list)

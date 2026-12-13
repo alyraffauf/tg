@@ -24,6 +24,7 @@ from tgmcp.models import (
     PipelineListResult,
     PipelineLogsResult,
     PipelineRetryResult,
+    PipelineStatusesResult,
     PipelineTriggerResult,
     PRCheckoutResult,
     PRCreateResult,
@@ -37,6 +38,7 @@ from tgmcp.models import (
     RepoForkResult,
     RepoItem,
     RepoListResult,
+    SpindleInfoResult,
     SSHKeyAddResult,
     SSHKeyListResult,
     StateResult,
@@ -471,10 +473,44 @@ async def list_ssh_keys(account: Account | None = None) -> SSHKeyListResult:
     return await runner.run_json(arguments, SSHKeyListResult)
 
 
+type PipelineTriggerKind = Literal[
+    "push",
+    "pr",
+    "pull",
+    "pull-request",
+    "manual",
+    "schedule",
+    "org.tangled.event.push",
+    "org.tangled.event.pullRequest",
+    "org.tangled.ci.trigger.manual",
+    "org.tangled.ci.trigger.schedule",
+]
+type CommitSHA = Annotated[
+    str,
+    Field(
+        description="Full 40- or 64-character hex commit SHA",
+        pattern=r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$",
+    ),
+]
+
+
 @mcp.tool(annotations=READ_ONLY)
-async def list_pipelines(repo: RepoTarget) -> PipelineListResult:
-    """Find pipeline IDs for view_pipeline, pipeline_logs, or cancel_pipeline."""
-    return await runner.run_json(["pipeline", "list", "--", repo], PipelineListResult)
+async def list_pipelines(
+    repo: RepoTarget,
+    commits: list[CommitSHA] | None = None,
+    triggers: list[PipelineTriggerKind] | None = None,
+    limit: ResultLimit | None = None,
+) -> PipelineListResult:
+    """Find pipeline IDs for view_pipeline, pipeline_logs, or cancel_pipeline.
+
+    Optionally filter by commit SHAs, trigger kinds, or a result limit.
+    """
+    arguments = ["pipeline", "list"]
+    arguments.extend(repeated_flags("commit", commits))
+    arguments.extend(repeated_flags("trigger", triggers))
+    if limit is not None:
+        arguments.extend(["--limit", str(limit)])
+    return await runner.run_json([*arguments, "--", repo], PipelineListResult)
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -496,6 +532,38 @@ async def pipeline_status(repo: RepoTarget) -> Pipeline:
         Pipeline,
         expected_failure=(1, ""),
     )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def pipeline_statuses(
+    repo: RepoTarget,
+    commits: Annotated[list[CommitSHA], Field(min_length=1)],
+) -> PipelineStatusesResult:
+    """Batch-query the latest CI pipeline status for one or more commits."""
+    arguments = ["pipeline", "status", *repeated_flags("commit", commits), "--", repo]
+    return await runner.run_json(
+        arguments,
+        PipelineStatusesResult,
+        expected_failure=(1, ""),
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def spindle_info(
+    repo: RepoTarget | None = None,
+    host: Annotated[str, Field(min_length=1)] | None = None,
+) -> SpindleInfoResult:
+    """Describe a repository's CI spindle (or an explicit spindle host/DID) and probe its health."""
+    if repo is None and host is None:
+        raise ToolError("Provide either repo or host")
+    if repo is not None and host is not None:
+        raise ToolError("Provide only one of repo or host")
+    arguments = ["pipeline", "spindle"]
+    if host is not None:
+        arguments.append(f"--host={host}")
+    else:
+        arguments.extend(["--", repo])
+    return await runner.run_json(arguments, SpindleInfoResult)
 
 
 @mcp.tool(annotations=READ_ONLY)

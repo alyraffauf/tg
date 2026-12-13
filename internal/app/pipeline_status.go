@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/alyraffauf/tg/spindle"
 )
 
 var errNoDefaultBranchPipeline = errors.New("no default branch pipeline found")
@@ -41,11 +43,65 @@ func (s *Service) PipelineStatus(ctx context.Context, target Target) (*PipelineS
 	return &PipelineStatusResult{Commit: pipeline.Commit, Pipeline: pipeline, HasFailures: pipelineHasFailures(*pipeline)}, nil
 }
 
+// PipelineStatuses returns the latest pipeline status for each requested commit
+// that has at least one pipeline, batching commits in chunks of 25.
+func (s *Service) PipelineStatuses(ctx context.Context, target Target, commits []string) (*PipelineStatusesResult, error) {
+	normalized, err := normalizeCommitFilters(commits)
+	if err != nil {
+		return nil, err
+	}
+	if len(normalized) == 0 {
+		return nil, errors.New("at least one commit SHA is required")
+	}
+	client, repoDID, err := s.pipelineReadClient(ctx, target, "org.tangled.ci.queryPipelines")
+	if err != nil {
+		return nil, err
+	}
+	pipelines, err := listPipelineCommitBatches(ctx, client, repoDID, normalized, nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	latestByCommit := make(map[string]Pipeline, len(normalized))
+	for _, pipeline := range pipelines {
+		key := strings.ToLower(pipeline.Commit)
+		existing, found := latestByCommit[key]
+		if !found || pipeline.CreatedAt > existing.CreatedAt {
+			latestByCommit[key] = pipeline
+		}
+	}
+	items := make([]PipelineCommitStatus, 0, len(latestByCommit))
+	hasFailures := false
+	for _, commit := range normalized {
+		pipeline, found := latestByCommit[commit]
+		if !found {
+			continue
+		}
+		copyPipeline := pipeline
+		if pipelineHasFailures(copyPipeline) {
+			hasFailures = true
+		}
+		items = append(items, PipelineCommitStatus{
+			Commit:   commit,
+			State:    pipelineAggregateState(copyPipeline.Workflows),
+			Pipeline: &copyPipeline,
+		})
+	}
+	return &PipelineStatusesResult{Items: items, HasFailures: hasFailures}, nil
+}
+
 func findDefaultBranchPipeline(ctx context.Context, client pipelineClient, repoDID, branchName, branchHash string) (*Pipeline, error) {
 	cursor := ""
 	seenCursors := make(map[string]bool)
+	var commits []string
+	if branchHash != "" {
+		commits = []string{branchHash}
+	}
 	for range maxPipelinePages {
-		response, err := client.QueryPipelines(ctx, repoDID, cursor)
+		response, err := client.QueryPipelinesWithOptions(ctx, spindle.QueryPipelinesInput{
+			Repo:    repoDID,
+			Cursor:  cursor,
+			Commits: commits,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -94,4 +150,29 @@ func pipelineHasFailures(pipeline Pipeline) bool {
 		}
 	}
 	return false
+}
+
+// pipelineAggregateState derives a single pipeline state from its workflows,
+// treating any unfinished workflow as unfinished even if another has failed.
+func pipelineAggregateState(workflows []PipelineWorkflow) string {
+	statuses := make(map[string]bool, len(workflows))
+	for _, workflow := range workflows {
+		statuses[workflow.Status] = true
+	}
+	switch {
+	case statuses["running"]:
+		return "running"
+	case statuses["pending"]:
+		return "pending"
+	case statuses["blocked"]:
+		return "blocked"
+	case statuses["failed"] || statuses["timeout"]:
+		return "failed"
+	case statuses["cancelled"]:
+		return "cancelled"
+	case len(workflows) > 0:
+		return "success"
+	default:
+		return "pending"
+	}
 }

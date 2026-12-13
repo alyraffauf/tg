@@ -103,6 +103,34 @@ type PipelineStatusResult struct {
 	HasFailures bool      `json:"hasFailures"`
 }
 
+// PipelineCommitStatus is the latest pipeline state for a single commit.
+type PipelineCommitStatus struct {
+	Commit   string    `json:"commit"`
+	State    string    `json:"state"`
+	Pipeline *Pipeline `json:"pipeline"`
+}
+
+// PipelineStatusesResult contains the latest pipeline status per commit.
+type PipelineStatusesResult struct {
+	Items       []PipelineCommitStatus `json:"items"`
+	HasFailures bool                   `json:"hasFailures"`
+}
+
+// SpindleInfoResult describes a spindle service and its health probe.
+type SpindleInfoResult struct {
+	Host            string   `json:"host"`
+	DID             string   `json:"did,omitempty"`
+	Version         string   `json:"version,omitempty"`
+	Capabilities    []string `json:"capabilities"`
+	ContactEmail    string   `json:"contactEmail,omitempty"`
+	PrivacyPolicy   string   `json:"privacyPolicy,omitempty"`
+	TermsOfService  string   `json:"termsOfService,omitempty"`
+	Healthy         bool     `json:"healthy"`
+	HealthStatus    int      `json:"healthStatus,omitempty"`
+	HealthLatencyMs int64    `json:"healthLatencyMs,omitempty"`
+	HealthError     string   `json:"healthError,omitempty"`
+}
+
 // PipelineCancelResult describes a cancelled pipeline or its selected workflows.
 type PipelineCancelResult struct {
 	Pipeline              string   `json:"pipeline"`
