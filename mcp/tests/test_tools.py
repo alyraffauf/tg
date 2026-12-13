@@ -493,7 +493,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 57
+    assert len(tools) == 63
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -1319,4 +1319,155 @@ async def test_actor_profile_activity_search_and_latest_commit(
         "--public-only",
         "--",
         "alice.test",
+    ]
+
+
+async def test_knot_identity_and_record_inspection_tools(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "host": "knot1.example",
+                "did": "did:web:knot1.example",
+                "capabilities": ["knot-social-writes"],
+                "healthy": True,
+                "healthStatus": 200,
+            }
+        )
+    )
+    kinfo = await client.call_tool("knot_info", {"knot": "knot1.example"})
+    assert kinfo.structured_content is not None
+    assert kinfo.structured_content["healthy"] is True
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "knot",
+        "info",
+        "--public-only",
+        "--",
+        "knot1.example",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "host": "knot1.example",
+                "knotDid": "did:web:knot1.example",
+                "items": [{"did": "did:plc:alice", "handle": "alice.test"}],
+            }
+        )
+    )
+    kmembers = await client.call_tool("knot_members", {"knot": "knot1.example"})
+    assert kmembers.structured_content is not None
+    assert len(kmembers.structured_content["items"]) == 1
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "knot",
+        "members",
+        "--public-only",
+        "--",
+        "knot1.example",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "did": "did:plc:repo",
+                "kind": "repo",
+                "knot": "knot1.example",
+                "services": [],
+            }
+        )
+    )
+    ident = await client.call_tool("inspect_identity", {"identifier": "did:plc:repo"})
+    assert ident.structured_content is not None
+    assert ident.structured_content["kind"] == "repo"
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "identity",
+        "--",
+        "did:plc:repo",
+    ]
+
+    uri = "at://did:plc:repo/org.tangled.track.ticket/1"
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "uri": uri,
+                "cid": "bafy1",
+                "hostKind": "knot",
+                "host": "https://knot1.example",
+                "value": {"title": "hi"},
+            }
+        )
+    )
+    rec = await client.call_tool("get_record", {"uri": uri})
+    assert rec.structured_content is not None
+    assert rec.structured_content["hostKind"] == "knot"
+    assert fake_tg.requests[3]["arguments"] == [
+        "--json",
+        "record",
+        "get",
+        "--public-only",
+        "--",
+        uri,
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "did": "did:plc:repo",
+                "collection": "org.tangled.track.ticket",
+                "hostKind": "knot",
+                "host": "https://knot1.example",
+                "items": [],
+            }
+        )
+    )
+    listed = await client.call_tool(
+        "list_records",
+        {"did": "did:plc:repo", "collection": "org.tangled.track.ticket", "limit": 20},
+    )
+    assert listed.structured_content is not None
+    assert fake_tg.requests[4]["arguments"] == [
+        "--json",
+        "record",
+        "list",
+        "--public-only",
+        "--limit=20",
+        "--",
+        "did:plc:repo",
+        "org.tangled.track.ticket",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "uri": uri,
+                "host": "https://knot1.example",
+                "versions": [
+                    {
+                        "changeId": "c1",
+                        "editor": "did:plc:alice",
+                        "createdAt": "2026-10-01T00:00:00Z",
+                        "cid": "bafy1",
+                        "attested": True,
+                    }
+                ],
+            }
+        )
+    )
+    hist = await client.call_tool(
+        "record_history", {"uri": uri, "include_values": True}
+    )
+    assert hist.structured_content is not None
+    assert hist.structured_content["versions"][0]["attested"] is True
+    assert fake_tg.requests[5]["arguments"] == [
+        "--json",
+        "record",
+        "history",
+        "--public-only",
+        "--values",
+        "--",
+        uri,
     ]

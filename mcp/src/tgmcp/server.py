@@ -20,7 +20,10 @@ from tgmcp.models import (
     CollaboratorListResult,
     CreatedRecordResult,
     DeletedRecordResult,
+    IdentityResult,
     ItemListResult,
+    KnotInfoResult,
+    KnotMemberListResult,
     LatestCommitResult,
     MergePullResult,
     Pipeline,
@@ -35,6 +38,9 @@ from tgmcp.models import (
     PRCreateResult,
     PullDiffResult,
     PullWatchResult,
+    RecordHistoryResult,
+    RecordListResult,
+    RecordResult,
     RepoCloneResult,
     RepoCreateResult,
     RepoDefaultBranchResult,
@@ -695,6 +701,72 @@ async def latest_commit(
     if target is not None:
         arguments.extend(["--", target])
     return await runner.run_json(arguments, LatestCommitResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def knot_info(
+    knot: Annotated[str, Field(min_length=1)],
+) -> KnotInfoResult:
+    """Describe a Knot server (DID, version, capabilities) and probe its health."""
+    return await runner.run_json(
+        ["knot", "info", "--public-only", "--", knot], KnotInfoResult
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def knot_members(
+    knot: Annotated[str, Field(min_length=1)],
+) -> KnotMemberListResult:
+    """List org.tangled.knot.member entries from a Knot server's did:web repository."""
+    return await runner.run_json(
+        ["knot", "members", "--public-only", "--", knot], KnotMemberListResult
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def inspect_identity(
+    identifier: Annotated[str, Field(min_length=1)],
+) -> IdentityResult:
+    """Resolve a DID or handle and classify it as account, repo, knot, or spindle."""
+    return await runner.run_json(["identity", "--", identifier], IdentityResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_record(
+    uri: Annotated[str, Field(min_length=1, pattern=r"^at://")],
+) -> RecordResult:
+    """Fetch an ATProto record by AT-URI, routing repo DIDs to their Knot and accounts to their PDS."""
+    return await runner.run_json(
+        ["record", "get", "--public-only", "--", uri], RecordResult
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_records(
+    did: Annotated[str, Field(min_length=1)],
+    collection: Annotated[str, Field(min_length=1)],
+    limit: Annotated[int, Field(ge=1, le=100)] = 50,
+    cursor: Annotated[str, Field(min_length=1)] | None = None,
+) -> RecordListResult:
+    """List one page of ATProto records for a DID/handle and collection from its Knot or PDS."""
+    arguments = ["record", "list", "--public-only", f"--limit={limit}"]
+    if cursor is not None:
+        arguments.append(f"--cursor={cursor}")
+    arguments.extend(["--", did, collection])
+    return await runner.run_json(arguments, RecordListResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def record_history(
+    uri: Annotated[str, Field(min_length=1, pattern=r"^at://")],
+    include_values: bool = False,
+) -> RecordHistoryResult:
+    """List Knot revision history for a record and verify each editor's PDS attestation."""
+    arguments = ["record", "history", "--public-only"]
+    if include_values:
+        arguments.append("--values")
+    arguments.extend(["--", uri])
+    return await runner.run_json(arguments, RecordHistoryResult)
 
 
 type AbsolutePath = Annotated[

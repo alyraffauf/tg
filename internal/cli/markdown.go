@@ -49,6 +49,7 @@ func renderMarkdownValue(writer io.Writer, data any) error {
 		renderRepoMarkdownValue,
 		renderPipelineMarkdownValue,
 		renderActorMarkdownValue,
+		renderInspectMarkdownValue,
 	} {
 		handled, err := render(writer, data)
 		if handled {
@@ -1227,4 +1228,161 @@ func renderLatestCommitMarkdown(writer io.Writer, commit *app.LatestCommitResult
 		{"Time", escapeMarkdownInline(commit.Time)},
 		{"CID", markdownCode(commit.CID)},
 	})
+}
+
+//nolint:forbidigo // type-switched Markdown renderer for knot, identity, and record results
+func renderInspectMarkdownValue(writer io.Writer, data any) (bool, error) {
+	switch v := data.(type) {
+	case *app.KnotInfoResult:
+		return true, renderKnotInfoMarkdown(writer, v)
+	case *app.KnotMemberListResult:
+		return true, renderKnotMembersMarkdown(writer, v)
+	case *app.IdentityResult:
+		return true, renderIdentityMarkdown(writer, v)
+	case *app.RecordResult:
+		return true, renderRecordResultMarkdown(writer, v)
+	case *app.RecordListResult:
+		return true, renderRecordListMarkdown(writer, v)
+	case *app.RecordHistoryResult:
+		return true, renderRecordHistoryMarkdown(writer, v)
+	default:
+		return false, nil
+	}
+}
+
+func renderKnotInfoMarkdown(writer io.Writer, info *app.KnotInfoResult) error {
+	healthValue := "unhealthy"
+	if info.Healthy {
+		healthValue = fmt.Sprintf("ok (HTTP %d, %dms)", info.HealthStatus, info.HealthLatencyMs)
+	} else if info.HealthError != "" {
+		healthValue = "unhealthy (" + escapeMarkdownInline(info.HealthError) + ")"
+	}
+	fields := []detailField{{"Host", markdownCode(info.Host)}}
+	if info.DID != "" {
+		fields = append(fields, detailField{"DID", markdownCode(info.DID)})
+	}
+	if info.Version != "" {
+		fields = append(fields, detailField{"Version", escapeMarkdownInline(info.Version)})
+	}
+	if len(info.Capabilities) > 0 {
+		fields = append(fields, detailField{"Capabilities", strings.Join(info.Capabilities, ", ")})
+	}
+	fields = append(fields, detailField{"Health", healthValue})
+	return renderMarkdownFields(writer, "Knot", fields)
+}
+
+func renderKnotMembersMarkdown(writer io.Writer, result *app.KnotMemberListResult) error {
+	if len(result.Items) == 0 {
+		_, err := io.WriteString(writer, "No knot members.\n")
+		return err
+	}
+	rows := make([][]string, 0, len(result.Items))
+	for _, member := range result.Items {
+		handle := member.Handle
+		if handle == "" {
+			handle = "-"
+		}
+		rows = append(rows, []string{
+			escapeMarkdownTableProse(handle),
+			markdownCodeTableCell(member.DID),
+			escapeMarkdownTableProse(member.CreatedAt),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Handle", "DID", "Created"}, rows)
+}
+
+func renderIdentityMarkdown(writer io.Writer, ident *app.IdentityResult) error {
+	fields := []detailField{
+		{"DID", markdownCode(ident.DID)},
+		{"Kind", escapeMarkdownInline(ident.Kind)},
+	}
+	if ident.Handle != "" {
+		fields = append(fields, detailField{"Handle", escapeMarkdownInline(ident.Handle)})
+	}
+	if ident.PDS != "" {
+		fields = append(fields, detailField{"PDS", markdownCode(ident.PDS)})
+	}
+	if ident.Knot != "" {
+		fields = append(fields, detailField{"Knot", markdownCode(ident.Knot)})
+	}
+	if ident.Spindle != "" {
+		fields = append(fields, detailField{"Spindle", markdownCode(ident.Spindle)})
+	}
+	if err := renderMarkdownFields(writer, "Identity", fields); err != nil {
+		return err
+	}
+	if len(ident.Services) == 0 {
+		return nil
+	}
+	if _, err := io.WriteString(writer, "\n"); err != nil {
+		return err
+	}
+	rows := make([][]string, 0, len(ident.Services))
+	for _, svc := range ident.Services {
+		rows = append(rows, []string{
+			markdownCodeTableCell(svc.ID),
+			escapeMarkdownTableProse(svc.Type),
+			markdownCodeTableCell(svc.Endpoint),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Service", "Type", "Endpoint"}, rows)
+}
+
+func renderRecordResultMarkdown(writer io.Writer, record *app.RecordResult) error {
+	fields := []detailField{
+		{"URI", markdownCode(record.URI)},
+		{"Host", fmt.Sprintf("%s (%s)", markdownCode(record.Host), escapeMarkdownInline(record.HostKind))},
+	}
+	if record.CID != "" {
+		fields = append(fields, detailField{"CID", markdownCode(record.CID)})
+	}
+	if err := renderMarkdownFields(writer, "Record", fields); err != nil {
+		return err
+	}
+	if len(record.Value) > 0 {
+		_, err := io.WriteString(writer, "\n"+markdownCodeBlock("json", string(record.Value)))
+		return err
+	}
+	return nil
+}
+
+func renderRecordListMarkdown(writer io.Writer, list *app.RecordListResult) error {
+	if len(list.Items) == 0 {
+		_, err := io.WriteString(writer, "No records found.\n")
+		return err
+	}
+	rows := make([][]string, 0, len(list.Items))
+	for _, item := range list.Items {
+		rows = append(rows, []string{
+			markdownCodeTableCell(item.URI),
+			markdownCodeTableCell(item.CID),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"URI", "CID"}, rows)
+}
+
+func renderRecordHistoryMarkdown(writer io.Writer, history *app.RecordHistoryResult) error {
+	if len(history.Versions) == 0 {
+		_, err := io.WriteString(writer, "No recorded versions.\n")
+		return err
+	}
+	rows := make([][]string, 0, len(history.Versions))
+	for _, v := range history.Versions {
+		status := "unattested"
+		if v.Attested {
+			status = "attested"
+		}
+		cidVal := v.CID
+		if v.Deleted {
+			cidVal = "(deleted)"
+		}
+		rows = append(rows, []string{
+			markdownCodeTableCell(v.ChangeID),
+			markdownCodeTableCell(v.Editor),
+			escapeMarkdownTableProse(v.CreatedAt),
+			markdownCodeTableCell(cidVal),
+			status,
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Change", "Editor", "Created", "CID", "Attestation"}, rows)
 }

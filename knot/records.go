@@ -20,10 +20,22 @@ const (
 	CapabilityRepoWriteTokens = "knot-repo-write-tokens" //nolint:gosec // knot capability identifier, not a credential
 )
 
+type ContactInfo struct {
+	Email string `json:"email,omitempty"`
+}
+
+type ServiceLinks struct {
+	PrivacyPolicy  string `json:"privacyPolicy,omitempty"`
+	TermsOfService string `json:"termsOfService,omitempty"`
+}
+
 type Description struct {
-	DID          string   `json:"did"`
-	Capabilities []string `json:"capabilities"`
-	Legacy       bool     `json:"-"`
+	DID          string        `json:"did"`
+	Version      string        `json:"version,omitempty"`
+	Capabilities []string      `json:"capabilities"`
+	Contact      *ContactInfo  `json:"contact,omitempty"`
+	Links        *ServiceLinks `json:"links,omitempty"`
+	Legacy       bool          `json:"-"`
 }
 
 // HasCapability reports whether a non-legacy knot advertises capability.
@@ -64,6 +76,11 @@ func (c *Client) GetRecord(ctx context.Context, repo, collection, rkey string) (
 	var out atproto.GetRecordOutput
 	err := c.Get(ctx, syntax.NSID("com.atproto.repo.getRecord"), map[string]any{"repo": repo, "collection": collection, "rkey": rkey}, &out)
 	return &out, err
+}
+
+// ListRecords lists one page of records from a repository hosted on this knot.
+func (c *Client) ListRecords(ctx context.Context, repo, collection string, opts atproto.ListRecordsOpts) (*atproto.ListRecordsOutput, error) {
+	return (&atproto.ATProto{Client: c.APIClient}).ListRecords(ctx, repo, collection, opts)
 }
 
 // UploadBlob uploads an attachment using the client's repository-scoped service token.

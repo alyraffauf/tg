@@ -310,6 +310,11 @@ func (f *testKnotFactory) NewPublic(host string) knotClient {
 	return f.client
 }
 
+func (f *testKnotFactory) NewPublicOnly(host string) knotClient {
+	f.hosts = append(f.hosts, host)
+	return f.client
+}
+
 type testKnot struct {
 	uploadCalls           int
 	uploadErr             error
@@ -342,6 +347,13 @@ type testKnot struct {
 	mintLinkCalls         int
 	latestCommit          *atproto.LatestCommit
 	latestCommitErr       error
+	health                *knot.Health
+	healthErr             error
+	members               []knot.Member
+	membersErr            error
+	listRecords           []atproto.RecordItem
+	listRecordsCursor     string
+	listRecordsErr        error
 }
 
 func (k *testKnot) GetLatestCommit(context.Context, string) (*atproto.LatestCommit, error) {
@@ -352,6 +364,35 @@ func (k *testKnot) GetLatestCommit(context.Context, string) (*atproto.LatestComm
 		return k.latestCommit, nil
 	}
 	return &atproto.LatestCommit{CID: testCID, Rev: "3m7k6x2abc222", Time: "2026-10-01T00:00:00Z"}, nil
+}
+
+func (k *testKnot) Health(context.Context) (*knot.Health, error) {
+	if k.healthErr != nil {
+		return nil, k.healthErr
+	}
+	if k.health != nil {
+		return k.health, nil
+	}
+	return &knot.Health{Status: 200, LatencyMs: 5}, nil
+}
+
+func (k *testKnot) ListMembers(context.Context, string) ([]knot.Member, error) {
+	if k.membersErr != nil {
+		return nil, k.membersErr
+	}
+	return k.members, nil
+}
+
+func (k *testKnot) ListRecords(context.Context, string, string, atproto.ListRecordsOpts) (*atproto.ListRecordsOutput, error) {
+	if k.listRecordsErr != nil {
+		return nil, k.listRecordsErr
+	}
+	var cur *string
+	if k.listRecordsCursor != "" {
+		c := k.listRecordsCursor
+		cur = &c
+	}
+	return &atproto.ListRecordsOutput{Records: k.listRecords, Cursor: cur}, nil
 }
 
 func (k *testKnot) RefreshLease(_ context.Context, repoDID string) ([]knot.SpaceLease, error) {

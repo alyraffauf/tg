@@ -630,3 +630,92 @@ class LatestCommitResult(TGOutput):
     cid: str
     rev: str
     time: str
+
+
+class KnotInfoResult(TGOutput):
+    host: str
+    did: str = ""
+    version: str = ""
+    capabilities: list[str] = Field(default_factory=list)
+    legacy: bool = False
+    contact_email: str = ""
+    privacy_policy: str = ""
+    terms_of_service: str = ""
+    healthy: bool = False
+    health_status: int = 0
+    health_latency_ms: int = 0
+    health_error: str = ""
+
+
+class KnotMember(TGOutput):
+    did: str
+    handle: str = ""
+    created_at: str = ""
+
+
+class KnotMemberListResult(TGOutput):
+    host: str
+    knot_did: str
+    items: list[KnotMember] = Field(default_factory=list)
+
+
+class IdentityService(TGOutput):
+    id: str
+    type: str
+    endpoint: str
+
+
+class IdentityResult(TGOutput):
+    did: str
+    kind: str
+    handle: str = ""
+    pds: str = ""
+    knot: str = ""
+    spindle: str = ""
+    services: list[IdentityService] = Field(default_factory=list)
+
+
+class RecordResult(TGOutput):
+    uri: str
+    cid: str = ""
+    host_kind: str
+    host: str
+    value: Annotated[
+        JsonValue,
+        WithJsonSchema({"description": "JSON value of the ATProto record"}),
+    ] = None
+
+
+class RecordListResult(TGOutput):
+    did: str
+    collection: str
+    host_kind: str
+    host: str
+    items: list[RecordResult] = Field(default_factory=list)
+    cursor: str = ""
+
+
+class RecordHistoryEntry(TGOutput):
+    change_id: str
+    editor: str
+    created_at: str
+    cid: str = ""
+    deleted: bool = False
+    value: Annotated[
+        JsonValue,
+        WithJsonSchema({"description": "Optional JSON value of this revision"}),
+    ] = None
+    attested: bool = False
+    attestation_uri: str = ""
+
+
+class RecordHistoryUnread(TGOutput):
+    editor: str
+    error: str
+
+
+class RecordHistoryResult(TGOutput):
+    uri: str
+    host: str
+    versions: list[RecordHistoryEntry] = Field(default_factory=list)
+    unread_editors: list[RecordHistoryUnread] = Field(default_factory=list)

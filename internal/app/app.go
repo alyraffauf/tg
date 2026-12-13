@@ -2,6 +2,7 @@
 package app
 
 import (
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -23,6 +24,7 @@ type Service struct {
 	watchDirectory       string
 	watchScope           string
 	fosterKnot           string
+	readVia              string
 	jetstreamURL         string
 	attestationDirectory string
 	appviewHost          string
@@ -158,4 +160,20 @@ func (s *Service) SetJetstream(raw string) error {
 	s.jetstreamURL = client.Endpoint
 	s.jetstream = client
 	return nil
+}
+
+// SetReadVia configures how repositories and tickets are read: "bobbin"
+// (default) or "knot" (resolve bare repository DIDs directly to their Knot).
+func (s *Service) SetReadVia(raw string) error {
+	mode := strings.ToLower(strings.TrimSpace(raw))
+	switch mode {
+	case "", "bobbin":
+		s.readVia = ""
+		return nil
+	case "knot":
+		s.readVia = "knot"
+		return nil
+	default:
+		return fmt.Errorf("invalid --via mode %q (expected \"bobbin\" or \"knot\")", raw)
+	}
 }

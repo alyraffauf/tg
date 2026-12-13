@@ -69,38 +69,12 @@ func (s *Service) listTickets(ctx context.Context, t Target, options ListOptions
 		}
 	}
 
-	var list *tangled.List
-	if options.usesSearch() {
-		searchOpts := tangled.TicketSearchOpts{
-			Query:    strings.TrimSpace(options.Query),
-			State:    listOptions.State,
-			Author:   listOptions.Author,
-			Labels:   options.Labels,
-			Since:    since,
-			Until:    until,
-			Order:    listOptions.Order,
-			Limit:    defaultListLimit,
-			MaxItems: listOptions.MaxItems,
-		}
-		if options.Sort == "relevance" {
-			searchOpts.Sort = "relevance"
-		}
-		list, err = s.appview.SearchTickets(ctx, repoDid, searchOpts, pull)
-	} else {
-		list, err = s.listAppviewTickets(ctx, repoDid, listOptions, pull)
-	}
+	list, err := s.fetchTicketList(ctx, t, repoDid, options, listOptions, since, until, pull)
 	if err != nil {
 		return nil, fmt.Errorf("list %s for %q: %w", ticketKindPlural(pull), t.Repo, err)
 	}
 	if len(options.Labels) == 0 {
-		catalog = newLabelCatalog(repoDid, nil)
-		for _, item := range list.Items {
-			ticket, err := decodeTicket(item.Value, pull)
-			if err == nil && len(appliedLabelKeys(ticket.TangledLabels)) > 0 {
-				catalog, warnings = s.loadDisplayLabelCatalog(ctx, repoDid)
-				break
-			}
-		}
+		catalog, warnings = s.loadFallbackDisplayLabelCatalog(ctx, repoDid, list.Items, pull)
 	}
 	warnings = append(warnings, recordWarnings(list.Warnings)...)
 
@@ -119,6 +93,57 @@ func (s *Service) listTickets(ctx context.Context, t Target, options ListOptions
 		StateCounts: stateCounts,
 		Warnings:    append(warnings, itemWarnings...),
 	}, nil
+}
+
+func (s *Service) fetchTicketList(
+	ctx context.Context,
+	t Target,
+	repoDid string,
+	options ListOptions,
+	listOptions tangled.ListOpts,
+	since, until string,
+	pull bool,
+) (*tangled.List, error) {
+	switch {
+	case s.readVia == "knot":
+		if options.usesSearch() {
+			return nil, errors.New("ticket search requires Bobbin (omit --via knot)")
+		}
+		return s.listTicketsDirectViaKnot(ctx, t, listOptions, pull)
+	case options.usesSearch():
+		searchOpts := tangled.TicketSearchOpts{
+			Query:    strings.TrimSpace(options.Query),
+			State:    listOptions.State,
+			Author:   listOptions.Author,
+			Labels:   options.Labels,
+			Since:    since,
+			Until:    until,
+			Order:    listOptions.Order,
+			Limit:    defaultListLimit,
+			MaxItems: listOptions.MaxItems,
+		}
+		if options.Sort == "relevance" {
+			searchOpts.Sort = "relevance"
+		}
+		return s.appview.SearchTickets(ctx, repoDid, searchOpts, pull)
+	default:
+		return s.listAppviewTickets(ctx, repoDid, listOptions, pull)
+	}
+}
+
+func (s *Service) loadFallbackDisplayLabelCatalog(
+	ctx context.Context,
+	repoDid string,
+	items []tangled.ListItem,
+	pull bool,
+) (labelCatalog, []RecordWarning) {
+	for _, item := range items {
+		ticket, err := decodeTicket(item.Value, pull)
+		if err == nil && len(appliedLabelKeys(ticket.TangledLabels)) > 0 {
+			return s.loadDisplayLabelCatalog(ctx, repoDid)
+		}
+	}
+	return newLabelCatalog(repoDid, nil), nil
 }
 
 func (s *Service) listAppviewTickets(ctx context.Context, repoDid string, listOptions tangled.ListOpts, pull bool) (*tangled.List, error) {

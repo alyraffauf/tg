@@ -94,6 +94,9 @@ type knotClient interface {
 	GetImportStatus(context.Context, string) (*knot.ImportStatus, error)
 	Procedure(context.Context, string, any, any) error
 	GetRecord(context.Context, string, string, string) (*atproto.GetRecordOutput, error)
+	ListRecords(context.Context, string, string, atproto.ListRecordsOpts) (*atproto.ListRecordsOutput, error)
+	Health(context.Context) (*knot.Health, error)
+	ListMembers(context.Context, string) ([]knot.Member, error)
 	CreateRepo(context.Context, knot.CreateRepoInput) (string, error)
 	DeleteRepo(context.Context, knot.DeleteRepoInput) error
 	SetDefaultBranch(context.Context, knot.SetDefaultBranchInput) error
@@ -106,6 +109,7 @@ type knotClient interface {
 type knotClientFactory interface {
 	New(string, string) knotClient
 	NewPublic(string) knotClient
+	NewPublicOnly(string) knotClient
 }
 
 type pipelineClient interface {
@@ -219,6 +223,14 @@ func (f productionKnotFactory) New(host, token string) knotClient {
 
 func (f productionKnotFactory) NewPublic(host string) knotClient {
 	return knot.NewPublicWithClient(host, f.httpClient)
+}
+
+func (f productionKnotFactory) NewPublicOnly(host string) knotClient {
+	timeout := DefaultRequestTimeout
+	if f.httpClient != nil && f.httpClient.Timeout > 0 {
+		timeout = f.httpClient.Timeout
+	}
+	return knot.NewPublicWithClient(host, atproto.NewPublicHTTPClient(timeout))
 }
 
 func isNotAuthenticated(err error) bool {

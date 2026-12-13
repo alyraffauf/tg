@@ -192,6 +192,9 @@ func (s *Service) targetFromRepoDIDRecord(ctx context.Context, did, host string,
 }
 
 func (s *Service) resolveRepo(ctx context.Context, t Target) (*tangled.Repo, error) {
+	if s.readVia == "knot" {
+		return s.resolveRepoDirectViaKnot(ctx, t)
+	}
 	repo, err := s.fetchAppviewRepo(ctx, t)
 	if err != nil {
 		return nil, err

@@ -30,6 +30,9 @@ func (s *Service) readTicket(ctx context.Context, repo *tangled.Repo, rkey strin
 		return nil, tangled.Ticket{}, err
 	}
 	uri := "at://" + stringValue(repo.Value.RepoDid) + "/" + tangled.IssueCollection + "/" + rkey
+	if s.readVia == "knot" {
+		return s.readTicketDirectViaKnot(ctx, repo, uri, rkey, pull)
+	}
 	item, err := s.appview.GetTicket(ctx, uri)
 	if err != nil {
 		return nil, tangled.Ticket{}, err

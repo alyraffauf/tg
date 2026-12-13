@@ -72,7 +72,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 
 	stringsCmd := newStringCommand(service)
 	stringsCmd.AddCommand(newStringCreateCommand(service), newStringListCommand(service), newStringViewCommand(service), newStringDeleteCommand(service))
-	rootCmd.AddCommand(stringsCmd, newActorCommand(service), newBrowseCommand(service), newCompletionCommand(service), newManCommand(service))
+	rootCmd.AddCommand(stringsCmd, newActorCommand(service), newKnotCommand(service), newIdentityCommand(service), newRecordCommand(service), newBrowseCommand(service), newCompletionCommand(service), newManCommand(service))
 	return rootCmd
 }
 
@@ -107,6 +107,10 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		return err
 	}
 	if err = service.SetJetstream(settings.Jetstream); err != nil {
+		renderError(errorOutput, err)
+		return err
+	}
+	if err = service.SetReadVia(settings.Via); err != nil {
 		renderError(errorOutput, err)
 		return err
 	}
@@ -161,6 +165,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	appview, _ := flags.GetString("appview")
 	account, _ := flags.GetString("account")
 	foster, _ := flags.GetString("foster-knot")
+	via, _ := flags.GetString("via")
 	jetstream, _ := flags.GetString("jetstream")
 	requestTimeout, _ := flags.GetDuration("request-timeout")
 	jsonOutput, _ := flags.GetBool("json")
@@ -170,6 +175,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		Appview: appview, AppviewSet: flags.Changed("appview"),
 		Account: account, AccountSet: flags.Changed("account"),
 		FosterKnot: foster, FosterKnotSet: flags.Changed("foster-knot"),
+		Via: via, ViaSet: flags.Changed("via"),
 		Jetstream: jetstream, JetstreamSet: flags.Changed("jetstream"),
 		RequestTimeout: requestTimeout, RequestTimeoutSet: flags.Changed("request-timeout"),
 		StructuredOutput: jsonOutput || markdownOutput,
@@ -181,6 +187,7 @@ func configureRoot(rootCmd *cobra.Command) {
 	rootCmd.PersistentFlags().Bool("json", false, "Print JSON output")
 	rootCmd.PersistentFlags().Bool("markdown", false, "Print raw Markdown output (for data commands)")
 	rootCmd.PersistentFlags().String("foster-knot", "", "Foster knot origin for legacy social history reads")
+	rootCmd.PersistentFlags().String("via", "bobbin", "Repository read source: bobbin (default) or knot (direct repo DID reads without Bobbin)")
 	rootCmd.PersistentFlags().String("jetstream", app.DefaultJetstream, "Jetstream WebSocket URL for live public PR watch (empty to poll)")
 	rootCmd.PersistentFlags().String("appview", defaultAppview, "Appview URL")
 	rootCmd.PersistentFlags().String("account", "", "Account handle or DID")

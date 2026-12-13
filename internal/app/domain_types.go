@@ -647,3 +647,96 @@ type LatestCommitResult struct {
 	Rev      string `json:"rev"`
 	Time     string `json:"time"`
 }
+
+// KnotInfoResult is returned by KnotInfo.
+type KnotInfoResult struct {
+	Host            string   `json:"host"`
+	DID             string   `json:"did,omitempty"`
+	Version         string   `json:"version,omitempty"`
+	Capabilities    []string `json:"capabilities"`
+	Legacy          bool     `json:"legacy,omitempty"`
+	ContactEmail    string   `json:"contactEmail,omitempty"`
+	PrivacyPolicy   string   `json:"privacyPolicy,omitempty"`
+	TermsOfService  string   `json:"termsOfService,omitempty"`
+	Healthy         bool     `json:"healthy"`
+	HealthStatus    int      `json:"healthStatus,omitempty"`
+	HealthLatencyMs int64    `json:"healthLatencyMs,omitempty"`
+	HealthError     string   `json:"healthError,omitempty"`
+}
+
+// KnotMember is one member entry on a Knot.
+type KnotMember struct {
+	DID       string `json:"did"`
+	Handle    string `json:"handle,omitempty"`
+	CreatedAt string `json:"createdAt,omitempty"`
+}
+
+// KnotMemberListResult is returned by KnotMembers.
+type KnotMemberListResult struct {
+	Host    string       `json:"host"`
+	KnotDID string       `json:"knotDid"`
+	Items   []KnotMember `json:"items"`
+}
+
+// IdentityService describes one service endpoint in a DID document.
+type IdentityService struct {
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Endpoint string `json:"endpoint"`
+}
+
+// IdentityResult is returned by InspectIdentity.
+type IdentityResult struct {
+	DID      string            `json:"did"`
+	Kind     string            `json:"kind"`
+	Handle   string            `json:"handle,omitempty"`
+	PDS      string            `json:"pds,omitempty"`
+	Knot     string            `json:"knot,omitempty"`
+	Spindle  string            `json:"spindle,omitempty"`
+	Services []IdentityService `json:"services"`
+}
+
+// RecordResult is returned by GetRecord and as items of ListRecords.
+type RecordResult struct {
+	URI      string          `json:"uri"`
+	CID      string          `json:"cid,omitempty"`
+	HostKind string          `json:"hostKind"`
+	Host     string          `json:"host"`
+	Value    json.RawMessage `json:"value"`
+}
+
+// RecordListResult is returned by ListRecords.
+type RecordListResult struct {
+	DID        string         `json:"did"`
+	Collection string         `json:"collection"`
+	HostKind   string         `json:"hostKind"`
+	Host       string         `json:"host"`
+	Items      []RecordResult `json:"items"`
+	Cursor     string         `json:"cursor,omitempty"`
+}
+
+// RecordHistoryEntry pairs one Knot record version with optional value and PDS attestation.
+type RecordHistoryEntry struct {
+	ChangeID       string          `json:"changeId"`
+	Editor         string          `json:"editor"`
+	CreatedAt      string          `json:"createdAt"`
+	CID            string          `json:"cid,omitempty"`
+	Deleted        bool            `json:"deleted,omitempty"`
+	Value          json.RawMessage `json:"value,omitempty"`
+	Attested       bool            `json:"attested"`
+	AttestationURI string          `json:"attestationUri,omitempty"`
+}
+
+// RecordHistoryUnread reports an editor whose PDS could not be checked for attestations.
+type RecordHistoryUnread struct {
+	Editor string `json:"editor"`
+	Error  string `json:"error"`
+}
+
+// RecordHistoryResult is returned by RecordHistory.
+type RecordHistoryResult struct {
+	URI           string                `json:"uri"`
+	Host          string                `json:"host"`
+	Versions      []RecordHistoryEntry  `json:"versions"`
+	UnreadEditors []RecordHistoryUnread `json:"unreadEditors,omitempty"`
+}

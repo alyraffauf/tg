@@ -1,0 +1,188 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strings"
+
+	"github.com/alyraffauf/tg/knot"
+)
+
+// KnotProbeOptions configures destination policy for direct Knot inspection.
+type KnotProbeOptions struct {
+	// PublicOnly restricts probes to public HTTPS endpoints without following
+	// redirects, unless approved in TG_KNOT_ALLOW_PRIVATE.
+	PublicOnly bool
+}
+
+// KnotInfo describes a Knot server and probes its health endpoint.
+func (s *Service) KnotInfo(ctx context.Context, hostOrDID string, opts ...KnotProbeOptions) (*KnotInfoResult, error) {
+	var options KnotProbeOptions
+	if len(opts) > 0 {
+		options = opts[0]
+	}
+	host, err := s.resolveKnotProbeHost(ctx, hostOrDID)
+	if err != nil {
+		return nil, err
+	}
+	client := s.knotProbeClient(host, options.PublicOnly)
+	description, descErr := client.DescribeKnot(ctx)
+	health, healthErr := client.Health(ctx)
+	if descErr != nil && healthErr != nil {
+		return nil, fmt.Errorf("inspect knot %q: %w", host, descErr)
+	}
+	result := &KnotInfoResult{
+		Host:         host,
+		Capabilities: []string{},
+	}
+	if description != nil {
+		result.DID = description.DID
+		result.Version = description.Version
+		result.Legacy = description.Legacy
+		if len(description.Capabilities) > 0 {
+			result.Capabilities = description.Capabilities
+		}
+		if description.Contact != nil {
+			result.ContactEmail = description.Contact.Email
+		}
+		if description.Links != nil {
+			result.PrivacyPolicy = description.Links.PrivacyPolicy
+			result.TermsOfService = description.Links.TermsOfService
+		}
+	}
+	if health != nil {
+		result.Healthy = true
+		result.HealthStatus = health.Status
+		result.HealthLatencyMs = health.LatencyMs
+	} else if healthErr != nil {
+		result.HealthError = healthErr.Error()
+	}
+	return result, nil
+}
+
+// KnotMembers lists org.tangled.knot.member records from a Knot's did:web repo.
+func (s *Service) KnotMembers(ctx context.Context, hostOrDID string, opts ...KnotProbeOptions) (*KnotMemberListResult, error) {
+	var options KnotProbeOptions
+	if len(opts) > 0 {
+		options = opts[0]
+	}
+	host, err := s.resolveKnotProbeHost(ctx, hostOrDID)
+	if err != nil {
+		return nil, err
+	}
+	knotDID, err := knot.DIDForHost(host)
+	if err != nil {
+		return nil, err
+	}
+	client := s.knotProbeClient(host, options.PublicOnly)
+	raw, err := client.ListMembers(ctx, knotDID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]KnotMember, 0, len(raw))
+	for _, member := range raw {
+		handle := ""
+		if resolved := s.ownerHandle(ctx, member.DID); resolved != member.DID {
+			handle = resolved
+		}
+		items = append(items, KnotMember{
+			DID:       member.DID,
+			Handle:    handle,
+			CreatedAt: member.CreatedAt,
+		})
+	}
+	return &KnotMemberListResult{
+		Host:    host,
+		KnotDID: knotDID,
+		Items:   items,
+	}, nil
+}
+
+func (s *Service) resolveKnotProbeHost(ctx context.Context, raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("knot hostname, URL, or DID is required")
+	}
+	if strings.HasPrefix(trimmed, "did:") {
+		ident, err := s.resolver.ResolveDID(ctx, trimmed)
+		if err != nil {
+			return "", fmt.Errorf("resolve knot DID: %w", err)
+		}
+		service := ident.Services["tangled_knot"]
+		if service.Type != "TangledKnot" || service.URL == "" {
+			return "", errors.New("DID has no TangledKnot service")
+		}
+		endpoint, err := parseKnotServiceEndpoint(service.URL)
+		if err != nil {
+			return "", err
+		}
+		return endpoint.Authority, nil
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "http://") {
+		return "", fmt.Errorf("knot endpoint must use https, got %q", trimmed)
+	}
+	if strings.Contains(trimmed, "://") {
+		endpoint, err := parseKnotServiceEndpoint(trimmed)
+		if err != nil {
+			return "", err
+		}
+		return endpoint.Authority, nil
+	}
+	return parseKnotHostname(trimmed)
+}
+
+func (s *Service) knotProbeClient(host string, publicOnly bool) knotClient {
+	if publicOnly && !isApprovedPrivateEndpoint(host, os.Getenv("TG_KNOT_ALLOW_PRIVATE")) {
+		return s.knot.NewPublicOnly(host)
+	}
+	return s.knot.NewPublic(host)
+}
+
+func isApprovedPrivateEndpoint(host, allowlist string) bool {
+	if strings.TrimSpace(allowlist) == "" {
+		return false
+	}
+	targetScheme, targetHost, ok := normalizeOriginPair(host)
+	if !ok {
+		return false
+	}
+	for entry := range strings.SplitSeq(allowlist, ",") {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		hasScheme := strings.Contains(trimmed, "://")
+		entryScheme, entryHost, entryOK := normalizeOriginPair(trimmed)
+		if !entryOK {
+			continue
+		}
+		if hasScheme {
+			if targetScheme == entryScheme && targetHost == entryHost {
+				return true
+			}
+			continue
+		}
+		if targetHost == entryHost {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeOriginPair(raw string) (scheme, host string, ok bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", false
+	}
+	if !strings.Contains(trimmed, "://") {
+		trimmed = "https://" + trimmed
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return "", "", false
+	}
+	return strings.ToLower(u.Scheme), strings.ToLower(u.Host), true
+}
