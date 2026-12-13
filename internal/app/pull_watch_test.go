@@ -709,3 +709,19 @@ func TestWatchStagingRecoveryDoesNotRemoveActiveSave(t *testing.T) {
 		t.Fatal("staging file left after recovery")
 	}
 }
+
+func TestObservePullPipelinesIgnoresParentBatchExpiration(t *testing.T) {
+	service, _, _, _ := newWatchFixture(t)
+	repoDID := "did:plc:repo"
+	spindleDID := "did:web:spindle.example"
+	repo := &tangled.Repo{Value: tangled.RepoMetadata{RepoDid: &repoDID, Spindle: &spindleDID}}
+	service.spindle = testSpindleFactory{client: &testPipelineClient{err: context.DeadlineExceeded}}
+	session := &watchSession{ID: "session", PR: ticketList(true).Items[0].URI, Pipelines: map[string]Pipeline{}, Errors: map[string]string{}, Coverage: map[string]string{"spindle": "observed_transitions"}}
+
+	expiredParent, cancel := context.WithCancel(context.Background())
+	cancel()
+	service.observePullPipelinesWithParent(expiredParent, expiredParent, migrationTarget(), repo, session)
+	if len(session.Events) != 0 || len(session.Errors) != 0 || session.Coverage["spindle"] != "observed_transitions" {
+		t.Fatalf("expired batch parent degraded spindle: events=%+v errors=%+v coverage=%+v", session.Events, session.Errors, session.Coverage)
+	}
+}

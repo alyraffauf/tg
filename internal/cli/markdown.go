@@ -1327,7 +1327,14 @@ func renderKnotMembersMarkdown(writer io.Writer, result *app.KnotMemberListResul
 			escapeMarkdownTableProse(member.CreatedAt),
 		})
 	}
-	return renderMarkdownRawTable(writer, []string{"Handle", "DID", "Created"}, rows)
+	if err := renderMarkdownRawTable(writer, []string{"Handle", "DID", "Created"}, rows); err != nil {
+		return err
+	}
+	if result.Cursor != "" {
+		_, err := fmt.Fprintf(writer, "\nNext cursor: %s\n", markdownCode(result.Cursor))
+		return err
+	}
+	return nil
 }
 
 func renderIdentityMarkdown(writer io.Writer, ident *app.IdentityResult) error {

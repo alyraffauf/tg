@@ -720,11 +720,15 @@ async def knot_info(
 @mcp.tool(annotations=READ_ONLY)
 async def knot_members(
     knot: Annotated[str, Field(min_length=1)],
+    limit: Annotated[int, Field(ge=1, le=100)] = 50,
+    cursor: Annotated[str, Field(min_length=1)] | None = None,
 ) -> KnotMemberListResult:
-    """List org.tangled.knot.member entries from a Knot server's did:web repository."""
-    return await runner.run_json(
-        ["knot", "members", "--public-only", "--", knot], KnotMemberListResult
-    )
+    """List one page of org.tangled.knot.member entries from a Knot server's did:web repository."""
+    arguments = ["knot", "members", "--public-only", f"--limit={limit}"]
+    if cursor is not None:
+        arguments.append(f"--cursor={cursor}")
+    arguments.extend(["--", knot])
+    return await runner.run_json(arguments, KnotMemberListResult)
 
 
 @mcp.tool(annotations=READ_ONLY)

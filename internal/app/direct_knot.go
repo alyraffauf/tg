@@ -113,11 +113,19 @@ func (s *Service) readTicketDirectViaKnot(ctx context.Context, repo *tangled.Rep
 	if found.CID != nil {
 		cidStr = found.CID.String()
 	}
+	author := extractKnotEditor(raw)
+	if verReader, verReaderErr := s.knotReaderForHost(ctx, repo.Value.Knot, repoDID, repo.IsPrivate(), "org.tangled.repo.listRecordVersions"); verReaderErr == nil {
+		if versions, verErr := collectAllRecordVersions(ctx, verReader, found.URI); verErr == nil && len(versions) > 0 {
+			if creator := versions[len(versions)-1].Editor; creator != "" {
+				author = creator
+			}
+		}
+	}
 	item := &tangled.ListItem{
 		URI:    found.URI,
 		CID:    cidStr,
 		Value:  raw,
-		Author: extractKnotEditor(raw),
+		Author: author,
 		State:  ticket.State,
 	}
 	return item, ticket, nil
@@ -273,6 +281,10 @@ func (s *Service) listKnotPatches(ctx context.Context, repo *tangled.Repo, ticke
 }
 
 func appendMatchingKnotPatches(patches []tangled.Patch, records []atproto.RecordItem, ticketURI string) []tangled.Patch {
+	ticketRKey := ticketURI
+	if _, after, ok := strings.CutLast(ticketURI, "/"); ok {
+		ticketRKey = after
+	}
 	for _, rec := range records {
 		rawVal, err := json.Marshal(rec.Value)
 		if err != nil {
@@ -284,7 +296,7 @@ func appendMatchingKnotPatches(patches []tangled.Patch, records []atproto.Record
 		if err := json.Unmarshal(rawVal, &patch.Value); err != nil {
 			continue
 		}
-		if patch.Value.Ticket != ticketURI {
+		if patch.Value.Ticket != ticketURI && patch.Value.Ticket != ticketRKey {
 			continue
 		}
 		patches = append(patches, patch)

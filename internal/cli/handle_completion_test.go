@@ -103,6 +103,9 @@ func TestHandleCompletionsRegisteredOnCommands(t *testing.T) {
 		{"actor", "activity"},
 		{"actor", "latest-commit"},
 		{"auth", "login"},
+		{"auth", "act-as"},
+		{"identity"},
+		{"record", "list"},
 		{"repo", "list"},
 		{"ssh-key", "list"},
 		{"string", "list"},
@@ -116,14 +119,62 @@ func TestHandleCompletionsRegisteredOnCommands(t *testing.T) {
 			t.Fatalf("%v missing ValidArgsFunction", path)
 		}
 	}
-	for _, path := range [][]string{{"issue", "list"}, {"pr", "list"}} {
-		cmd, _, err := root.Find(path)
+	for _, tc := range []struct {
+		path []string
+		flag string
+	}{
+		{[]string{"issue", "list"}, "author"},
+		{[]string{"pr", "list"}, "author"},
+		{[]string{"stream"}, "actor"},
+	} {
+		cmd, _, err := root.Find(tc.path)
 		if err != nil {
-			t.Fatalf("Find(%v) error = %v", path, err)
+			t.Fatalf("Find(%v) error = %v", tc.path, err)
 		}
-		if _, ok := cmd.GetFlagCompletionFunc("author"); !ok {
-			t.Fatalf("%v missing --author flag completion", path)
+		if _, ok := cmd.GetFlagCompletionFunc(tc.flag); !ok {
+			t.Fatalf("%v missing --%s flag completion", tc.path, tc.flag)
 		}
+	}
+	if _, ok := root.GetFlagCompletionFunc("act-as"); !ok {
+		t.Fatal("root missing --act-as flag completion")
+	}
+}
+
+func TestPositiveNumericFlagsRejectedOnZeroAndNegative(t *testing.T) {
+	for _, args := range [][]string{
+		{"actor", "activity", "alice.test", "--months", "0"},
+		{"actor", "activity", "alice.test", "--months", "-1"},
+		{"actor", "search", "ali", "--limit", "0"},
+		{"actor", "search", "ali", "--limit", "-5"},
+		{"record", "list", "alice.test", "org.tangled.repo.declaration", "--limit", "0"},
+		{"repo", "commits", "alice.test/tg", "--limit", "0"},
+		{"repo", "commits", "alice.test/tg", "--limit", "-1"},
+		{"repo", "branches", "alice.test/tg", "--limit", "0"},
+		{"knot", "members", "knot1.example", "--limit", "0"},
+		{"knot", "members", "knot1.example", "--limit", "101"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if err := ExecuteWith(args, strings.NewReader(""), &stdout, &stderr); err == nil {
+			t.Fatalf("ExecuteWith(%v) succeeded, want validation error", args)
+		}
+	}
+}
+
+func TestRenderGitCommitsOmitsChangeColumnWhenAbsent(t *testing.T) {
+	var withoutChange bytes.Buffer
+	renderGitCommits(&withoutChange, &app.GitCommitListResult{
+		Commits: []app.GitCommit{{OID: "abcdef1234567890", Subject: "init", Author: app.GitSignature{Name: "Alice", When: "2026-10-01T00:00:00Z"}}},
+	})
+	if strings.Contains(withoutChange.String(), "CHANGE") {
+		t.Fatalf("unexpected CHANGE column when no ChangeID present:\n%s", withoutChange.String())
+	}
+
+	var withChange bytes.Buffer
+	renderGitCommits(&withChange, &app.GitCommitListResult{
+		Commits: []app.GitCommit{{OID: "abcdef1234567890", ChangeID: "kxyz1234", Subject: "init", Author: app.GitSignature{Name: "Alice", When: "2026-10-01T00:00:00Z"}}},
+	})
+	if !strings.Contains(withChange.String(), "CHANGE") || !strings.Contains(withChange.String(), "kxyz1234") {
+		t.Fatalf("expected CHANGE column when ChangeID present:\n%s", withChange.String())
 	}
 }
 

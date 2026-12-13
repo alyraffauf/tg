@@ -689,6 +689,7 @@ type KnotMemberListResult struct {
 	Host    string       `json:"host"`
 	KnotDID string       `json:"knotDid"`
 	Items   []KnotMember `json:"items"`
+	Cursor  string       `json:"cursor,omitempty"`
 }
 
 // IdentityService describes one service endpoint in a DID document.

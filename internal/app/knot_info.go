@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/alyraffauf/tg/knot"
 )
@@ -16,6 +17,10 @@ type KnotProbeOptions struct {
 	// PublicOnly restricts probes to public HTTPS endpoints without following
 	// redirects, unless approved in TG_KNOT_ALLOW_PRIVATE.
 	PublicOnly bool
+	// Limit bounds the number of members returned per page for KnotMembers (1-100).
+	Limit int
+	// Cursor resumes pagination for KnotMembers.
+	Cursor string
 }
 
 // KnotInfo describes a Knot server and probes its health endpoint.
@@ -64,11 +69,18 @@ func (s *Service) KnotInfo(ctx context.Context, hostOrDID string, opts ...KnotPr
 	return result, nil
 }
 
-// KnotMembers lists org.tangled.knot.member records from a Knot's did:web repo.
+// KnotMembers lists one page of org.tangled.knot.member records from a Knot's did:web repo.
 func (s *Service) KnotMembers(ctx context.Context, hostOrDID string, opts ...KnotProbeOptions) (*KnotMemberListResult, error) {
 	var options KnotProbeOptions
 	if len(opts) > 0 {
 		options = opts[0]
+	}
+	limit := options.Limit
+	if limit == 0 {
+		limit = 50
+	}
+	if limit < 1 || limit > 100 {
+		return nil, errors.New("knot members limit must be between 1 and 100")
 	}
 	resolver := s.resolverForProbe(options.PublicOnly)
 	host, err := resolveKnotProbeHost(ctx, resolver, hostOrDID)
@@ -80,26 +92,38 @@ func (s *Service) KnotMembers(ctx context.Context, hostOrDID string, opts ...Kno
 		return nil, err
 	}
 	client := s.knotProbeClient(host, options.PublicOnly)
-	raw, err := client.ListMembers(ctx, knotDID)
+	page, err := client.ListMembers(ctx, knotDID, limit, options.Cursor)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]KnotMember, 0, len(raw))
-	for _, member := range raw {
-		handle := ""
-		if resolved := resolveHandleForDID(ctx, resolver, member.DID); resolved != "" {
-			handle = resolved
-		}
-		items = append(items, KnotMember{
+	items := make([]KnotMember, len(page.Members))
+	const maxResolveWorkers = 8
+	sem := make(chan struct{}, maxResolveWorkers)
+	var wg sync.WaitGroup
+	for i, member := range page.Members {
+		items[i] = KnotMember{
 			DID:       member.DID,
-			Handle:    handle,
 			CreatedAt: member.CreatedAt,
-		})
+		}
+		if resolver == nil || member.DID == "" {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, did string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if resolved := resolveHandleForDID(ctx, resolver, did); resolved != "" {
+				items[idx].Handle = resolved
+			}
+		}(i, member.DID)
 	}
+	wg.Wait()
 	return &KnotMemberListResult{
 		Host:    host,
 		KnotDID: knotDID,
 		Items:   items,
+		Cursor:  page.Cursor,
 	}, nil
 }
 

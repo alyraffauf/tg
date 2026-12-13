@@ -21,7 +21,7 @@ func (s *Service) ViewRepo(ctx context.Context, t Target) (*RepoItem, error) {
 	repoDID := stringValue(tangledRepo.Value.RepoDid)
 	labels := []Label{}
 	var warnings []string
-	if repoDID != "" {
+	if repoDID != "" && s.readVia != "knot" {
 		catalog, catalogWarnings := s.loadDisplayLabelCatalog(ctx, repoDID)
 		labels = catalog.definitionLabels()
 		for _, warning := range catalogWarnings {
@@ -77,6 +77,9 @@ var readmeNames = []string{
 }
 
 func (s *Service) RepoReadme(ctx context.Context, t Target) (string, error) {
+	if s.readVia == "knot" {
+		return "", nil
+	}
 	repo, err := s.resolveRepo(ctx, t)
 	if err != nil {
 		return "", err

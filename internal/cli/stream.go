@@ -70,6 +70,7 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 
 	command.Flags().StringVarP(&repoFlag, "repo", "R", "", "Filter events for a repository (handle/repo or did:plc:...)")
 	command.Flags().StringArrayVar(&actors, "actor", nil, "Filter events by account handle or DID (repeatable)")
+	_ = command.RegisterFlagCompletionFunc("actor", completeHandleFlag(service))
 	command.Flags().StringArrayVar(&collections, "collection", nil, "Filter by NSID or prefix.* collection pattern (repeatable)")
 	command.Flags().StringVar(&issueRKey, "issue", "", "Scope stream to activity on a single issue rkey")
 	command.Flags().StringVar(&pullRKey, "pr", "", "Scope stream to activity on a single pull request rkey")

@@ -377,11 +377,18 @@ func TestDirectKnotModePullViewMergedFilterAndConsistentOrder(t *testing.T) {
 	}
 	patchRec := map[string]any{
 		"$type":     tangled.PatchCollection,
-		"ticket":    pr1URI,
+		"ticket":    "1",
 		"base":      map[string]any{"oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 		"head":      map[string]any{"oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 		"source":    map[string]any{"branch": "feat/direct"},
 		"createdAt": "2026-10-01T01:00:00Z",
+	}
+	collabRec := map[string]any{
+		"$type":         tangled.CollaboratorCollection,
+		"subject":       "did:plc:collabcollabcollabcollabco",
+		"addedBy":       ownerDID,
+		"createdAt":     "2026-10-02T00:00:00Z",
+		"x-tngl-editor": ownerDID,
 	}
 
 	k := &testKnot{
@@ -407,6 +414,9 @@ func TestDirectKnotModePullViewMergedFilterAndConsistentOrder(t *testing.T) {
 			tangled.PatchCollection: {
 				{URI: "at://" + repoDID + "/" + tangled.PatchCollection + "/p1", CID: testCID, Value: patchRec},
 			},
+			tangled.CollaboratorCollection: {
+				{URI: "at://" + repoDID + "/" + tangled.CollaboratorCollection + "/did:plc:collabcollabcollabcollabco", CID: testCID, Value: collabRec},
+			},
 		},
 	}
 
@@ -429,6 +439,24 @@ func TestDirectKnotModePullViewMergedFilterAndConsistentOrder(t *testing.T) {
 	}
 
 	target := Target{RepoDID: repoDID}
+	repoItem, err := service.ViewRepo(context.Background(), target)
+	if err != nil {
+		t.Fatalf("ViewRepo(via=knot) error = %v", err)
+	}
+	if len(repoItem.Warnings) != 0 {
+		t.Fatalf("ViewRepo(via=knot) unexpectedly hit Bobbin: warnings=%v", repoItem.Warnings)
+	}
+	if readme, readmeErr := service.RepoReadme(context.Background(), target); readmeErr != nil || readme != "" {
+		t.Fatalf("RepoReadme(via=knot) = (%q, %v), want empty/nil", readme, readmeErr)
+	}
+	collabs, err := service.ListCollaborators(context.Background(), target)
+	if err != nil {
+		t.Fatalf("ListCollaborators(via=knot) error = %v", err)
+	}
+	if len(collabs.Items) != 1 || collabs.Items[0].Subject.DID != "did:plc:collabcollabcollabcollabco" {
+		t.Fatalf("ListCollaborators(via=knot) = %+v", collabs)
+	}
+
 	pr, err := service.ViewPull(context.Background(), target, "1")
 	if err != nil {
 		t.Fatalf("ViewPull(via=knot) error = %v", err)
@@ -459,5 +487,72 @@ func TestDirectKnotModePullViewMergedFilterAndConsistentOrder(t *testing.T) {
 	}
 	if len(ascAll.Items) != 2 || len(ascOne.Items) != 1 || ascAll.Items[0].Title != "Merged PR" || ascOne.Items[0].Title != ascAll.Items[0].Title {
 		t.Fatalf("ascAll=%+v ascOne=%+v", ascAll.Items, ascOne.Items)
+	}
+}
+
+func TestDirectKnotTicketRecoversOriginalCreatorFromVersions(t *testing.T) {
+	const repoDID = "did:plc:g5uweck3xar3m745g43giuhr"
+	const creatorDID = "did:plc:creatorcreatorcreatorcreat"
+	const closerDID = "did:plc:ewvi7nxzyoun6zhxrhs64oiz"
+	issueURI := "at://" + repoDID + "/" + tangled.IssueCollection + "/7"
+
+	history := &watchHistory{
+		knotClient: &testKnot{
+			records: map[string]*atproto.GetRecordOutput{
+				tangled.RepoCollection + "/self": {
+					URI: "at://" + repoDID + "/" + tangled.RepoCollection + "/self",
+					Value: map[string]any{
+						"$type":       tangled.RepoCollection,
+						"declaration": map[string]any{"owner": closerDID, "name": "tg"},
+						"createdAt":   "2026-10-01T00:00:00Z",
+					},
+				},
+				tangled.IssueCollection + "/7": {
+					URI: issueURI,
+					Value: map[string]any{
+						"$type":         tangled.IssueCollection,
+						"title":         map[string]any{"text": "Closed issue"},
+						"body":          map[string]any{"text": "Body"},
+						"state":         "closed",
+						"createdAt":     "2026-10-01T00:00:00Z",
+						"x-tngl-editor": closerDID,
+					},
+				},
+			},
+		},
+		pages: map[string]*knot.RecordVersions{
+			issueURI: {
+				URI: issueURI,
+				Versions: []knot.RecordVersion{
+					{ChangeID: "chg-2", Editor: closerDID, CreatedAt: "2026-10-02T00:00:00Z"},
+					{ChangeID: "chg-1", Editor: creatorDID, CreatedAt: "2026-10-01T00:00:00Z"},
+				},
+			},
+		},
+	}
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	service.knot = &testKnotFactory{client: history}
+	service.resolver = stubIdentityResolver{
+		byDID: map[string]*identity.Identity{
+			repoDID: {
+				DID: syntax.DID(repoDID),
+				Services: map[string]identity.ServiceEndpoint{
+					"atproto_pds":  {Type: "AtprotoPersonalDataServer", URL: "https://knot.example"},
+					"tangled_knot": {Type: "TangledKnot", URL: "https://knot.example"},
+				},
+			},
+			creatorDID: {DID: syntax.DID(creatorDID), Handle: syntax.Handle("creator.test")},
+			closerDID:  {DID: syntax.DID(closerDID), Handle: syntax.Handle("closer.test")},
+		},
+	}
+	if err := service.SetReadVia("knot"); err != nil {
+		t.Fatal(err)
+	}
+	issue, err := service.ViewIssue(context.Background(), Target{RepoDID: repoDID}, "7")
+	if err != nil {
+		t.Fatalf("ViewIssue(via=knot) error = %v", err)
+	}
+	if issue.Author.DID != creatorDID || issue.Author.Handle != "creator.test" {
+		t.Fatalf("Author = %+v, want original creator %s", issue.Author, creatorDID)
 	}
 }

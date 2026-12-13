@@ -45,6 +45,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 		},
 	}
 	configureRoot(rootCmd)
+	_ = rootCmd.RegisterFlagCompletionFunc("act-as", completeHandleFlag(service))
 
 	auth := newAuthCommand(service)
 	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthGitCredentialCommand(service), newAttestationsCommand(service))

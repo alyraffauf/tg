@@ -20,7 +20,8 @@ const (
 	MemberCollection = "org.tangled.knot.member"
 
 	maxHealthResponseBytes = 64 << 10
-	maxMemberPages         = 100
+	defaultMembersLimit    = 50
+	maxMembersLimit        = 100
 )
 
 // Health describes the response from a knot health probe.
@@ -34,6 +35,12 @@ type Health struct {
 type Member struct {
 	DID       string `json:"did"`
 	CreatedAt string `json:"createdAt,omitempty"`
+}
+
+// MemberList is one page of org.tangled.knot.member records.
+type MemberList struct {
+	Members []Member `json:"members"`
+	Cursor  string   `json:"cursor,omitempty"`
 }
 
 type healthStatusError struct {
@@ -124,8 +131,8 @@ func DIDForHost(raw string) (string, error) {
 	return did, nil
 }
 
-// ListMembers reads org.tangled.knot.member records from the knot's did:web repo.
-func (c *Client) ListMembers(ctx context.Context, knotDID string) ([]Member, error) {
+// ListMembers reads one page of org.tangled.knot.member records from the knot's did:web repo.
+func (c *Client) ListMembers(ctx context.Context, knotDID string, limit int, cursor string) (*MemberList, error) {
 	if knotDID == "" {
 		var err error
 		knotDID, err = DIDForHost(c.Host)
@@ -133,34 +140,34 @@ func (c *Client) ListMembers(ctx context.Context, knotDID string) ([]Member, err
 			return nil, err
 		}
 	}
-	var members []Member
-	seenCursors := make(map[string]bool)
-	cursor := ""
-	for range maxMemberPages {
-		page, err := c.ListRecords(ctx, knotDID, MemberCollection, atproto.ListRecordsOpts{
-			Limit:  100,
-			Cursor: cursor,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("list knot members: %w", err)
-		}
-		for _, rec := range page.Records {
-			member, ok := decodeMemberRecord(rec)
-			if ok {
-				members = append(members, member)
-			}
-		}
-		if page.Cursor == nil || *page.Cursor == "" || len(page.Records) == 0 {
-			return members, nil
-		}
-		nextCursor := *page.Cursor
-		if seenCursors[nextCursor] {
-			return nil, fmt.Errorf("knot member pagination repeated cursor %q", nextCursor)
-		}
-		seenCursors[nextCursor] = true
-		cursor = nextCursor
+	if limit == 0 {
+		limit = defaultMembersLimit
 	}
-	return nil, fmt.Errorf("knot members exceeded %d pages", maxMemberPages)
+	if limit < 1 || limit > maxMembersLimit {
+		return nil, fmt.Errorf("knot members limit must be between 1 and %d", maxMembersLimit)
+	}
+	page, err := c.ListRecords(ctx, knotDID, MemberCollection, atproto.ListRecordsOpts{
+		Limit:  int64(limit),
+		Cursor: cursor,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list knot members: %w", err)
+	}
+	members := make([]Member, 0, len(page.Records))
+	for _, rec := range page.Records {
+		member, ok := decodeMemberRecord(rec)
+		if ok {
+			members = append(members, member)
+		}
+	}
+	nextCursor := ""
+	if page.Cursor != nil {
+		nextCursor = *page.Cursor
+	}
+	return &MemberList{
+		Members: members,
+		Cursor:  nextCursor,
+	}, nil
 }
 
 func decodeMemberRecord(rec atproto.RecordItem) (Member, bool) {

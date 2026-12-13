@@ -659,6 +659,7 @@ class KnotMemberListResult(TGOutput):
     host: str
     knot_did: str
     items: list[KnotMember] = Field(default_factory=list)
+    cursor: str = ""
 
 
 class IdentityService(TGOutput):

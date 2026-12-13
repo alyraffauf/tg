@@ -172,3 +172,17 @@ func TestBobbinReadAuthProxiedSignedAndNone(t *testing.T) {
 		t.Fatal("SetReadAuth(bogus) succeeded, want error")
 	}
 }
+
+func TestRepoPermissionsRespectsAnonymousReadAuth(t *testing.T) {
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	if err := service.SetReadAuth("none"); err != nil {
+		t.Fatal(err)
+	}
+	perms, err := service.RepoPermissions(context.Background(), migrationTarget())
+	if err != nil {
+		t.Fatalf("RepoPermissions(anonymous) error = %v", err)
+	}
+	if perms.Role != "anonymous" || perms.Viewer != "" || perms.CanPush || perms.CanContribute == nil || *perms.CanContribute {
+		t.Fatalf("perms = %+v, want anonymous viewer with canPush=false, canContribute=false", perms)
+	}
+}

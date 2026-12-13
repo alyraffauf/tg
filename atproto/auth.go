@@ -114,8 +114,16 @@ func (m *AuthManager) controllerForActAs() (string, error) {
 
 // ExitOrg leaves organization delegation and restores the controller account.
 func (m *AuthManager) ExitOrg() (Account, string, error) {
+	if m.selector == "" && m.insecureStore != nil && m.insecureStore.activeDID() != "" {
+		return Account{}, "", ErrNotActingAsOrg
+	}
 	controller, exitedOrgDID, err := m.store.ExitOrg()
 	if err != nil {
+		if m.insecureStore != nil && !errors.Is(err, ErrNotActingAsOrg) {
+			if _, ok, fileErr := m.findInsecureFileAccount(); fileErr == nil && ok {
+				return Account{}, "", ErrNotActingAsOrg
+			}
+		}
 		return Account{}, "", err
 	}
 	m.selector = controller.DID
@@ -129,9 +137,20 @@ func (m *AuthManager) ControllerDID() (string, error) {
 	if m.actAsSelector != "" {
 		return m.scopedControllerDID()
 	}
+	if m.selector == "" && m.insecureStore != nil && m.insecureStore.activeDID() != "" {
+		return "", nil
+	}
 	storedController, err := m.store.ControllerDID()
-	if err != nil || storedController == "" || m.selector == "" {
-		return storedController, err
+	if err != nil {
+		if m.insecureStore != nil {
+			if _, ok, fileErr := m.findInsecureFileAccount(); fileErr == nil && ok {
+				return "", nil
+			}
+		}
+		return "", err
+	}
+	if storedController == "" || m.selector == "" {
+		return storedController, nil
 	}
 	return m.selectorControllerDID(storedController)
 }

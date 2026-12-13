@@ -196,3 +196,19 @@ func TestInsecureOAuthPendingRequestStateAndCancellation(t *testing.T) {
 		t.Fatalf("pending request was written to disk: %v", err)
 	}
 }
+
+func TestInsecureFileStoreExitOrgAndControllerDIDWithoutKeyring(t *testing.T) {
+	manager := newAuthManagerWithFileStore(t, "http://127.0.0.1:45678/callback")
+	makeKeyringUnavailable(t, manager)
+	did := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+	if err := manager.insecureStore.SaveSession(context.Background(), fullyPopulatedSession(t, did)); err != nil {
+		t.Fatal(err)
+	}
+	ctrl, err := manager.ControllerDID()
+	if err != nil || ctrl != "" {
+		t.Fatalf("ControllerDID() = (%q, %v), want empty/nil", ctrl, err)
+	}
+	if _, _, err := manager.ExitOrg(); !errors.Is(err, ErrNotActingAsOrg) {
+		t.Fatalf("ExitOrg() = %v, want ErrNotActingAsOrg", err)
+	}
+}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -45,14 +46,23 @@ func newKnotInfoCommand(service *app.Service) *cobra.Command {
 }
 
 func newKnotMembersCommand(service *app.Service) *cobra.Command {
+	var limit int
+	var cursor string
 	var publicOnly bool
 	command := &cobra.Command{
 		Use:   "members <host|did>",
 		Short: "List members of a Knot server",
-		Long:  "List org.tangled.knot.member records from a Knot server's did:web repository.",
+		Long:  "List one page of org.tangled.knot.member records from a Knot server's did:web repository.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			members, err := service.KnotMembers(cmd.Context(), args[0], app.KnotProbeOptions{PublicOnly: publicOnly})
+			if limit < 1 || limit > 100 {
+				return errors.New("knot members limit must be between 1 and 100")
+			}
+			members, err := service.KnotMembers(cmd.Context(), args[0], app.KnotProbeOptions{
+				PublicOnly: publicOnly,
+				Limit:      limit,
+				Cursor:     cursor,
+			})
 			if err != nil {
 				return err
 			}
@@ -61,6 +71,8 @@ func newKnotMembersCommand(service *app.Service) *cobra.Command {
 			})
 		},
 	}
+	command.Flags().IntVarP(&limit, "limit", "L", 50, "Maximum number of members to return (1-100)")
+	command.Flags().StringVar(&cursor, "cursor", "", "Pagination cursor from a previous page")
 	command.Flags().BoolVar(&publicOnly, "public-only", false, "Restrict probes to public HTTPS endpoints (unless approved in TG_KNOT_ALLOW_PRIVATE)")
 	_ = command.Flags().MarkHidden("public-only")
 	return command
@@ -115,4 +127,7 @@ func renderKnotMembers(writer io.Writer, result *app.KnotMemberListResult) {
 		})
 	}
 	renderTable(writer, []string{"HANDLE", "DID", "CREATED"}, rows, "No knot members.")
+	if result.Cursor != "" {
+		_, _ = fmt.Fprintf(writer, "\nNext cursor: %s\n", terminalCommentText(result.Cursor))
+	}
 }

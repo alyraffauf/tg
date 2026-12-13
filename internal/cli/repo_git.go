@@ -83,6 +83,9 @@ func newRepoCommitsCommand(service *app.Service) *cobra.Command {
 		Long:  "List commits reachable from a ref without cloning, including Jujutsu change-id headers when present. Supports both Bobbin and --via knot.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 1 || limit > 100 {
+				return errors.New("commits limit must be between 1 and 100")
+			}
 			target, err := resolveTarget(cmd.Context(), args, service)
 			if err != nil {
 				return err
@@ -110,6 +113,9 @@ func newRepoBranchesCommand(service *app.Service) *cobra.Command {
 		Long:  "List branches and head commit OIDs without cloning. Supports both Bobbin and --via knot.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 1 || limit > 100 {
+				return errors.New("branches limit must be between 1 and 100")
+			}
 			target, err := resolveTarget(cmd.Context(), args, service)
 			if err != nil {
 				return err
@@ -240,17 +246,37 @@ func renderGitTree(writer io.Writer, tree *app.GitTreeResult) {
 }
 
 func renderGitCommits(writer io.Writer, list *app.GitCommitListResult) {
+	hasChangeID := false
+	for _, c := range list.Commits {
+		if c.ChangeID != "" {
+			hasChangeID = true
+			break
+		}
+	}
 	rows := make([][]string, 0, len(list.Commits))
 	for _, c := range list.Commits {
+		if hasChangeID {
+			rows = append(rows, []string{
+				shortGitOID(c.OID),
+				terminalCommentText(c.ChangeID),
+				terminalCommentText(c.Author.Name),
+				terminalCommentText(localTimestamp(c.Author.When)),
+				terminalCommentText(c.Subject),
+			})
+			continue
+		}
 		rows = append(rows, []string{
 			shortGitOID(c.OID),
-			terminalCommentText(c.ChangeID),
 			terminalCommentText(c.Author.Name),
 			terminalCommentText(localTimestamp(c.Author.When)),
 			terminalCommentText(c.Subject),
 		})
 	}
-	renderTable(writer, []string{"COMMIT", "CHANGE", "AUTHOR", "DATE", "SUBJECT"}, rows, "No commits found.")
+	if hasChangeID {
+		renderTable(writer, []string{"COMMIT", "CHANGE", "AUTHOR", "DATE", "SUBJECT"}, rows, "No commits found.")
+		return
+	}
+	renderTable(writer, []string{"COMMIT", "AUTHOR", "DATE", "SUBJECT"}, rows, "No commits found.")
 }
 
 func renderGitBranches(writer io.Writer, list *app.GitBranchListResult) {

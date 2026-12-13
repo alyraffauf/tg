@@ -247,8 +247,11 @@ func (s *Service) handleWatchMaintenance(
 }
 
 func (s *Service) pollWatchSpindle(ctx context.Context, target Target, repo *tangled.Repo, session *watchSession) {
+	if ctx.Err() != nil {
+		return
+	}
 	spindleCtx, cancelSpindle := watchSourceContext(ctx)
-	s.observePullPipelines(spindleCtx, target, repo, session)
+	s.observePullPipelinesWithParent(ctx, spindleCtx, target, repo, session)
 	cancelSpindle()
 }
 

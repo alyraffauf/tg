@@ -10,9 +10,10 @@ import (
 
 func newAuthActAsCommand(service *app.Service) *cobra.Command {
 	return &cobra.Command{
-		Use:   "act-as <handle-or-did>",
-		Short: "Act on behalf of an organization account",
-		Args:  cobra.ExactArgs(1),
+		Use:               "act-as <handle-or-did>",
+		Short:             "Act on behalf of an organization account",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			result, err := service.ActAs(cmd.Context(), args[0])
 			if err != nil {

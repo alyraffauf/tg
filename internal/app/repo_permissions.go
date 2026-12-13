@@ -16,6 +16,16 @@ func (s *Service) RepoPermissions(ctx context.Context, t Target) (*RepoPermissio
 	}
 	repoDID := stringValue(repo.Value.RepoDid)
 	policy := repo.Manifest.ContributionPolicy
+	if s.readAuthModeValue() == tangled.ReadAuthNone {
+		canContribute := false
+		return &RepoPermissionsResult{
+			RepoDID:            repoDID,
+			Role:               "anonymous",
+			CanPush:            false,
+			CanContribute:      &canContribute,
+			ContributionPolicy: policy,
+		}, nil
+	}
 	viewerDID, err := s.sessions.CurrentDID(ctx)
 	if err != nil {
 		if isNotAuthenticated(err) {

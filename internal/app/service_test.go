@@ -389,11 +389,11 @@ func (k *testKnot) Health(context.Context) (*knot.Health, error) {
 	return &knot.Health{Status: 200, LatencyMs: 5}, nil
 }
 
-func (k *testKnot) ListMembers(context.Context, string) ([]knot.Member, error) {
+func (k *testKnot) ListMembers(context.Context, string, int, string) (*knot.MemberList, error) {
 	if k.membersErr != nil {
 		return nil, k.membersErr
 	}
-	return k.members, nil
+	return &knot.MemberList{Members: k.members}, nil
 }
 
 func (k *testKnot) GetTree(context.Context, string, string, string) (*knot.GitTree, error) {

@@ -1354,17 +1354,23 @@ async def test_knot_identity_and_record_inspection_tools(
                 "host": "knot1.example",
                 "knotDid": "did:web:knot1.example",
                 "items": [{"did": "did:plc:alice", "handle": "alice.test"}],
+                "cursor": "next-member",
             }
         )
     )
-    kmembers = await client.call_tool("knot_members", {"knot": "knot1.example"})
+    kmembers = await client.call_tool(
+        "knot_members", {"knot": "knot1.example", "limit": 25, "cursor": "c1"}
+    )
     assert kmembers.structured_content is not None
     assert len(kmembers.structured_content["items"]) == 1
+    assert kmembers.structured_content["cursor"] == "next-member"
     assert fake_tg.requests[1]["arguments"] == [
         "--json",
         "knot",
         "members",
         "--public-only",
+        "--limit=25",
+        "--cursor=c1",
         "--",
         "knot1.example",
     ]

@@ -43,12 +43,19 @@ func TestKnotHealthAndMembers(t *testing.T) {
 		t.Fatalf("health=%+v paths=%v", health, healthPaths)
 	}
 
-	members, err := client.ListMembers(context.Background(), "did:web:knot.example")
+	page1, err := client.ListMembers(context.Background(), "did:web:knot.example", 50, "")
 	if err != nil {
-		t.Fatalf("ListMembers() error = %v", err)
+		t.Fatalf("ListMembers(page1) error = %v", err)
 	}
-	if len(members) != 2 || members[0].DID != "did:plc:ewvi7nxzyoun6zhxrhs64oiz" || members[1].DID != "did:plc:g5uweck3xar3m745g43giuhr" {
-		t.Fatalf("members = %+v", members)
+	if len(page1.Members) != 1 || page1.Members[0].DID != "did:plc:ewvi7nxzyoun6zhxrhs64oiz" || page1.Cursor != "p2" {
+		t.Fatalf("page1 = %+v", page1)
+	}
+	page2, err := client.ListMembers(context.Background(), "did:web:knot.example", 50, page1.Cursor)
+	if err != nil {
+		t.Fatalf("ListMembers(page2) error = %v", err)
+	}
+	if len(page2.Members) != 1 || page2.Members[0].DID != "did:plc:g5uweck3xar3m745g43giuhr" || page2.Cursor != "" {
+		t.Fatalf("page2 = %+v", page2)
 	}
 }
 

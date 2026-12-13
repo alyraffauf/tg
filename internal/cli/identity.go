@@ -11,10 +11,11 @@ import (
 
 func newIdentityCommand(service *app.Service) *cobra.Command {
 	return &cobra.Command{
-		Use:   "identity <did|handle>",
-		Short: "Resolve and classify a DID or handle",
-		Long:  "Resolve a DID or handle and classify it as account, repo, knot, or spindle along with its service endpoints.",
-		Args:  cobra.ExactArgs(1),
+		Use:               "identity <did|handle>",
+		Short:             "Resolve and classify a DID or handle",
+		Long:              "Resolve a DID or handle and classify it as account, repo, knot, or spindle along with its service endpoints.",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			result, err := service.InspectIdentity(cmd.Context(), args[0])
 			if err != nil {

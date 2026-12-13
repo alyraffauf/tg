@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -57,6 +58,9 @@ func newActorActivityCommand(service *app.Service) *cobra.Command {
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if months < 1 || months > 12 {
+				return errors.New("activity months must be between 1 and 12")
+			}
 			actor := ""
 			if len(args) > 0 {
 				actor = args[0]
@@ -82,6 +86,9 @@ func newActorSearchCommand(service *app.Service) *cobra.Command {
 		Long:  "Search Tangled accounts whose handle starts with the given prefix.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 1 || limit > 100 {
+				return errors.New("search limit must be between 1 and 100")
+			}
 			result, err := service.SearchActors(cmd.Context(), args[0], limit)
 			if err != nil {
 				return err

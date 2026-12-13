@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 
@@ -51,11 +52,15 @@ func newRecordListCommand(service *app.Service) *cobra.Command {
 	var cursor string
 	var publicOnly bool
 	command := &cobra.Command{
-		Use:   "list <did|handle> <collection>",
-		Short: "List records in a collection from a Knot or PDS",
-		Long:  "List one page of records for a DID or handle and collection NSID, routing repository DIDs to their Knot and account DIDs to their PDS.",
-		Args:  cobra.ExactArgs(2),
+		Use:               "list <did|handle> <collection>",
+		Short:             "List records in a collection from a Knot or PDS",
+		Long:              "List one page of records for a DID or handle and collection NSID, routing repository DIDs to their Knot and account DIDs to their PDS.",
+		Args:              cobra.ExactArgs(2),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if limit < 1 || limit > 100 {
+				return errors.New("record list limit must be between 1 and 100")
+			}
 			result, err := service.ListRecords(cmd.Context(), args[0], args[1], limit, cursor, app.RecordProbeOptions{PublicOnly: publicOnly})
 			if err != nil {
 				return err

@@ -102,7 +102,7 @@ type knotClient interface {
 	GetRecord(context.Context, string, string, string) (*atproto.GetRecordOutput, error)
 	ListRecords(context.Context, string, string, atproto.ListRecordsOpts) (*atproto.ListRecordsOutput, error)
 	Health(context.Context) (*knot.Health, error)
-	ListMembers(context.Context, string) ([]knot.Member, error)
+	ListMembers(context.Context, string, int, string) (*knot.MemberList, error)
 	GetTree(context.Context, string, string, string) (*knot.GitTree, error)
 	ListCommits(context.Context, string, string, string, int) (*knot.GitCommitList, error)
 	ListBranches(context.Context, string, int) (*knot.GitBranchList, error)
