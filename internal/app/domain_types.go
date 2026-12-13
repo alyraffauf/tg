@@ -843,3 +843,20 @@ type GitArchiveResult struct {
 	Output string `json:"output"`
 	Bytes  int64  `json:"bytes"`
 }
+
+// StreamEvent is one event emitted by the standalone Jetstream stream command.
+type StreamEvent struct {
+	Cursor     int64           `json:"cursor"`
+	Time       string          `json:"time,omitempty"`
+	DID        string          `json:"did"`
+	Kind       string          `json:"kind"`
+	Operation  string          `json:"operation,omitempty"`
+	Collection string          `json:"collection,omitempty"`
+	RKey       string          `json:"rkey,omitempty"`
+	URI        string          `json:"uri,omitempty"`
+	CID        string          `json:"cid,omitempty"`
+	Handle     string          `json:"handle,omitempty"`
+	Active     *bool           `json:"active,omitempty"`
+	Status     string          `json:"status,omitempty"`
+	Record     json.RawMessage `json:"record,omitempty"`
+}

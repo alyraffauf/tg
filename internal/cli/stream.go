@@ -1,0 +1,141 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/app"
+)
+
+func newStreamCommand(service *app.Service) *cobra.Command {
+	var repoFlag string
+	var actors []string
+	var collections []string
+	var issueRKey string
+	var pullRKey string
+	var since string
+	var limit int
+
+	command := &cobra.Command{
+		Use:   "stream",
+		Short: "Stream live Tangled events from Jetstream",
+		Long:  "Subscribe to Tangled's Jetstream firehose with optional repository, actor, ticket, collection, and cursor filters. Defaults to org.tangled.* when no DID or collection filter is provided.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if issueRKey != "" && pullRKey != "" {
+				return errors.New("--issue and --pr cannot be used together")
+			}
+			ticketRKey := issueRKey
+			if pullRKey != "" {
+				ticketRKey = pullRKey
+			}
+			var target *app.Target
+			if repoFlag != "" || ticketRKey != "" {
+				resolved, err := resolveTargetFlag(cmd.Context(), repoFlag, service)
+				if err != nil {
+					return err
+				}
+				target = &resolved
+			}
+
+			jsonOut, _ := cmd.Flags().GetBool("json")
+			mdOut, _ := cmd.Flags().GetBool("markdown")
+			out := cmd.OutOrStdout()
+			encoder := json.NewEncoder(out)
+
+			return service.StreamEvents(cmd.Context(), app.StreamOptions{
+				Target:      target,
+				Actors:      actors,
+				Collections: collections,
+				TicketRKey:  ticketRKey,
+				Since:       since,
+				Limit:       limit,
+			}, func(event app.StreamEvent) error {
+				switch {
+				case jsonOut:
+					return encoder.Encode(event)
+				case mdOut:
+					return renderStreamEventMarkdown(out, event)
+				default:
+					renderStreamEvent(out, event)
+					return nil
+				}
+			})
+		},
+	}
+
+	command.Flags().StringVarP(&repoFlag, "repo", "R", "", "Filter events for a repository (handle/repo or did:plc:...)")
+	command.Flags().StringArrayVar(&actors, "actor", nil, "Filter events by account handle or DID (repeatable)")
+	command.Flags().StringArrayVar(&collections, "collection", nil, "Filter by NSID or prefix.* collection pattern (repeatable)")
+	command.Flags().StringVar(&issueRKey, "issue", "", "Scope stream to activity on a single issue rkey")
+	command.Flags().StringVar(&pullRKey, "pr", "", "Scope stream to activity on a single pull request rkey")
+	command.Flags().StringVar(&since, "since", "", "Replay from RFC3339 timestamp or Unix microsecond cursor")
+	command.Flags().IntVar(&limit, "limit", 0, "Stop after emitting this many events (0 for unlimited)")
+	return command
+}
+
+func renderStreamEvent(writer io.Writer, event app.StreamEvent) {
+	ts := terminalCommentText(localTimestamp(event.Time))
+	if ts == "" {
+		ts = "-"
+	}
+	switch event.Kind {
+	case "commit":
+		line := fmt.Sprintf("%s  commit/%s  %s", ts, terminalCommentText(event.Operation), terminalCommentText(event.URI))
+		if event.CID != "" {
+			line += "  " + terminalCommentText(event.CID)
+		}
+		_, _ = fmt.Fprintln(writer, line)
+	case "identity":
+		_, _ = fmt.Fprintf(writer, "%s  identity  %s  handle=%s\n", ts, terminalCommentText(event.DID), terminalCommentText(event.Handle))
+	case "account":
+		active := false
+		if event.Active != nil {
+			active = *event.Active
+		}
+		line := fmt.Sprintf("%s  account  %s  active=%t", ts, terminalCommentText(event.DID), active)
+		if event.Status != "" {
+			line += "  status=" + terminalCommentText(event.Status)
+		}
+		_, _ = fmt.Fprintln(writer, line)
+	default:
+		_, _ = fmt.Fprintf(writer, "%s  %s  %s\n", ts, terminalCommentText(event.Kind), terminalCommentText(event.DID))
+	}
+}
+
+func renderStreamEventMarkdown(writer io.Writer, event app.StreamEvent) error {
+	var parts []string
+	if event.Time != "" {
+		parts = append(parts, escapeMarkdownInline(event.Time))
+	}
+	switch event.Kind {
+	case "commit":
+		parts = append(parts, markdownCode("commit/"+event.Operation), markdownCode(event.URI))
+		if event.CID != "" {
+			parts = append(parts, markdownCode(event.CID))
+		}
+	case "identity":
+		parts = append(parts, markdownCode("identity"), markdownCode(event.DID))
+		if event.Handle != "" {
+			parts = append(parts, "handle="+escapeMarkdownInline(event.Handle))
+		}
+	case "account":
+		active := false
+		if event.Active != nil {
+			active = *event.Active
+		}
+		parts = append(parts, markdownCode("account"), markdownCode(event.DID), fmt.Sprintf("active=%t", active))
+		if event.Status != "" {
+			parts = append(parts, "status="+escapeMarkdownInline(event.Status))
+		}
+	default:
+		parts = append(parts, markdownCode(event.Kind), markdownCode(event.DID))
+	}
+	_, err := fmt.Fprintf(writer, "- %s\n", strings.Join(parts, " "))
+	return err
+}

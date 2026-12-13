@@ -54,10 +54,29 @@ type JetstreamOptions struct {
 
 // JetstreamEvent is one decoded event from an ATProto Jetstream firehose.
 type JetstreamEvent struct {
-	DID    string           `json:"did"`
-	TimeUS int64            `json:"time_us"`
-	Kind   string           `json:"kind"`
-	Commit *JetstreamCommit `json:"commit,omitempty"`
+	DID      string             `json:"did"`
+	TimeUS   int64              `json:"time_us"`
+	Kind     string             `json:"kind"`
+	Commit   *JetstreamCommit   `json:"commit,omitempty"`
+	Identity *JetstreamIdentity `json:"identity,omitempty"`
+	Account  *JetstreamAccount  `json:"account,omitempty"`
+}
+
+// JetstreamIdentity describes a DID identity update event on Jetstream.
+type JetstreamIdentity struct {
+	DID    string `json:"did,omitempty"`
+	Handle string `json:"handle,omitempty"`
+	Seq    int64  `json:"seq,omitempty"`
+	Time   string `json:"time,omitempty"`
+}
+
+// JetstreamAccount describes an account status change event on Jetstream.
+type JetstreamAccount struct {
+	DID    string `json:"did,omitempty"`
+	Active bool   `json:"active"`
+	Status string `json:"status,omitempty"`
+	Seq    int64  `json:"seq,omitempty"`
+	Time   string `json:"time,omitempty"`
 }
 
 // JetstreamCommit describes a repository record mutation on Jetstream.
