@@ -80,6 +80,7 @@ type RecordKey = Annotated[
 type Account = Annotated[str, Field(description="Account handle or DID", min_length=1)]
 type ResultLimit = Annotated[int, Field(gt=0, le=2**63 - 1)]
 type SortOrder = Literal["asc", "desc"]
+type TicketSort = Literal["created", "relevance"]
 type RecordTitle = Annotated[
     str, Field(description="Issue or pull request title", pattern=r"\S")
 ]
@@ -126,11 +127,23 @@ def item_list_arguments(
     labels: list[str] | None,
     limit: int,
     order: SortOrder | None,
+    query: str | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    sort: TicketSort | None = None,
 ) -> list[str]:
     arguments = [kind, "list", "--limit", str(limit)]
     for flag, value in (("author", author), ("state", state), ("order", order)):
         if value is not None:
             arguments.extend([f"--{flag}", value])
+    for flag, value in (
+        ("query", query),
+        ("since", since),
+        ("until", until),
+        ("sort", sort),
+    ):
+        if value is not None:
+            arguments.append(f"--{flag}={value}")
     arguments.extend(repeated_flags("label", labels))
     return [*arguments, "--", repo]
 
@@ -143,11 +156,15 @@ async def list_issues(
     labels: list[LabelName] | None = None,
     limit: ResultLimit = 50,
     order: SortOrder | None = None,
+    query: Annotated[str, Field(min_length=1)] | None = None,
+    since: Annotated[str, Field(min_length=1)] | None = None,
+    until: Annotated[str, Field(min_length=1)] | None = None,
+    sort: TicketSort | None = None,
 ) -> ItemListResult:
-    """List issues and their record keys. Filter by author, state, or labels.
+    """List or search issues and their record keys.
 
+    Filter by author, state, labels, free-text/qualifier query, or date range.
     Each label name must match exactly. An item must have every named label.
-    Label filtering combines with the other filters and applies before limit.
     """
     arguments = item_list_arguments(
         "issue",
@@ -157,16 +174,25 @@ async def list_issues(
         labels=labels,
         limit=limit,
         order=order,
+        query=query,
+        since=since,
+        until=until,
+        sort=sort,
     )
     return await runner.run_json(arguments, ItemListResult)
 
 
 @mcp.tool(annotations=READ_ONLY)
-async def view_issue(repo: RepoTarget, rkey: RecordKey) -> ViewResult:
-    """Read an issue's body and state using an rkey from list_issues."""
-    return await runner.run_json(
-        ["issue", "view", "--repo", repo, "--", rkey], ViewResult
-    )
+async def view_issue(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    comments: bool = False,
+) -> ViewResult:
+    """Read an issue's body, state, and optionally its comments using an rkey from list_issues."""
+    arguments = ["issue", "view", "--repo", repo]
+    if comments:
+        arguments.append("--comments")
+    return await runner.run_json([*arguments, "--", rkey], ViewResult)
 
 
 @mcp.tool(annotations=WRITE)
@@ -217,16 +243,20 @@ async def edit_issue(
 
 @mcp.tool(annotations=WRITE)
 async def comment_on_issue(
-    repo: RepoTarget, rkey: RecordKey, body: CommentBody
+    repo: RepoTarget,
+    rkey: RecordKey,
+    body: CommentBody,
+    reply_to: Annotated[str, Field(min_length=1)] | None = None,
 ) -> CreatedRecordResult:
     """Comment on an issue. The body supports Markdown.
 
+    Pass reply_to with a parent comment's rkey or AT-URI to create a threaded reply.
     After a timeout, check whether the comment exists before retrying.
     """
-    return await runner.run_json(
-        ["issue", "comment", "--repo", repo, f"--body={body}", "--", rkey],
-        CreatedRecordResult,
-    )
+    arguments = ["issue", "comment", "--repo", repo, f"--body={body}"]
+    if reply_to is not None:
+        arguments.append(f"--reply-to={reply_to}")
+    return await runner.run_json([*arguments, "--", rkey], CreatedRecordResult)
 
 
 @mcp.tool(annotations=WRITE)
@@ -294,11 +324,15 @@ async def list_pull_requests(
     labels: list[LabelName] | None = None,
     limit: ResultLimit = 50,
     order: SortOrder | None = None,
+    query: Annotated[str, Field(min_length=1)] | None = None,
+    since: Annotated[str, Field(min_length=1)] | None = None,
+    until: Annotated[str, Field(min_length=1)] | None = None,
+    sort: TicketSort | None = None,
 ) -> ItemListResult:
-    """List pull requests and their record keys. Filter by author, state, or labels.
+    """List or search pull requests and their record keys.
 
+    Filter by author, state, labels, free-text/qualifier query, or date range.
     Each label name must match exactly. An item must have every named label.
-    Label filtering combines with the other filters and applies before limit.
     """
     arguments = item_list_arguments(
         "pr",
@@ -308,14 +342,28 @@ async def list_pull_requests(
         labels=labels,
         limit=limit,
         order=order,
+        query=query,
+        since=since,
+        until=until,
+        sort=sort,
     )
     return await runner.run_json(arguments, ItemListResult)
 
 
 @mcp.tool(annotations=READ_ONLY)
-async def view_pull_request(repo: RepoTarget, rkey: RecordKey) -> ViewResult:
-    """Read a pull request using an rkey from list_pull_requests. Use diff_pull_request for its patch."""
-    return await runner.run_json(["pr", "view", "--repo", repo, "--", rkey], ViewResult)
+async def view_pull_request(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    comments: bool = False,
+    checks: bool = False,
+) -> ViewResult:
+    """Read a pull request (including all patch rounds, and optionally comments and CI checks)."""
+    arguments = ["pr", "view", "--repo", repo]
+    if comments:
+        arguments.append("--comments")
+    if checks:
+        arguments.append("--checks")
+    return await runner.run_json([*arguments, "--", rkey], ViewResult)
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -360,13 +408,16 @@ async def edit_pull_request(
 
 @mcp.tool(annotations=WRITE)
 async def comment_on_pull_request(
-    repo: RepoTarget, rkey: RecordKey, body: CommentBody
+    repo: RepoTarget,
+    rkey: RecordKey,
+    body: CommentBody,
+    reply_to: Annotated[str, Field(min_length=1)] | None = None,
 ) -> CreatedRecordResult:
-    """Add a Markdown comment to a pull request."""
-    return await runner.run_json(
-        ["pr", "comment", "--repo", repo, f"--body={body}", "--", rkey],
-        CreatedRecordResult,
-    )
+    """Add a Markdown comment to a pull request. Pass reply_to with a comment rkey or AT-URI to reply."""
+    arguments = ["pr", "comment", "--repo", repo, f"--body={body}"]
+    if reply_to is not None:
+        arguments.append(f"--reply-to={reply_to}")
+    return await runner.run_json([*arguments, "--", rkey], CreatedRecordResult)
 
 
 @mcp.tool(annotations=WRITE)

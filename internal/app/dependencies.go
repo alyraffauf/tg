@@ -39,6 +39,7 @@ type appviewClient interface {
 	ListRepos(context.Context, string) (*tangled.RepoList, error)
 	ListIssues(context.Context, string, tangled.ListOpts) (*tangled.List, error)
 	ListPulls(context.Context, string, tangled.ListOpts) (*tangled.List, error)
+	SearchTickets(context.Context, string, tangled.TicketSearchOpts, bool) (*tangled.List, error)
 	ListLabelDefinitions(context.Context, string) (*tangled.LabelDefinitionList, error)
 	Search(context.Context, string, int64) (*tangled.SearchResult, error)
 	CountStars(context.Context, string) (int64, error)
@@ -104,6 +105,7 @@ type knotClientFactory interface {
 type pipelineClient interface {
 	QueryPipelines(context.Context, string, string, ...string) (*spindle.QueryPipelinesOutput, error)
 	QueryPipelinesWithOptions(context.Context, spindle.QueryPipelinesInput) (*spindle.QueryPipelinesOutput, error)
+	QueryPipelinesByCommits(context.Context, string, []string, []string, string) (*spindle.QueryPipelinesOutput, error)
 	QueryLatestPipeline(context.Context, string) (*spindle.QueryPipelinesOutput, error)
 	GetPipeline(context.Context, string, ...string) (*spindle.Pipeline, error)
 	CancelPipeline(context.Context, spindle.CancelPipelineInput) error

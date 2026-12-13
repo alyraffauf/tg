@@ -12,7 +12,13 @@ import (
 	"github.com/alyraffauf/tg/tangled"
 )
 
-func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, item tangled.ListItem, body string) (*CreatedRecordResult, error) {
+// CommentOptions configures optional metadata on a newly created comment.
+type CommentOptions struct {
+	// ReplyTo identifies a parent comment on the same ticket by record key or AT-URI.
+	ReplyTo string
+}
+
+func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, item tangled.ListItem, body, replyTo string) (*CreatedRecordResult, error) {
 	if strings.TrimSpace(body) == "" {
 		return nil, errors.New("comment body must not be empty")
 	}
@@ -23,12 +29,59 @@ func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, ite
 	if extractDID(item.URI) != stringValue(repo.Value.RepoDid) {
 		return nil, errors.New("comment subject belongs to a different repository")
 	}
-	record := map[string]any{"$type": tangled.FeedCommentCollection, "subject": subject, "body": tangled.Markdown{Type: "org.tangled.markup.markdown", Text: body}, "createdAt": nowString()}
+	record := map[string]any{
+		"$type":     tangled.FeedCommentCollection,
+		"subject":   subject,
+		"body":      tangled.Markdown{Type: "org.tangled.markup.markdown", Text: body},
+		"createdAt": nowString(),
+	}
+	if strings.TrimSpace(replyTo) != "" {
+		replyRef, replyErr := s.resolveCommentReplyRef(ctx, item.URI, strings.TrimSpace(replyTo))
+		if replyErr != nil {
+			return nil, replyErr
+		}
+		record["replyTo"] = replyRef
+	}
 	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.createRecord", map[string]any{"collection": tangled.FeedCommentCollection, "record": record})
 	if err != nil {
 		return nil, err
 	}
 	return &CreatedRecordResult{URI: receipt.URI, CID: receipt.CID, Rkey: extractRKey(receipt.URI), Warnings: warnings}, nil
+}
+
+func (s *Service) resolveCommentReplyRef(ctx context.Context, subjectURI, replyTo string) (*comatproto.RepoStrongRef, error) {
+	comments, err := s.appview.ListComments(ctx, subjectURI)
+	if err != nil {
+		return nil, fmt.Errorf("look up parent comment %q: %w", replyTo, err)
+	}
+	var matched []tangled.CommentView
+	for _, comment := range comments {
+		if comment.URI == replyTo {
+			matched = []tangled.CommentView{comment}
+			break
+		}
+		if extractRKey(comment.URI) == replyTo {
+			matched = append(matched, comment)
+		}
+	}
+	if len(matched) == 0 {
+		return nil, fmt.Errorf("parent comment %q not found on %s", replyTo, subjectURI)
+	}
+	if len(matched) > 1 {
+		return nil, fmt.Errorf("parent comment key %q is ambiguous on %s; pass the full at:// URI", replyTo, subjectURI)
+	}
+	comment := matched[0]
+	if _, err := syntax.ParseATURI(comment.URI); err != nil {
+		return nil, fmt.Errorf("parent comment has invalid URI %q: %w", comment.URI, err)
+	}
+	if _, err := syntax.ParseCID(comment.CID); err != nil {
+		return nil, fmt.Errorf("parent comment %q has no valid CID: %w", comment.URI, err)
+	}
+	return &comatproto.RepoStrongRef{
+		LexiconTypeID: "com.atproto.repo.strongRef",
+		Uri:           comment.URI,
+		Cid:           comment.CID,
+	}, nil
 }
 
 func commentSubjectFromListItem(item tangled.ListItem) (*comatproto.RepoStrongRef, error) {

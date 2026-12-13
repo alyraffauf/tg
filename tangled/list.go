@@ -21,11 +21,20 @@ type ListItem struct {
 	CommentCount   int64           `json:"commentCount"`
 }
 
+// StateCounts summarizes ticket matches per state before state filters apply.
+type StateCounts struct {
+	Open      int64 `json:"open"`
+	Closed    int64 `json:"closed"`
+	Completed int64 `json:"completed"`
+}
+
 // List is a page of issues or pull requests.
 type List struct {
-	Items    []ListItem      `json:"items"`
-	Cursor   *string         `json:"cursor"`
-	Warnings []RecordWarning `json:"warnings,omitempty"`
+	Items       []ListItem      `json:"items"`
+	Cursor      *string         `json:"cursor"`
+	Total       *int64          `json:"total,omitempty"`
+	StateCounts *StateCounts    `json:"stateCounts,omitempty"`
+	Warnings    []RecordWarning `json:"warnings,omitempty"`
 }
 
 type RecordWarning struct {

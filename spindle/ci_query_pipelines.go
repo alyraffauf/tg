@@ -16,6 +16,17 @@ func (c *Client) QueryPipelines(ctx context.Context, repoDID, cursor string, tri
 	})
 }
 
+// QueryPipelinesByCommits queries pipelines filtered by commit SHAs and triggers.
+func (c *Client) QueryPipelinesByCommits(ctx context.Context, repoDID string, commits, triggers []string, cursor string) (*QueryPipelinesOutput, error) {
+	return c.QueryPipelinesWithOptions(ctx, QueryPipelinesInput{
+		Repo:     repoDID,
+		Cursor:   cursor,
+		Limit:    defaultQueryPipelinesLimit,
+		Commits:  commits,
+		Triggers: triggers,
+	})
+}
+
 // QueryPipelinesWithOptions queries pipelines with optional commit, trigger,
 // cursor, and page-size filters.
 func (c *Client) QueryPipelinesWithOptions(ctx context.Context, input QueryPipelinesInput) (*QueryPipelinesOutput, error) {

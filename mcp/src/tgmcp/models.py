@@ -115,8 +115,16 @@ class SSHKeyItem(TGOutput):
     uri: str
 
 
+class TicketStateCounts(TGOutput):
+    open: int
+    closed: int
+    completed: int
+
+
 class ItemListResult(TGOutput):
     items: list[Item] | None
+    total: int | None = None
+    state_counts: TicketStateCounts | None = None
     warnings: list[RecordWarning] = Field(default_factory=list)
 
 
@@ -133,6 +141,28 @@ class StringListResult(TGOutput):
 class SSHKeyListResult(TGOutput):
     items: list[SSHKeyItem] | None
     warnings: list[RecordWarning] = Field(default_factory=list)
+
+
+class Comment(TGOutput):
+    rkey: str
+    uri: str
+    cid: str = ""
+    author: Author
+    body: str
+    reply_to: str = ""
+    created_at: str
+
+
+class PatchRound(TGOutput):
+    rkey: str
+    uri: str
+    cid: str = ""
+    base: str
+    head: str
+    source_repo: str = ""
+    source_branch: str = ""
+    editor: Author | None = None
+    created_at: str
 
 
 class ViewResult(TGOutput):
@@ -152,7 +182,10 @@ class ViewResult(TGOutput):
     head: str = ""
     round_cid: str = ""
     round_count: int = 0
+    rounds: list[PatchRound] = Field(default_factory=list)
     labels: list[Label] = Field(default_factory=list)
+    comments: list[Comment] | None = None
+    pipelines: list[Pipeline] | None = None
     warnings: list[str] = Field(default_factory=list)
 
 

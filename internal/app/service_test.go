@@ -459,6 +459,7 @@ type testAppview struct {
 	repoByDIDErr     error
 	issues           *tangled.List
 	pulls            *tangled.List
+	comments         []tangled.CommentView
 	search           *tangled.SearchResult
 	stars            int64
 	blob             []byte
@@ -467,6 +468,7 @@ type testAppview struct {
 
 	listPullsHook        func(tangled.ListOpts) (*tangled.List, error)
 	listIssuesHook       func(tangled.ListOpts) (*tangled.List, error)
+	searchTicketsHook    func(string, tangled.TicketSearchOpts, bool) (*tangled.List, error)
 	labelDefinitionsHook func(repoDID string) (*tangled.LabelDefinitionList, error)
 }
 
@@ -522,6 +524,19 @@ func (a testAppview) ListPulls(_ context.Context, _ string, options tangled.List
 		return nil, errors.New("not implemented")
 	}
 	return a.pulls, nil
+}
+
+func (a testAppview) SearchTickets(_ context.Context, repo string, options tangled.TicketSearchOpts, pulls bool) (*tangled.List, error) {
+	if a.searchTicketsHook != nil {
+		return a.searchTicketsHook(repo, options, pulls)
+	}
+	if pulls && a.pulls != nil {
+		return a.pulls, nil
+	}
+	if !pulls && a.issues != nil {
+		return a.issues, nil
+	}
+	return nil, errors.New("not implemented")
 }
 
 func (a testAppview) ListLabelDefinitions(_ context.Context, repoDID string) (*tangled.LabelDefinitionList, error) {
@@ -711,6 +726,9 @@ func (k *testKnot) UploadBlob(_ context.Context, data []byte, mimeType string) (
 }
 
 func (a testAppview) ListComments(context.Context, string) ([]tangled.CommentView, error) {
+	if a.comments != nil {
+		return a.comments, nil
+	}
 	return []tangled.CommentView{}, nil
 }
 

@@ -493,7 +493,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 51
+    assert len(tools) == 52
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -998,4 +998,133 @@ async def test_pipeline_filters_statuses_and_spindle_info(
         "spindle",
         "--public-only",
         "--host=spindle.example",
+    ]
+
+
+async def test_ticket_search_comments_checks_and_replies(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "items": [],
+                "total": 4,
+                "stateCounts": {"open": 1, "closed": 2, "completed": 1},
+            }
+        )
+    )
+    listed = await client.call_tool(
+        "list_issues",
+        {
+            "repo": "alice.example/repo",
+            "query": "jetstream",
+            "since": "2026-01-01",
+            "until": "2026-12-31",
+            "sort": "relevance",
+        },
+    )
+    assert listed.structured_content is not None
+    assert listed.structured_content["total"] == 4
+    assert listed.structured_content["stateCounts"] == {
+        "open": 1,
+        "closed": 2,
+        "completed": 1,
+    }
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "list",
+        "--limit",
+        "50",
+        "--query=jetstream",
+        "--since=2026-01-01",
+        "--until=2026-12-31",
+        "--sort=relevance",
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "7",
+                "title": "PR",
+                "state": "open",
+                "author": {"did": "did:plc:alice", "handle": "alice.example"},
+                "createdAt": "2026-01-01T00:00:00Z",
+                "labels": [],
+                "rounds": [
+                    {
+                        "rkey": "r1",
+                        "uri": "at://did:plc:repo/org.tangled.review.patch/r1",
+                        "base": "111",
+                        "head": "222",
+                        "createdAt": "2026-01-01T00:00:00Z",
+                    }
+                ],
+                "comments": [
+                    {
+                        "rkey": "c1",
+                        "uri": "at://did:plc:repo/org.tangled.feed.comment/c1",
+                        "author": {"did": "did:plc:bob", "handle": "bob.example"},
+                        "body": "Hi",
+                        "createdAt": "2026-01-02T00:00:00Z",
+                    }
+                ],
+                "pipelines": [],
+            }
+        )
+    )
+    viewed = await client.call_tool(
+        "view_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "7",
+            "comments": True,
+            "checks": True,
+        },
+    )
+    assert viewed.structured_content is not None
+    assert len(viewed.structured_content["rounds"]) == 1
+    assert len(viewed.structured_content["comments"]) == 1
+    assert viewed.structured_content["pipelines"] == []
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "view",
+        "--repo",
+        "alice.example/repo",
+        "--comments",
+        "--checks",
+        "--",
+        "7",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c2",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c2",
+            }
+        )
+    )
+    await client.call_tool(
+        "comment_on_issue",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "7",
+            "body": "Reply",
+            "reply_to": "c1",
+        },
+    )
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "issue",
+        "comment",
+        "--repo",
+        "alice.example/repo",
+        "--body=Reply",
+        "--reply-to=c1",
+        "--",
+        "7",
     ]

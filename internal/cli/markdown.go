@@ -541,8 +541,65 @@ func renderTicketViewMarkdown(writer io.Writer, view *app.ViewResult) error {
 			out.WriteByte('\n')
 		}
 	}
+	if err := appendTicketRoundsMarkdown(&out, view.Rounds); err != nil {
+		return err
+	}
+	if err := appendTicketChecksMarkdown(&out, view.Pipelines); err != nil {
+		return err
+	}
+	appendTicketCommentsMarkdown(&out, view.Comments)
 	_, err := io.WriteString(writer, out.String())
 	return err
+}
+
+func appendTicketRoundsMarkdown(out *strings.Builder, rounds []app.PatchRound) error {
+	if len(rounds) <= 1 {
+		return nil
+	}
+	out.WriteString("\n## Rounds\n\n")
+	rows := make([][]string, 0, len(rounds))
+	for i, round := range rounds {
+		rows = append(rows, []string{
+			strconv.Itoa(i + 1),
+			markdownCodeTableCell(shortCommit(round.Base)),
+			markdownCodeTableCell(shortCommit(round.Head)),
+			markdownCodeTableCell(round.SourceBranch),
+			escapeMarkdownTableProse(shortDate(round.CreatedAt)),
+		})
+	}
+	return renderMarkdownRawTable(out, []string{"Round", "Base", "Head", "Branch", "Created"}, rows)
+}
+
+func appendTicketChecksMarkdown(out *strings.Builder, pipelines []app.Pipeline) error {
+	if pipelines == nil {
+		return nil
+	}
+	out.WriteString("\n## Checks\n\n")
+	return renderPipelineListMarkdown(out, pipelines)
+}
+
+func appendTicketCommentsMarkdown(out *strings.Builder, comments []app.Comment) {
+	if comments == nil {
+		return
+	}
+	out.WriteString("\n## Comments\n\n")
+	if len(comments) == 0 {
+		out.WriteString("_No comments._\n")
+		return
+	}
+	for i, comment := range comments {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		fmt.Fprintf(out, "### %s (%s, %s)\n\n", escapeMarkdownInline(comment.Author.Handle), escapeMarkdownInline(localTimestamp(comment.CreatedAt)), markdownCode(comment.Rkey))
+		if comment.ReplyTo != "" {
+			fmt.Fprintf(out, "> Replying to %s\n\n", markdownCode(shortRecordKey(comment.ReplyTo)))
+		}
+		out.WriteString(comment.Body)
+		if !strings.HasSuffix(comment.Body, "\n") {
+			out.WriteByte('\n')
+		}
+	}
 }
 
 func renderRepoListMarkdown(writer io.Writer, items []app.RepoItem, includeStars bool) error {

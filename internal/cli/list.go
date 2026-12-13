@@ -604,3 +604,29 @@ func sumInts(values []int) int {
 	}
 	return total
 }
+
+func renderListSummaryFooter(writer io.Writer, result *app.ItemListResult, pull bool) {
+	if result == nil || (result.Total == nil && result.StateCounts == nil) {
+		return
+	}
+	caps := detectTerminalCaps(writer)
+	if !caps.interactive {
+		return
+	}
+	var parts []string
+	if result.Total != nil {
+		parts = append(parts, fmt.Sprintf("Showing %d of %d", len(result.Items), *result.Total))
+	}
+	if counts := result.StateCounts; counts != nil {
+		completedLabel := "completed"
+		if pull {
+			completedLabel = "merged"
+		}
+		parts = append(parts, fmt.Sprintf("%d open · %d closed · %d %s", counts.Open, counts.Closed, counts.Completed, completedLabel))
+	}
+	if len(parts) == 0 {
+		return
+	}
+	theme := newTheme(caps)
+	_ = writeStyledWithCaps(writer, caps, "\n"+theme.muted.Render(strings.Join(parts, " · "))+"\n")
+}

@@ -253,20 +253,9 @@ func TestLabelFilterMatchesEveryNameAndForwardsLimit(t *testing.T) {
 				listedTicket(t, "first-match", "docs", "bug-2"),
 				listedTicket(t, "second-match", "bug", "docs"),
 			}}
-			hook := func(options tangled.ListOpts) (*tangled.List, error) {
-				if options.MaxItems != 1 || options.Match == nil {
-					t.Fatalf("filter options=%+v", options)
-				}
-				// Fixed expectations exercise all-name matching and ambiguous names.
-				// Pagination and limit enforcement belong to the real client's tests.
-				for index, want := range []bool{false, false, true, true} {
-					var ticket tangled.Ticket
-					if err := json.Unmarshal(view.issues.Items[index].Value, &ticket); err != nil {
-						t.Fatal(err)
-					}
-					if got := options.Match(ticket); got != want {
-						t.Errorf("match for %s=%v, want %v", view.issues.Items[index].URI, got, want)
-					}
+			view.searchTicketsHook = func(repo string, options tangled.TicketSearchOpts, gotPull bool) (*tangled.List, error) {
+				if repo != "did:plc:repo" || gotPull != pull || options.MaxItems != 1 || !reflect.DeepEqual(options.Labels, []string{"bug", "docs"}) {
+					t.Fatalf("search options=%+v pull=%t", options, gotPull)
 				}
 				return &tangled.List{Items: view.issues.Items[2:3]}, nil
 			}
@@ -283,9 +272,6 @@ func TestLabelFilterMatchesEveryNameAndForwardsLimit(t *testing.T) {
 					}
 					view.issues.Items[index].Value = data
 				}
-				view.listPullsHook = hook
-			} else {
-				view.listIssuesHook = hook
 			}
 			service.appview = view
 			list := service.ListIssues

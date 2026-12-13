@@ -107,13 +107,13 @@ type testCommentService struct {
 	body         string
 }
 
-func (service *testCommentService) CommentIssue(_ context.Context, _ app.Target, _, body string) (*app.CreatedRecordResult, error) {
+func (service *testCommentService) CommentIssue(_ context.Context, _ app.Target, _, body string, _ ...app.CommentOptions) (*app.CreatedRecordResult, error) {
 	service.kind = "issue"
 	service.body = body
 	return service.commentResult()
 }
 
-func (service *testCommentService) CommentPull(_ context.Context, _ app.Target, _, body string) (*app.CreatedRecordResult, error) {
+func (service *testCommentService) CommentPull(_ context.Context, _ app.Target, _, body string, _ ...app.CommentOptions) (*app.CreatedRecordResult, error) {
 	service.kind = "pull"
 	service.body = body
 	return service.commentResult()

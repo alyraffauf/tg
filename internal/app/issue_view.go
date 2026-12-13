@@ -2,15 +2,29 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/alyraffauf/tg/tangled"
 )
 
-func (s *Service) ViewIssue(ctx context.Context, t Target, rkey string) (*ViewResult, error) {
-	return s.viewTicket(ctx, t, rkey, false)
+const pullPipelineCommitBatchSize = 25
+
+// ViewOptions controls optional detail sections fetched by ViewIssue and ViewPull.
+type ViewOptions struct {
+	Comments bool
+	Checks   bool
 }
 
-func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bool) (*ViewResult, error) {
+func (s *Service) ViewIssue(ctx context.Context, t Target, rkey string, opts ...ViewOptions) (*ViewResult, error) {
+	var options ViewOptions
+	if len(opts) > 0 {
+		options = opts[0]
+	}
+	return s.viewTicket(ctx, t, rkey, false, options)
+}
+
+func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bool, options ViewOptions) (*ViewResult, error) {
 	repo, err := s.resolveRepo(ctx, t)
 	if err != nil {
 		return nil, err
@@ -23,15 +37,18 @@ func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bo
 	sourceBranch := ""
 	var base, head, roundCID string
 	var roundCount int
+	var rounds []PatchRound
+	var patches []tangled.Patch
 	if pull {
 		if state == "completed" {
 			state = "merged"
 		}
-		patches, err := s.appview.ListPatches(ctx, item.URI)
+		patches, err = s.appview.ListPatches(ctx, item.URI)
 		if err != nil {
 			return nil, err
 		}
 		roundCount = len(patches)
+		rounds = s.buildPatchRounds(ctx, patches)
 		if roundCount > 0 {
 			latest := patches[roundCount-1]
 			base, head, roundCID = latest.Value.Base.OID, latest.Value.Head.OID, latest.CID
@@ -45,7 +62,172 @@ func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bo
 		body = ticket.Body.Text
 	}
 	labels, warnings := s.ticketLabels(ctx, stringValue(repo.Value.RepoDid), ticket.TangledLabels)
-	return &ViewResult{URI: item.URI, CID: item.CID, Rkey: rkey, Title: ticket.Title.Text, Body: body, State: state, Author: s.resolveAuthor(ctx, item.Author), CreatedAt: ticket.CreatedAt, TargetBranch: ticket.TargetBranch, SourceBranch: sourceBranch, Base: base, Head: head, RoundCID: roundCID, RoundCount: roundCount, Labels: labels, Warnings: warnings}, nil
+	result := &ViewResult{
+		URI: item.URI, CID: item.CID, Rkey: rkey, Title: ticket.Title.Text, Body: body,
+		State: state, Author: s.resolveAuthor(ctx, item.Author), CreatedAt: ticket.CreatedAt,
+		TargetBranch: ticket.TargetBranch, SourceBranch: sourceBranch, Base: base, Head: head,
+		RoundCID: roundCID, RoundCount: roundCount, Rounds: rounds, Labels: labels, Warnings: warnings,
+	}
+	if options.Comments {
+		comments, err := s.loadTicketComments(ctx, item.URI)
+		if err != nil {
+			return nil, fmt.Errorf("list comments: %w", err)
+		}
+		result.Comments = comments
+	}
+	if pull && options.Checks {
+		pipelines, err := s.loadPullPipelines(ctx, t, repo, item.URI, patches, false)
+		if err != nil {
+			return nil, fmt.Errorf("list pull request pipelines: %w", err)
+		}
+		result.Pipelines = pipelines
+	}
+	return result, nil
+}
+
+func (s *Service) buildPatchRounds(ctx context.Context, patches []tangled.Patch) []PatchRound {
+	if len(patches) == 0 {
+		return nil
+	}
+	rounds := make([]PatchRound, 0, len(patches))
+	for _, patch := range patches {
+		round := PatchRound{
+			Rkey:      extractRKey(patch.URI),
+			URI:       patch.URI,
+			CID:       patch.CID,
+			Base:      patch.Value.Base.OID,
+			Head:      patch.Value.Head.OID,
+			CreatedAt: patch.Value.CreatedAt,
+		}
+		if patch.Value.Source != nil {
+			round.SourceRepo = patch.Value.Source.Repo
+			round.SourceBranch = patch.Value.Source.Branch
+		}
+		if patch.Value.Editor != "" {
+			editor := s.resolveAuthor(ctx, patch.Value.Editor)
+			round.Editor = &editor
+		}
+		rounds = append(rounds, round)
+	}
+	return rounds
+}
+
+func (s *Service) loadTicketComments(ctx context.Context, subjectURI string) ([]Comment, error) {
+	raw, err := s.appview.ListComments(ctx, subjectURI)
+	if err != nil {
+		return nil, err
+	}
+	comments := make([]Comment, 0, len(raw))
+	for _, item := range raw {
+		authorDID := item.Editor
+		if authorDID == "" {
+			authorDID = extractDID(item.URI)
+		}
+		replyTo := ""
+		if item.ReplyTo != nil {
+			replyTo = item.ReplyTo.URI
+		}
+		comments = append(comments, Comment{
+			Rkey:      extractRKey(item.URI),
+			URI:       item.URI,
+			CID:       item.CID,
+			Author:    s.resolveAuthor(ctx, authorDID),
+			Body:      item.Body.Text,
+			ReplyTo:   replyTo,
+			CreatedAt: item.CreatedAt,
+		})
+	}
+	return comments, nil
+}
+
+func (s *Service) loadPullPipelines(ctx context.Context, target Target, repo *tangled.Repo, ticketURI string, patches []tangled.Patch, latestOnly bool) ([]Pipeline, error) {
+	if stringValue(repo.Value.Spindle) == "" || len(patches) == 0 {
+		return []Pipeline{}, nil
+	}
+	spindleHost, repoDID, err := s.pipelineRepoTarget(ctx, target, repo)
+	if err != nil {
+		return nil, err
+	}
+	heads := patchHeadCommits(patches, latestOnly)
+	if len(heads) == 0 {
+		return []Pipeline{}, nil
+	}
+	client, err := s.pipelineReadClientForRepo(ctx, repo, spindleHost, repoDID, "org.tangled.ci.queryPipelines")
+	if err != nil {
+		return nil, err
+	}
+	triggers := []string{"org.tangled.event.pullRequest"}
+	pipelines := make([]Pipeline, 0)
+	for start := 0; start < len(heads); start += pullPipelineCommitBatchSize {
+		end := min(start+pullPipelineCommitBatchSize, len(heads))
+		batch, err := queryPullPipelineBatch(ctx, client, repoDID, heads[start:end], triggers)
+		if err != nil {
+			return nil, err
+		}
+		pipelines = appendMatchingPullPipelines(pipelines, batch, ticketURI)
+	}
+	slices.SortStableFunc(pipelines, func(a, b Pipeline) int {
+		if a.CreatedAt > b.CreatedAt {
+			return -1
+		}
+		if a.CreatedAt < b.CreatedAt {
+			return 1
+		}
+		return 0
+	})
+	if latestOnly && len(pipelines) > 1 {
+		pipelines = pipelines[:1]
+	}
+	return pipelines, nil
+}
+
+func patchHeadCommits(patches []tangled.Patch, latestOnly bool) []string {
+	selected := patches
+	if latestOnly && len(patches) > 0 {
+		selected = patches[len(patches)-1:]
+	}
+	heads := make([]string, 0, len(selected))
+	seen := make(map[string]bool, len(selected))
+	for _, patch := range selected {
+		head := patch.Value.Head.OID
+		if head != "" && !seen[head] {
+			seen[head] = true
+			heads = append(heads, head)
+		}
+	}
+	return heads
+}
+
+func appendMatchingPullPipelines(dst, batch []Pipeline, ticketURI string) []Pipeline {
+	for _, p := range batch {
+		if pullURI, _ := p.Trigger["pull"].(string); pullURI != "" && ticketURI != "" && pullURI != ticketURI {
+			continue
+		}
+		dst = append(dst, p)
+	}
+	return dst
+}
+
+func queryPullPipelineBatch(ctx context.Context, client pipelineClient, repoDID string, commits, triggers []string) ([]Pipeline, error) {
+	var all []Pipeline
+	cursor := ""
+	seenCursors := make(map[string]bool)
+	for range maxPipelinePages {
+		response, err := client.QueryPipelinesByCommits(ctx, repoDID, commits, triggers, cursor)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, pipelineItems(response.Pipelines)...)
+		if response.Cursor == "" {
+			return all, nil
+		}
+		if seenCursors[response.Cursor] {
+			return nil, fmt.Errorf("pipeline pagination repeated cursor %q", response.Cursor)
+		}
+		seenCursors[response.Cursor] = true
+		cursor = response.Cursor
+	}
+	return nil, fmt.Errorf("exceeded %d pipeline pages without reaching the end of the list", maxPipelinePages)
 }
 
 // ticketLabels names a ticket's applied labels. Definitions are only read when

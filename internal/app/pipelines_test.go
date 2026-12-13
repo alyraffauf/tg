@@ -316,6 +316,10 @@ func (c *testPipelineClient) QueryPipelinesWithOptions(_ context.Context, input 
 	return response, nil
 }
 
+func (c *testPipelineClient) QueryPipelinesByCommits(ctx context.Context, repoDID string, commits, triggers []string, cursor string) (*spindle.QueryPipelinesOutput, error) {
+	return c.QueryPipelinesWithOptions(ctx, spindle.QueryPipelinesInput{Repo: repoDID, Cursor: cursor, Commits: commits, Triggers: triggers})
+}
+
 func (c *testPipelineClient) DescribeSpindle(context.Context) (*spindle.Description, error) {
 	return c.description, c.describeErr
 }

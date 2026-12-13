@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/alyraffauf/tg/tangled"
 )
@@ -18,6 +20,22 @@ type ListOptions struct {
 	// Labels keeps items carrying every named label. Names match label
 	// definitions exactly.
 	Labels []string
+	// Query runs full-text/faceted Bobbin search (org.tangled.search.query).
+	Query string
+	// Since and Until restrict matches by creation timestamp (RFC 3339 or YYYY-MM-DD).
+	Since string
+	Until string
+	// Sort selects result ordering: "created" (default) or "relevance".
+	Sort string
+}
+
+func (options ListOptions) usesSearch() bool {
+	return strings.TrimSpace(options.Query) != "" ||
+		strings.TrimSpace(options.Author) != "" ||
+		len(options.Labels) > 0 ||
+		strings.TrimSpace(options.Since) != "" ||
+		strings.TrimSpace(options.Until) != "" ||
+		options.Sort == "relevance"
 }
 
 // ListIssues lists issues in the target repository.
@@ -29,10 +47,11 @@ func (s *Service) ListIssues(ctx context.Context, t Target, options ListOptions)
 	return s.listTickets(ctx, t, options, listOptions, false)
 }
 
-// listTickets lists issues or pulls and applies label filters. The appview
-// cannot filter by label, so tg filters each page as it arrives and keeps
-// paging until the caller's limit is met or the list ends.
 func (s *Service) listTickets(ctx context.Context, t Target, options ListOptions, listOptions tangled.ListOpts, pull bool) (*ItemListResult, error) {
+	since, until, err := normalizeTicketTimeRange(options.Since, options.Until)
+	if err != nil {
+		return nil, err
+	}
 	repoDid, err := s.repoDID(ctx, t)
 	if err != nil {
 		return nil, err
@@ -45,17 +64,31 @@ func (s *Service) listTickets(ctx context.Context, t Target, options ListOptions
 		if err != nil {
 			return nil, fmt.Errorf("read label definitions for %q: %w", t.Repo, err)
 		}
-		var requiredKeySets [][]string
-		requiredKeySets, err = catalog.filterKeySets(options.Labels)
-		if err != nil {
+		if _, err = catalog.filterKeySets(options.Labels); err != nil {
 			return nil, err
-		}
-		listOptions.Match = func(ticket tangled.Ticket) bool {
-			return matchesAllLabels(ticket.TangledLabels, requiredKeySets)
 		}
 	}
 
-	list, err := s.listAppviewTickets(ctx, repoDid, listOptions, pull)
+	var list *tangled.List
+	if options.usesSearch() {
+		searchOpts := tangled.TicketSearchOpts{
+			Query:    strings.TrimSpace(options.Query),
+			State:    listOptions.State,
+			Author:   listOptions.Author,
+			Labels:   options.Labels,
+			Since:    since,
+			Until:    until,
+			Order:    listOptions.Order,
+			Limit:    defaultListLimit,
+			MaxItems: listOptions.MaxItems,
+		}
+		if options.Sort == "relevance" {
+			searchOpts.Sort = "relevance"
+		}
+		list, err = s.appview.SearchTickets(ctx, repoDid, searchOpts, pull)
+	} else {
+		list, err = s.listAppviewTickets(ctx, repoDid, listOptions, pull)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list %s for %q: %w", ticketKindPlural(pull), t.Repo, err)
 	}
@@ -72,7 +105,20 @@ func (s *Service) listTickets(ctx context.Context, t Target, options ListOptions
 	warnings = append(warnings, recordWarnings(list.Warnings)...)
 
 	items, itemWarnings := s.buildItems(ctx, list.Items, pull, catalog)
-	return &ItemListResult{Items: items, Warnings: append(warnings, itemWarnings...)}, nil
+	var stateCounts *TicketStateCounts
+	if list.StateCounts != nil {
+		stateCounts = &TicketStateCounts{
+			Open:      list.StateCounts.Open,
+			Closed:    list.StateCounts.Closed,
+			Completed: list.StateCounts.Completed,
+		}
+	}
+	return &ItemListResult{
+		Items:       items,
+		Total:       list.Total,
+		StateCounts: stateCounts,
+		Warnings:    append(warnings, itemWarnings...),
+	}, nil
 }
 
 func (s *Service) listAppviewTickets(ctx context.Context, repoDid string, listOptions tangled.ListOpts, pull bool) (*tangled.List, error) {
@@ -107,6 +153,12 @@ func (s *Service) appviewListOptions(ctx context.Context, options ListOptions, r
 	if options.Order != "" && !isAllowedValue(options.Order, []string{"asc", "desc"}) {
 		return tangled.ListOpts{}, fmt.Errorf("invalid list order %q", options.Order)
 	}
+	if options.Sort != "" && !isAllowedValue(options.Sort, []string{"created", "relevance"}) {
+		return tangled.ListOpts{}, fmt.Errorf("invalid sort mode %q (valid: created, relevance)", options.Sort)
+	}
+	if options.Sort == "relevance" && options.Order != "" {
+		return tangled.ListOpts{}, errors.New("cannot combine --sort relevance with --order")
+	}
 
 	author, err := s.resolveAuthorFilter(ctx, options.Author)
 	if err != nil {
@@ -119,6 +171,40 @@ func (s *Service) appviewListOptions(ctx context.Context, options ListOptions, r
 		MaxItems: options.Limit,
 		Order:    options.Order,
 	}, nil
+}
+
+func normalizeTicketTimeRange(rawSince, rawUntil string) (since, until string, err error) {
+	var sinceTime, untilTime time.Time
+	if strings.TrimSpace(rawSince) != "" {
+		sinceTime, since, err = parseTicketTimestamp(rawSince, false)
+		if err != nil {
+			return "", "", fmt.Errorf("invalid --since timestamp %q: %w", rawSince, err)
+		}
+	}
+	if strings.TrimSpace(rawUntil) != "" {
+		untilTime, until, err = parseTicketTimestamp(rawUntil, true)
+		if err != nil {
+			return "", "", fmt.Errorf("invalid --until timestamp %q: %w", rawUntil, err)
+		}
+	}
+	if since != "" && until != "" && sinceTime.After(untilTime) {
+		return "", "", errors.New("--since must not be after --until")
+	}
+	return since, until, nil
+}
+
+func parseTicketTimestamp(raw string, endOfDay bool) (time.Time, string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil {
+		return parsed, parsed.UTC().Format(time.RFC3339), nil
+	}
+	if parsed, err := time.Parse("2006-01-02", trimmed); err == nil {
+		if endOfDay {
+			parsed = parsed.Add(24*time.Hour - time.Second)
+		}
+		return parsed, parsed.UTC().Format(time.RFC3339), nil
+	}
+	return time.Time{}, "", errors.New("expected RFC 3339 timestamp or YYYY-MM-DD date")
 }
 
 func (s *Service) resolveAuthorFilter(ctx context.Context, author string) (string, error) {

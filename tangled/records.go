@@ -112,6 +112,7 @@ type Patch struct {
 			Repo   string `json:"repo"`
 			Branch string `json:"branch"`
 		} `json:"source,omitempty"`
+		Editor    string `json:"x-tngl-editor,omitempty"`
 		CreatedAt string `json:"createdAt"`
 	} `json:"value"`
 }

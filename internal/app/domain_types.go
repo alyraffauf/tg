@@ -18,9 +18,18 @@ type RecordWarning struct {
 	Error string `json:"error"`
 }
 
+// TicketStateCounts summarizes matching tickets by state before state filters apply.
+type TicketStateCounts struct {
+	Open      int64 `json:"open"`
+	Closed    int64 `json:"closed"`
+	Completed int64 `json:"completed"`
+}
+
 type ItemListResult struct {
-	Items    []Item          `json:"items"`
-	Warnings []RecordWarning `json:"warnings,omitempty"`
+	Items       []Item             `json:"items"`
+	Total       *int64             `json:"total,omitempty"`
+	StateCounts *TicketStateCounts `json:"stateCounts,omitempty"`
+	Warnings    []RecordWarning    `json:"warnings,omitempty"`
 }
 
 type RepoListResult struct {
@@ -186,26 +195,53 @@ type StringViewResult struct {
 	CreatedAt   string `json:"createdAt"`
 }
 
+// Comment is a single discussion comment on an issue or pull request.
+type Comment struct {
+	Rkey      string `json:"rkey"`
+	URI       string `json:"uri"`
+	CID       string `json:"cid,omitempty"`
+	Author    Author `json:"author"`
+	Body      string `json:"body"`
+	ReplyTo   string `json:"replyTo,omitempty"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// PatchRound is one submitted patch revision of a pull request.
+type PatchRound struct {
+	Rkey         string  `json:"rkey"`
+	URI          string  `json:"uri"`
+	CID          string  `json:"cid,omitempty"`
+	Base         string  `json:"base"`
+	Head         string  `json:"head"`
+	SourceRepo   string  `json:"sourceRepo,omitempty"`
+	SourceBranch string  `json:"sourceBranch,omitempty"`
+	Editor       *Author `json:"editor,omitempty"`
+	CreatedAt    string  `json:"createdAt"`
+}
+
 // ViewResult is a single issue or pull request. Branch and patch round fields
 // are only populated for pulls.
 type ViewResult struct {
-	CID          string `json:"cid,omitempty"`
-	URI          string `json:"uri,omitempty"`
-	Rkey         string `json:"rkey"`
-	Title        string `json:"title"`
-	State        string `json:"state"`
-	Body         string `json:"body,omitempty"`
-	Author       Author `json:"author"`
-	CreatedAt    string `json:"createdAt"`
-	SourceBranch string `json:"sourceBranch,omitempty"`
-	TargetBranch string `json:"targetBranch,omitempty"`
-	Base         string `json:"base,omitempty"`
-	Head         string `json:"head,omitempty"`
-	RoundCID     string `json:"roundCid,omitempty"`
-	RoundCount   int    `json:"roundCount,omitempty"`
+	CID          string       `json:"cid,omitempty"`
+	URI          string       `json:"uri,omitempty"`
+	Rkey         string       `json:"rkey"`
+	Title        string       `json:"title"`
+	State        string       `json:"state"`
+	Body         string       `json:"body,omitempty"`
+	Author       Author       `json:"author"`
+	CreatedAt    string       `json:"createdAt"`
+	SourceBranch string       `json:"sourceBranch,omitempty"`
+	TargetBranch string       `json:"targetBranch,omitempty"`
+	Base         string       `json:"base,omitempty"`
+	Head         string       `json:"head,omitempty"`
+	RoundCID     string       `json:"roundCid,omitempty"`
+	RoundCount   int          `json:"roundCount,omitempty"`
+	Rounds       []PatchRound `json:"rounds,omitempty"`
 	// Labels is always present in JSON; an unlabeled ticket has [].
-	Labels   []Label  `json:"labels"`
-	Warnings []string `json:"warnings,omitempty"`
+	Labels    []Label    `json:"labels"`
+	Comments  []Comment  `json:"comments,omitzero"`
+	Pipelines []Pipeline `json:"pipelines,omitzero"`
+	Warnings  []string   `json:"warnings,omitempty"`
 }
 
 // CreatedRecordResult is returned by any operation that creates a record.

@@ -41,6 +41,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 				return err
 			}, func(result *app.ItemListResult) {
 				renderListWithColumns(cmd.OutOrStdout(), result.Items, columns, "No pull requests found.")
+				renderListSummaryFooter(cmd.OutOrStdout(), result, true)
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})
 		},

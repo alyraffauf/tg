@@ -18,14 +18,29 @@ func (t *Tangled) listTickets(ctx context.Context, repo string, opts ListOpts, p
 		method = "org.tangled.repo.listPulls"
 	}
 	var warnings []RecordWarning
+	var total *int64
+	var stateCounts *StateCounts
+	unfiltered := opts.Match == nil && opts.Author == ""
 	items, err := fetchAllPages(ctx, opts.MaxItems, func(ctx context.Context, cursor string) ([]ListItem, *string, error) {
 		params := ticketListParams(repo, cursor, opts, pulls)
 		var page struct {
-			Items  []json.RawMessage `json:"items"`
-			Cursor *string           `json:"cursor"`
+			Items       []json.RawMessage `json:"items"`
+			Cursor      *string           `json:"cursor"`
+			Total       *int64            `json:"total"`
+			StateCounts *StateCounts      `json:"stateCounts"`
 		}
 		if err := t.Client.Get(ctx, syntax.NSID(method), params, &page); err != nil {
 			return nil, nil, err
+		}
+		if unfiltered {
+			if total == nil && page.Total != nil {
+				v := *page.Total
+				total = &v
+			}
+			if stateCounts == nil && page.StateCounts != nil {
+				c := *page.StateCounts
+				stateCounts = &c
+			}
 		}
 		decoded, pageWarnings := decodeTicketPage(page.Items, opts, pulls)
 		warnings = append(warnings, pageWarnings...)
@@ -34,7 +49,7 @@ func (t *Tangled) listTickets(ctx context.Context, repo string, opts ListOpts, p
 	if err != nil {
 		return nil, fmt.Errorf("list tickets: %w", err)
 	}
-	return &List{Items: items, Warnings: warnings}, nil
+	return &List{Items: items, Total: total, StateCounts: stateCounts, Warnings: warnings}, nil
 }
 
 func ticketListParams(repo, cursor string, opts ListOpts, pulls bool) map[string]any {

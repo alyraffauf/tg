@@ -186,17 +186,6 @@ func (c labelCatalog) editKey(name string) (string, error) {
 	}
 }
 
-// matchesAllLabels reports whether tokens satisfy every key set.
-func matchesAllLabels(tokens []tangled.LabelToken, keySets [][]string) bool {
-	applied := appliedLabelKeys(tokens)
-	for _, keys := range keySets {
-		if !slices.ContainsFunc(keys, func(key string) bool { return slices.Contains(applied, key) }) {
-			return false
-		}
-	}
-	return true
-}
-
 // checkLabelEditConflicts rejects an edit that names one label on both sides.
 func checkLabelEditConflicts(input LabelEditInput) error {
 	for _, name := range input.AddLabels {

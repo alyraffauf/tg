@@ -11,12 +11,12 @@ import (
 )
 
 type issueCommentService interface {
-	CommentIssue(context.Context, app.Target, string, string) (*app.CreatedRecordResult, error)
+	CommentIssue(context.Context, app.Target, string, string, ...app.CommentOptions) (*app.CreatedRecordResult, error)
 	TargetFromCWD(context.Context) (app.Target, error)
 }
 
 func newIssueCommentCommand(service issueCommentService) *cobra.Command {
-	var bodyText, bodyFile, repository string
+	var bodyText, bodyFile, repository, replyTo string
 
 	command := &cobra.Command{
 		Use:   "comment <record-key>",
@@ -49,7 +49,7 @@ func newIssueCommentCommand(service issueCommentService) *cobra.Command {
 				}
 				body = draft.Body
 			}
-			result, err := service.CommentIssue(ctx, target, args[0], body)
+			result, err := service.CommentIssue(ctx, target, args[0], body, app.CommentOptions{ReplyTo: replyTo})
 			if err != nil {
 				return commentSubmissionError(err, draft)
 			}
@@ -65,5 +65,6 @@ func newIssueCommentCommand(service issueCommentService) *cobra.Command {
 	command.Flags().StringVarP(&bodyFile, "body-file", "F", "", "Read comment body from file")
 	command.MarkFlagsMutuallyExclusive("body", "body-file")
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
+	command.Flags().StringVar(&replyTo, "reply-to", "", "Reply to a parent comment by record key or at:// URI")
 	return command
 }

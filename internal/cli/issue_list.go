@@ -17,6 +17,10 @@ type listFlags struct {
 	state   string
 	limit   int64
 	order   string
+	query   string
+	since   string
+	until   string
+	sort    string
 	columns string
 }
 
@@ -26,6 +30,10 @@ func (flags *listFlags) add(command *cobra.Command, states string) {
 	command.Flags().StringVar(&flags.state, "state", "", "Filter by state: "+states)
 	command.Flags().Int64Var(&flags.limit, "limit", 0, "Maximum number of results")
 	command.Flags().StringVar(&flags.order, "order", "", "Sort order: asc or desc")
+	command.Flags().StringVarP(&flags.query, "query", "q", "", "Search query (free text and Bobbin qualifiers)")
+	command.Flags().StringVar(&flags.since, "since", "", "Only items created at or after this RFC 3339 timestamp or YYYY-MM-DD date")
+	command.Flags().StringVar(&flags.until, "until", "", "Only items created at or before this RFC 3339 timestamp or YYYY-MM-DD date")
+	command.Flags().StringVar(&flags.sort, "sort", "", "Sort mode: created or relevance")
 	command.Flags().StringVar(&flags.columns, "columns", "", "Comma-separated table columns for human and Markdown output (branch is for PRs): "+validListColumnNames())
 	_ = command.RegisterFlagCompletionFunc("columns", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return completeListColumns(toComplete), cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
@@ -52,6 +60,10 @@ func (flags *listFlags) options(command *cobra.Command) (app.ListOptions, error)
 		State:  flags.state,
 		Limit:  flags.limit,
 		Order:  flags.order,
+		Query:  flags.query,
+		Since:  flags.since,
+		Until:  flags.until,
+		Sort:   flags.sort,
 	}, nil
 }
 
@@ -88,6 +100,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 				return err
 			}, func(result *app.ItemListResult) {
 				renderListWithColumns(cmd.OutOrStdout(), result.Items, columns, "No issues found.")
+				renderListSummaryFooter(cmd.OutOrStdout(), result, false)
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})
 		},
