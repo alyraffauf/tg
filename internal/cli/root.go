@@ -47,7 +47,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 	configureRoot(rootCmd)
 
 	auth := newAuthCommand(service)
-	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
+	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
 	rootCmd.AddCommand(auth)
 
 	issue := newIssueCommand(service)
@@ -102,6 +102,11 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		RequestTimeout: settings.RequestTimeout,
 	})
 	service.SetAccount(settings.Account)
+	service.SetActAs(settings.ActAs)
+	if err = service.SetReadAuth(settings.ReadAuth); err != nil {
+		renderError(errorOutput, err)
+		return err
+	}
 	if err = service.SetFosterKnot(settings.FosterKnot); err != nil {
 		renderError(errorOutput, err)
 		return err
@@ -164,6 +169,9 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	config, _ := flags.GetString("config")
 	appview, _ := flags.GetString("appview")
 	account, _ := flags.GetString("account")
+	actAs, _ := flags.GetString("act-as")
+	readAuth, _ := flags.GetString("read-auth")
+	anonymous, _ := flags.GetBool("anonymous")
 	foster, _ := flags.GetString("foster-knot")
 	via, _ := flags.GetString("via")
 	jetstream, _ := flags.GetString("jetstream")
@@ -174,6 +182,9 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		ConfigPath: config, ConfigSet: flags.Changed("config"),
 		Appview: appview, AppviewSet: flags.Changed("appview"),
 		Account: account, AccountSet: flags.Changed("account"),
+		ActAs: actAs, ActAsSet: flags.Changed("act-as"),
+		ReadAuth: readAuth, ReadAuthSet: flags.Changed("read-auth"),
+		Anonymous: anonymous, AnonymousSet: flags.Changed("anonymous"),
 		FosterKnot: foster, FosterKnotSet: flags.Changed("foster-knot"),
 		Via: via, ViaSet: flags.Changed("via"),
 		Jetstream: jetstream, JetstreamSet: flags.Changed("jetstream"),
@@ -191,5 +202,8 @@ func configureRoot(rootCmd *cobra.Command) {
 	rootCmd.PersistentFlags().String("jetstream", app.DefaultJetstream, "Jetstream WebSocket URL for live public PR watch (empty to poll)")
 	rootCmd.PersistentFlags().String("appview", defaultAppview, "Appview URL")
 	rootCmd.PersistentFlags().String("account", "", "Account handle or DID")
+	rootCmd.PersistentFlags().String("act-as", "", "Organization handle or DID to act on behalf of for this command")
+	rootCmd.PersistentFlags().String("read-auth", "viewer", "Bobbin read auth mode: viewer, proxied, signed, or none")
+	rootCmd.PersistentFlags().Bool("anonymous", false, "Read Bobbin publicly without viewer authentication (shorthand for --read-auth none)")
 	rootCmd.PersistentFlags().Duration("request-timeout", app.DefaultRequestTimeout, "Timeout for network requests and identity resolution")
 }

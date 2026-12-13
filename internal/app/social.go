@@ -66,7 +66,7 @@ func (s *Service) socialProcedure(ctx context.Context, repo *tangled.Repo, metho
 	if err = validateSocialReceipt(method, repoDID, input, receipt); err != nil {
 		return nil, nil, err
 	}
-	warnings := s.finishWrite(ctx, pds, actor, repo.IsPrivate(), receipt)
+	warnings := s.finishWrite(ctx, pds, actor, repo, receipt)
 	return &receipt, warnings, nil
 }
 
@@ -91,19 +91,72 @@ func validateSocialReceipt(method, repoDID string, input map[string]any, receipt
 	return nil
 }
 
-func (s *Service) finishWrite(ctx context.Context, pds pdsClient, actor string, private bool, receipt knot.Receipt) []string {
+const maxChangeLookupPages = 20
+
+func (s *Service) finishWrite(ctx context.Context, pds pdsClient, actor string, repo *tangled.Repo, receipt knot.Receipt) []string {
 	// The mutation has succeeded. Bound follow-up work so callers receive its
 	// receipt even when the PDS or indexer is unavailable.
 	ctx, cancel := context.WithTimeout(ctx, s.requestTimeout())
 	defer cancel()
+	if receipt.Change == "" && repo != nil && repo.Value.Knot != "" {
+		if changeID := s.lookupReceiptChange(ctx, repo, actor, receipt); changeID != "" {
+			receipt.Change = changeID
+		}
+	}
 	var warnings []string
-	if err := s.queueAttestation(ctx, pds, actor, receipt, private); err != nil {
+	if err := s.queueAttestation(ctx, pds, actor, receipt, repo.IsPrivate()); err != nil {
 		warnings = append(warnings, fmt.Sprintf("saved %s (%s), but attestation is pending: %v", receipt.URI, receipt.CID, err))
 	}
 	if err := s.appview.AwaitRecord(ctx, receipt.URI, receipt.CID); err != nil {
 		warnings = append(warnings, fmt.Sprintf("saved %s, but Bobbin has not confirmed indexing: %v", receipt.URI, err))
 	}
 	return warnings
+}
+
+// lookupReceiptChange queries org.tangled.repo.listRecordVersions as a
+// best-effort fallback when an older knot omits x-tngl-change from its write
+// receipt. ListRecordVersions returns newest-first, so the first matching CID
+// wins (preferring the current editor when editor metadata is present).
+func (s *Service) lookupReceiptChange(ctx context.Context, repo *tangled.Repo, actor string, receipt knot.Receipt) string {
+	reader, err := s.knotReaderForHost(ctx, repo.Value.Knot, stringValue(repo.Value.RepoDid), repo.IsPrivate(), "org.tangled.repo.listRecordVersions")
+	if err != nil {
+		return ""
+	}
+	seenCursors := make(map[string]bool)
+	cursor := ""
+	fallback := ""
+	for range maxChangeLookupPages {
+		page, pageErr := reader.ListRecordVersions(ctx, receipt.URI, cursor)
+		if pageErr != nil || page == nil {
+			return fallback
+		}
+		if exact, candidate := matchReceiptVersion(page.Versions, actor, receipt.CID); exact != "" {
+			return exact
+		} else if fallback == "" && candidate != "" {
+			fallback = candidate
+		}
+		if page.Cursor == "" || len(page.Versions) == 0 || seenCursors[page.Cursor] {
+			return fallback
+		}
+		seenCursors[page.Cursor] = true
+		cursor = page.Cursor
+	}
+	return fallback
+}
+
+func matchReceiptVersion(versions []knot.RecordVersion, actor, targetCID string) (exact, fallback string) {
+	for _, version := range versions {
+		if version.CID != targetCID || version.ChangeID == "" {
+			continue
+		}
+		if version.Editor == "" || actor == "" || version.Editor == actor {
+			return version.ChangeID, ""
+		}
+		if fallback == "" {
+			fallback = version.ChangeID
+		}
+	}
+	return "", fallback
 }
 
 type ticketEditInput struct {

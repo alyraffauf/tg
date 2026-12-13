@@ -3,13 +3,25 @@ package app
 import (
 	"context"
 	"net/url"
+
+	"github.com/alyraffauf/tg/atproto"
 )
+
+// ErrAuthFactorTokenRequired is returned when password login requires a
+// two-factor authentication code.
+var ErrAuthFactorTokenRequired = atproto.ErrAuthFactorTokenRequired
 
 // LoginWithPassword authenticates an account with an app password. When
 // useInsecureFileStore is true, the session is stored in plaintext instead of the keyring.
 func (s *Service) LoginWithPassword(ctx context.Context, identifier, password string, useInsecureFileStore bool) error {
+	return s.LoginWithPasswordWithFactor(ctx, identifier, password, "", useInsecureFileStore)
+}
+
+// LoginWithPasswordWithFactor authenticates an account with a password and an
+// optional two-factor authentication code.
+func (s *Service) LoginWithPasswordWithFactor(ctx context.Context, identifier, password, authFactorToken string, useInsecureFileStore bool) error {
 	s.clearViewerTokenCache()
-	err := s.auth.LoginWithPassword(ctx, identifier, password, useInsecureFileStore)
+	err := s.auth.LoginWithPasswordWithFactor(ctx, identifier, password, authFactorToken, useInsecureFileStore)
 	s.clearViewerTokenCache()
 	return err
 }

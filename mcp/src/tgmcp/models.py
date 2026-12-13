@@ -369,6 +369,8 @@ class AuthStatusResult(TGOutput):
     status: str = ""
     did: str = ""
     handle: str = ""
+    controller_did: str = ""
+    controller_handle: str = ""
 
 
 class AuthLogoutResult(TGOutput):

@@ -21,7 +21,9 @@ func NewViewerHTTPClient(base *http.Client) *http.Client {
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) > 0 {
 			origin := via[0]
-			hasAuth := origin.Header.Get("X-Tangled-Viewer") != "" || origin.Header.Get("Authorization") != ""
+			hasAuth := origin.Header.Get("X-Tangled-Viewer") != "" ||
+				origin.Header.Get("Authorization") != "" ||
+				origin.Header.Get("Atproto-Proxy") != ""
 			if hasAuth {
 				if !strings.EqualFold(origin.URL.Scheme, req.URL.Scheme) || !strings.EqualFold(origin.URL.Host, req.URL.Host) {
 					return fmt.Errorf("refusing cross-origin redirect with authentication from %s://%s to %s://%s", origin.URL.Scheme, origin.URL.Host, req.URL.Scheme, req.URL.Host)
@@ -61,14 +63,109 @@ func (t *Tangled) CreateViewerToken(ctx context.Context, serviceToken string) (*
 	return &out, nil
 }
 
-// ViewerAuth attaches a Bobbin x-tangled-viewer header on GET requests that do
-// not carry an explicit Authorization header.
-type ViewerAuth struct {
-	Token func(context.Context) (string, error)
+// ReadAuthMode controls how Bobbin GET reads authenticate when signed in.
+type ReadAuthMode string
+
+const (
+	ReadAuthViewer  ReadAuthMode = "viewer"
+	ReadAuthProxied ReadAuthMode = "proxied"
+	ReadAuthSigned  ReadAuthMode = "signed"
+	ReadAuthNone    ReadAuthMode = "none"
+)
+
+const (
+	miniDocNSID = "blue.microcosm.identity.resolveMiniDoc"
+	archiveNSID = "org.tangled.temp.git.getArchive"
+)
+
+// ParseReadAuthMode validates a Bobbin read authentication mode string.
+func ParseReadAuthMode(raw string) (ReadAuthMode, error) {
+	switch ReadAuthMode(strings.ToLower(strings.TrimSpace(raw))) {
+	case "", ReadAuthViewer:
+		return ReadAuthViewer, nil
+	case ReadAuthProxied:
+		return ReadAuthProxied, nil
+	case ReadAuthSigned:
+		return ReadAuthSigned, nil
+	case ReadAuthNone:
+		return ReadAuthNone, nil
+	default:
+		return "", fmt.Errorf("invalid read-auth mode %q: expected viewer, proxied, signed, or none", raw)
+	}
 }
 
-func (a ViewerAuth) DoWithAuth(c *http.Client, req *http.Request, _ syntax.NSID) (*http.Response, error) {
-	if req.Method == http.MethodGet && req.Header.Get("Authorization") == "" && a.Token != nil {
+// ViewerAuth authenticates optional-auth Bobbin GET requests according to Mode.
+type ViewerAuth struct {
+	Mode         func() ReadAuthMode
+	Token        func(context.Context) (string, error)
+	Proxy        func(*http.Request, syntax.NSID) (*http.Response, bool, error)
+	ServiceToken func(context.Context, syntax.NSID) (string, error)
+}
+
+func (a ViewerAuth) activeMode() ReadAuthMode {
+	if a.Mode == nil {
+		return ReadAuthViewer
+	}
+	mode := a.Mode()
+	if mode == "" {
+		return ReadAuthViewer
+	}
+	return mode
+}
+
+func (a ViewerAuth) DoWithAuth(c *http.Client, req *http.Request, endpoint syntax.NSID) (*http.Response, error) {
+	if req.Method != http.MethodGet || req.Header.Get("Authorization") != "" {
+		return c.Do(req) //nolint:gosec // appview host URL is configured by the caller
+	}
+	mode := a.activeMode()
+	switch mode {
+	case ReadAuthNone:
+		return c.Do(req) //nolint:gosec // appview host URL is configured by the caller
+	case ReadAuthProxied:
+		return a.doProxied(c, req, endpoint)
+	case ReadAuthSigned:
+		return a.doSigned(c, req, endpoint)
+	case ReadAuthViewer:
+		return a.doViewer(c, req)
+	default:
+		return a.doViewer(c, req)
+	}
+}
+
+func (a ViewerAuth) doProxied(c *http.Client, req *http.Request, endpoint syntax.NSID) (*http.Response, error) {
+	if string(endpoint) == miniDocNSID {
+		return c.Do(req) //nolint:gosec // appview host URL is configured by the caller
+	}
+	if string(endpoint) == archiveNSID || a.Proxy == nil {
+		// Archive redirects cannot pass through a PDS proxy; fall through to direct service auth.
+		return a.doSigned(c, req, endpoint)
+	}
+	resp, proxied, err := a.Proxy(req, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if proxied {
+		return resp, nil
+	}
+	return c.Do(req) //nolint:gosec // appview host URL is configured by the caller
+}
+
+func (a ViewerAuth) doSigned(c *http.Client, req *http.Request, endpoint syntax.NSID) (*http.Response, error) {
+	if string(endpoint) != miniDocNSID && a.ServiceToken != nil {
+		token, err := a.ServiceToken(req.Context(), endpoint)
+		if err != nil {
+			return nil, err
+		}
+		if token != "" {
+			req.Header.Del("Atproto-Proxy")
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+	}
+	return c.Do(req) //nolint:gosec // appview host URL is configured by the caller
+}
+
+func (a ViewerAuth) doViewer(c *http.Client, req *http.Request) (*http.Response, error) {
+	if a.Token != nil {
 		if token, err := a.Token(req.Context()); err == nil && token != "" {
 			req.Header.Set("X-Tangled-Viewer", token)
 		}

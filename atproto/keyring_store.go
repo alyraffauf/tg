@@ -87,8 +87,9 @@ type Account struct {
 }
 
 type accountIndex struct {
-	ActiveDID string    `json:"activeDid,omitempty"`
-	Accounts  []Account `json:"accounts"`
+	ActiveDID     string    `json:"activeDid,omitempty"`
+	ControllerDID string    `json:"controllerDid,omitempty"`
+	Accounts      []Account `json:"accounts"`
 }
 
 func sessionKey(did string) string { return "oauth:" + did }
@@ -245,10 +246,22 @@ func (s *KeyringStore) removeAccountLocked(index *accountIndex, did, method stri
 	index.Accounts = slices.DeleteFunc(index.Accounts, func(a Account) bool {
 		return a.DID == did && a.Method == method
 	})
-	if index.ActiveDID == did && len(index.Accounts) > 0 {
-		index.ActiveDID = index.Accounts[0].DID
+	if index.ControllerDID == did {
+		index.ControllerDID = ""
+	}
+	if index.ActiveDID == did {
+		switch {
+		case index.ControllerDID != "":
+			index.ActiveDID = index.ControllerDID
+			index.ControllerDID = ""
+		case len(index.Accounts) > 0:
+			index.ActiveDID = index.Accounts[0].DID
+		default:
+			index.ActiveDID = ""
+		}
 	} else if len(index.Accounts) == 0 {
 		index.ActiveDID = ""
+		index.ControllerDID = ""
 	}
 }
 
@@ -284,6 +297,19 @@ func (s *KeyringStore) Account(selector string) (Account, error) {
 	return findAccount(index, selector)
 }
 
+func (s *KeyringStore) verifyAccountSessionLocked(account Account) error {
+	switch account.Method {
+	case AuthMethodOAuth:
+		var session oauth.ClientSessionData
+		return s.getSecret(sessionKey(account.DID), &session)
+	case AuthMethodPassword:
+		var session atclient.PasswordSessionData
+		return s.getSecret(passwordKey(account.DID), &session)
+	default:
+		return fmt.Errorf("unsupported auth method %q", account.Method)
+	}
+}
+
 func (s *KeyringStore) SelectAccount(selector string) (Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -295,22 +321,92 @@ func (s *KeyringStore) SelectAccount(selector string) (Account, error) {
 	if err != nil {
 		return Account{}, err
 	}
-	switch account.Method {
-	case AuthMethodOAuth:
-		var session oauth.ClientSessionData
-		if err := s.getSecret(sessionKey(account.DID), &session); err != nil {
-			return Account{}, err
-		}
-	case AuthMethodPassword:
-		var session atclient.PasswordSessionData
-		if err := s.getSecret(passwordKey(account.DID), &session); err != nil {
-			return Account{}, err
-		}
-	default:
-		return Account{}, fmt.Errorf("unsupported auth method %q", account.Method)
+	if err := s.verifyAccountSessionLocked(account); err != nil {
+		return Account{}, err
 	}
 	index.ActiveDID = account.DID
+	index.ControllerDID = ""
 	return account, s.saveIndexLocked(index)
+}
+
+// ActAs activates orgSelector as the active account while recording the current
+// controller account so ExitOrg can return to it.
+func (s *KeyringStore) ActAs(orgSelector string) (org, controller Account, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	index, err := s.loadIndexLocked()
+	if err != nil {
+		return Account{}, Account{}, err
+	}
+	controllerSelector := index.ControllerDID
+	if controllerSelector == "" {
+		controllerSelector = index.ActiveDID
+	}
+	controller, err = findAccount(index, controllerSelector)
+	if err != nil {
+		if errors.Is(err, keyring.ErrNotFound) {
+			return Account{}, Account{}, ErrNotAuthenticated
+		}
+		return Account{}, Account{}, err
+	}
+	org, err = findAccount(index, orgSelector)
+	if err != nil {
+		return Account{}, Account{}, err
+	}
+	if org.DID == controller.DID {
+		return Account{}, Account{}, errors.New("already using that account as controller")
+	}
+	if err := s.verifyAccountSessionLocked(org); err != nil {
+		return Account{}, Account{}, err
+	}
+	index.ActiveDID = org.DID
+	index.ControllerDID = controller.DID
+	if err := s.saveIndexLocked(index); err != nil {
+		return Account{}, Account{}, err
+	}
+	return org, controller, nil
+}
+
+// ExitOrg clears active organization delegation and restores the controller account.
+func (s *KeyringStore) ExitOrg() (controller Account, exitedOrgDID string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	index, err := s.loadIndexLocked()
+	if err != nil {
+		return Account{}, "", err
+	}
+	if index.ControllerDID == "" {
+		return Account{}, "", ErrNotActingAsOrg
+	}
+	exitedOrgDID = index.ActiveDID
+	controller, err = findAccount(index, index.ControllerDID)
+	if err != nil {
+		return Account{}, "", err
+	}
+	if err := s.verifyAccountSessionLocked(controller); err != nil {
+		return Account{}, "", err
+	}
+	index.ActiveDID = controller.DID
+	index.ControllerDID = ""
+	if err := s.saveIndexLocked(index); err != nil {
+		return Account{}, "", err
+	}
+	return controller, exitedOrgDID, nil
+}
+
+// ControllerDID returns the controller account DID when acting on behalf of an
+// organization, or an empty string otherwise.
+func (s *KeyringStore) ControllerDID() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	index, err := s.loadIndexLocked()
+	if err != nil {
+		if errors.Is(err, keyring.ErrNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return index.ControllerDID, nil
 }
 
 func (s *KeyringStore) SetAccountHandle(did, handle string) error {

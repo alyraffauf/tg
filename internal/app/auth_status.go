@@ -19,10 +19,16 @@ func (s *Service) AuthStatus(ctx context.Context) (*AuthStatusResult, error) {
 		return nil, fmt.Errorf("check session: %w", err)
 	}
 	author := s.resolveAuthor(ctx, did.String())
-	return &AuthStatusResult{
+	result := &AuthStatusResult{
 		Authenticated: true,
 		Status:        status,
 		DID:           author.DID,
 		Handle:        author.Handle,
-	}, nil
+	}
+	if controllerDID, ctrlErr := s.auth.ControllerDID(); ctrlErr == nil && controllerDID != "" && controllerDID != author.DID {
+		controller := s.resolveAuthor(ctx, controllerDID)
+		result.ControllerDID = controller.DID
+		result.ControllerHandle = controller.Handle
+	}
+	return result, nil
 }

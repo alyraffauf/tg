@@ -426,10 +426,23 @@ type SSHKeyAddResult struct {
 
 // AuthStatusResult is returned by an auth status probe.
 type AuthStatusResult struct {
-	Authenticated bool   `json:"authenticated"`
-	Status        string `json:"status,omitempty"`
-	DID           string `json:"did,omitempty"`
-	Handle        string `json:"handle,omitempty"`
+	Authenticated    bool   `json:"authenticated"`
+	Status           string `json:"status,omitempty"`
+	DID              string `json:"did,omitempty"`
+	Handle           string `json:"handle,omitempty"`
+	ControllerDID    string `json:"controllerDid,omitempty"`
+	ControllerHandle string `json:"controllerHandle,omitempty"`
+}
+
+// AuthDelegationResult is returned when entering or leaving organization delegation.
+type AuthDelegationResult struct {
+	Active           bool   `json:"active"`
+	DID              string `json:"did"`
+	Handle           string `json:"handle"`
+	Method           string `json:"method"`
+	ControllerDID    string `json:"controllerDid,omitempty"`
+	ControllerHandle string `json:"controllerHandle,omitempty"`
+	ExitedOrgDID     string `json:"exitedOrgDid,omitempty"`
 }
 
 // AuthLogoutResult is returned by logout. WasLoggedIn reports whether a

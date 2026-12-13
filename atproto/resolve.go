@@ -44,7 +44,7 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 	transport.TLSHandshakeTimeout = timeout
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: transport,
+		Transport: &RetryTransport{Base: transport},
 	}
 }
 
@@ -60,7 +60,7 @@ func NewPublicHTTPClient(timeout time.Duration) *http.Client {
 // also restricts dialing to public IP addresses via ssrf.PublicOnlyDialer.
 func NewRestrictedHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
 	client := NewHTTPClient(timeout)
-	if transport, ok := client.Transport.(*http.Transport); ok {
+	if transport := unwrapHTTPTransport(client.Transport); transport != nil {
 		transport.Proxy = nil
 		if !allowPrivate {
 			ssrfDialer := ssrf.PublicOnlyDialer()

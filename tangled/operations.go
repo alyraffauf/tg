@@ -7,27 +7,101 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 )
 
+const (
+	defaultAwaitBudget       = 30 * time.Second
+	defaultAwaitInitialDelay = 250 * time.Millisecond
+	defaultAwaitMaxDelay     = 2 * time.Second
+)
+
 func (t *Tangled) AwaitRecord(ctx context.Context, uri, cid string) error {
-	var out struct {
-		Status string `json:"status"`
-		Detail string `json:"detail"`
-	}
 	params := map[string]any{"uri": uri}
 	if cid != "" {
 		params["cid"] = cid
 	}
-	if err := t.Client.Get(ctx, syntax.NSID("org.tangled.bobbin.awaitRecord"), params, &out); err != nil {
-		return err
+	budget := t.AwaitBudget
+	if budget <= 0 {
+		budget = defaultAwaitBudget
 	}
-	if out.Status != "indexed" && out.Status != "deleted" {
-		return fmt.Errorf("record rejected by Bobbin: %s", out.Detail)
+	delay := t.AwaitInitialDelay
+	if delay <= 0 {
+		delay = defaultAwaitInitialDelay
 	}
-	return nil
+	maxDelay := t.AwaitMaxDelay
+	if maxDelay <= 0 {
+		maxDelay = defaultAwaitMaxDelay
+	}
+	nowFn := t.AwaitNow
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	sleepFn := t.AwaitSleep
+	if sleepFn == nil {
+		sleepFn = sleepAwaitContext
+	}
+	deadline := nowFn().Add(budget)
+
+	for {
+		var out struct {
+			Status string `json:"status"`
+			Detail string `json:"detail"`
+		}
+		err := t.Client.Get(ctx, syntax.NSID("org.tangled.bobbin.awaitRecord"), params, &out)
+		if err == nil {
+			if out.Status == "indexed" || out.Status == "deleted" {
+				return nil
+			}
+			return fmt.Errorf("record rejected by Bobbin: %s", out.Detail)
+		}
+		if ctx.Err() != nil || !isRetryableAwaitError(err) {
+			return err
+		}
+		remaining := deadline.Sub(nowFn())
+		if remaining <= 0 {
+			return err
+		}
+		wait := min(delay, remaining)
+		if sleepErr := sleepFn(ctx, wait); sleepErr != nil {
+			return sleepErr
+		}
+		delay = min(delay*2, maxDelay)
+	}
+}
+
+func isRetryableAwaitError(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if apiErr, ok := errors.AsType[*atclient.APIError](err); ok {
+		switch apiErr.StatusCode {
+		case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		}
+		name := strings.ToLower(strings.TrimSpace(apiErr.Name))
+		return name == "notsettled" || name == "overloaded" || name == "ratelimitexceeded"
+	}
+	// Transient transport/network errors are retryable within the await budget.
+	return true
+}
+
+func sleepAwaitContext(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (t *Tangled) FormatPatch(ctx context.Context, repo, base, head string) ([]byte, error) {

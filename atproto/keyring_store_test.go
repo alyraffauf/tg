@@ -736,3 +736,81 @@ func TestKeyringStore_SetAccountOAuthClient(t *testing.T) {
 		t.Fatalf("token refresh clobbered OAuth client identity: %+v", account)
 	}
 }
+
+func TestKeyringStore_ActAsAndExitOrg(t *testing.T) {
+	store := testKeyringStore(newFakeKeyring())
+	ctx := context.Background()
+	userDID := mustDID(t, "did:plc:useruseruseruseruseruser")
+	orgOneDID := mustDID(t, "did:plc:orgoneorgoneorgoneorgone")
+	orgTwoDID := mustDID(t, "did:plc:orgtwoorgtwoorgtwoorgtwo")
+
+	for _, pair := range []struct {
+		did    syntax.DID
+		handle string
+	}{
+		{userDID, "alice.test"},
+		{orgOneDID, "acme.test"},
+		{orgTwoDID, "beta.test"},
+	} {
+		if err := store.SavePasswordSession(ctx, samplePasswordSession(pair.did, "https://pds.example")); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SetAccountHandle(pair.did.String(), pair.handle); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.SelectAccount(userDID.String()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := store.ExitOrg(); !errors.Is(err, ErrNotActingAsOrg) {
+		t.Fatalf("ExitOrg before ActAs = %v, want ErrNotActingAsOrg", err)
+	}
+
+	org, controller, err := store.ActAs("acme.test")
+	if err != nil {
+		t.Fatalf("ActAs(acme.test) error = %v", err)
+	}
+	if org.DID != orgOneDID.String() || controller.DID != userDID.String() {
+		t.Fatalf("ActAs = (%+v, %+v)", org, controller)
+	}
+	if gotController, ctrlErr := store.ControllerDID(); ctrlErr != nil || gotController != userDID.String() {
+		t.Fatalf("ControllerDID() = (%q, %v), want %q", gotController, ctrlErr, userDID)
+	}
+
+	// Switching directly to a second org preserves the original personal controller.
+	org2, controller2, err := store.ActAs("beta.test")
+	if err != nil {
+		t.Fatalf("ActAs(beta.test) error = %v", err)
+	}
+	if org2.DID != orgTwoDID.String() || controller2.DID != userDID.String() {
+		t.Fatalf("ActAs(beta.test) = (%+v, %+v)", org2, controller2)
+	}
+
+	// Exiting restores the controller and clears ControllerDID.
+	restored, exitedOrg, err := store.ExitOrg()
+	if err != nil {
+		t.Fatalf("ExitOrg() error = %v", err)
+	}
+	if restored.DID != userDID.String() || exitedOrg != orgTwoDID.String() {
+		t.Fatalf("ExitOrg() = (%+v, %q)", restored, exitedOrg)
+	}
+	if gotController, ctrlErr := store.ControllerDID(); ctrlErr != nil || gotController != "" {
+		t.Fatalf("ControllerDID after exit = (%q, %v), want empty", gotController, ctrlErr)
+	}
+
+	// Logging out while delegated restores the controller account.
+	if _, _, err = store.ActAs("acme.test"); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.DeletePasswordSession(ctx, orgOneDID); err != nil {
+		t.Fatal(err)
+	}
+	_, active, err := store.Accounts()
+	if err != nil || active != userDID.String() {
+		t.Fatalf("active after org logout = (%q, %v), want %q", active, err, userDID)
+	}
+	if gotController, err := store.ControllerDID(); err != nil || gotController != "" {
+		t.Fatalf("ControllerDID after org logout = (%q, %v), want empty", gotController, err)
+	}
+}

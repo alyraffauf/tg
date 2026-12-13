@@ -114,9 +114,9 @@ func TestNewDirectoryConfiguresTimeouts(t *testing.T) {
 	if bdir.PLCClient == nil || bdir.PLCClient.Timeout != want {
 		t.Fatalf("PLCClient = %+v, want timeout %v", bdir.PLCClient, want)
 	}
-	plcTransport, ok := bdir.PLCClient.Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("PLCClient.Transport = %T, want *http.Transport", bdir.PLCClient.Transport)
+	plcTransport := unwrapHTTPTransport(bdir.PLCClient.Transport)
+	if plcTransport == nil {
+		t.Fatalf("PLCClient.Transport = %T, want underlying *http.Transport", bdir.PLCClient.Transport)
 	}
 	if plcTransport.TLSHandshakeTimeout != want {
 		t.Errorf("PLCClient TLSHandshakeTimeout = %v, want %v", plcTransport.TLSHandshakeTimeout, want)
@@ -129,9 +129,12 @@ func TestNewHTTPClientConfiguresTimeouts(t *testing.T) {
 	if client.Timeout != want {
 		t.Errorf("client.Timeout = %v, want %v", client.Timeout, want)
 	}
-	transport, ok := client.Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("client.Transport = %T, want *http.Transport", client.Transport)
+	if _, ok := client.Transport.(*RetryTransport); !ok {
+		t.Fatalf("client.Transport = %T, want *RetryTransport", client.Transport)
+	}
+	transport := unwrapHTTPTransport(client.Transport)
+	if transport == nil {
+		t.Fatalf("client.Transport = %T, want underlying *http.Transport", client.Transport)
 	}
 	if transport.TLSHandshakeTimeout != want {
 		t.Errorf("TLSHandshakeTimeout = %v, want %v", transport.TLSHandshakeTimeout, want)
@@ -140,9 +143,9 @@ func TestNewHTTPClientConfiguresTimeouts(t *testing.T) {
 
 func TestNewPublicHTTPClientDisablesProxy(t *testing.T) {
 	client := NewPublicHTTPClient(5 * time.Second)
-	transport, ok := client.Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("Transport = %T, want *http.Transport", client.Transport)
+	transport := unwrapHTTPTransport(client.Transport)
+	if transport == nil {
+		t.Fatalf("Transport = %T, want underlying *http.Transport", client.Transport)
 	}
 	if transport.Proxy != nil {
 		t.Fatal("NewPublicHTTPClient transport.Proxy != nil; environment proxy could bypass SSRF dialer")
@@ -151,12 +154,12 @@ func TestNewPublicHTTPClientDisablesProxy(t *testing.T) {
 
 func TestNewRestrictedHTTPClientAndPublicDirectory(t *testing.T) {
 	pub := NewRestrictedHTTPClient(5*time.Second, false)
-	if transport, ok := pub.Transport.(*http.Transport); !ok || transport.Proxy != nil {
-		t.Fatalf("public client Transport = %T, want *http.Transport with nil Proxy", pub.Transport)
+	if transport := unwrapHTTPTransport(pub.Transport); transport == nil || transport.Proxy != nil {
+		t.Fatalf("public client Transport = %T, want underlying *http.Transport with nil Proxy", pub.Transport)
 	}
 	priv := NewRestrictedHTTPClient(5*time.Second, true)
-	if transport, ok := priv.Transport.(*http.Transport); !ok || transport.Proxy != nil {
-		t.Fatalf("approved-private client Transport = %T, want *http.Transport with nil Proxy", priv.Transport)
+	if transport := unwrapHTTPTransport(priv.Transport); transport == nil || transport.Proxy != nil {
+		t.Fatalf("approved-private client Transport = %T, want underlying *http.Transport with nil Proxy", priv.Transport)
 	}
 	if priv.CheckRedirect == nil {
 		t.Fatal("approved-private client must still disable redirects")
@@ -174,7 +177,7 @@ func TestNewRestrictedHTTPClientAndPublicDirectory(t *testing.T) {
 	if bdir.PLCClient == nil || bdir.PLCClient.CheckRedirect == nil {
 		t.Fatal("NewPublicDirectory PLCClient missing restricted CheckRedirect")
 	}
-	if pt, ok := bdir.PLCClient.Transport.(*http.Transport); !ok || pt.Proxy != nil {
-		t.Fatalf("NewPublicDirectory PLCClient transport = %T, want *http.Transport with nil Proxy", bdir.PLCClient.Transport)
+	if pt := unwrapHTTPTransport(bdir.PLCClient.Transport); pt == nil || pt.Proxy != nil {
+		t.Fatalf("NewPublicDirectory PLCClient transport = %T, want underlying *http.Transport with nil Proxy", bdir.PLCClient.Transport)
 	}
 }

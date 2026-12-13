@@ -88,6 +88,8 @@ func renderAuthMarkdownValue(writer io.Writer, data any) (bool, error) {
 			{"DID", markdownCode(v.DID)},
 			{"Method", escapeMarkdownInline(v.Method)},
 		})
+	case *app.AuthDelegationResult:
+		return true, renderAuthDelegationMarkdown(writer, v)
 	case *app.AuthStatusResult:
 		return true, renderAuthStatusMarkdown(writer, v)
 	case *app.AuthLogoutResult:
@@ -865,12 +867,18 @@ func renderAuthStatusMarkdown(writer io.Writer, result *app.AuthStatusResult) er
 			{"Action", markdownCode("tg auth login <handle>")},
 		})
 	}
-	fields := make([]detailField, 0, 4)
+	fields := make([]detailField, 0, 6)
 	if result.Handle != "" {
 		fields = append(fields, detailField{"Account", escapeMarkdownInline(result.Handle)})
 	}
 	if result.DID != "" {
 		fields = append(fields, detailField{"DID", markdownCode(result.DID)})
+	}
+	if result.ControllerHandle != "" {
+		fields = append(fields, detailField{"Controller", escapeMarkdownInline(result.ControllerHandle)})
+	}
+	if result.ControllerDID != "" {
+		fields = append(fields, detailField{"Controller DID", markdownCode(result.ControllerDID)})
 	}
 	switch result.Status {
 	case app.SessionStatusActive:
@@ -886,6 +894,27 @@ func renderAuthStatusMarkdown(writer io.Writer, result *app.AuthStatusResult) er
 		)
 		return renderMarkdownFields(writer, "Could not verify session", fields)
 	}
+}
+
+func renderAuthDelegationMarkdown(writer io.Writer, result *app.AuthDelegationResult) error {
+	if result.ExitedOrgDID != "" {
+		return renderMarkdownFields(writer, "Returned to controller account", []detailField{
+			{"Account", escapeMarkdownInline(result.Handle)},
+			{"DID", markdownCode(result.DID)},
+			{"Exited", markdownCode(result.ExitedOrgDID)},
+		})
+	}
+	fields := []detailField{
+		{"Account", escapeMarkdownInline(result.Handle)},
+		{"DID", markdownCode(result.DID)},
+	}
+	if result.ControllerHandle != "" {
+		fields = append(fields, detailField{"Controller", escapeMarkdownInline(result.ControllerHandle)})
+	}
+	if result.ControllerDID != "" {
+		fields = append(fields, detailField{"Controller DID", markdownCode(result.ControllerDID)})
+	}
+	return renderMarkdownFields(writer, "Acting as organization", fields)
 }
 
 func renderAttestationListMarkdown(writer io.Writer, result *app.AttestationListResult) error {

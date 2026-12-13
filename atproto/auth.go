@@ -17,8 +17,10 @@ import (
 )
 
 var (
-	ErrNotAuthenticated   = errors.New("not authenticated")
-	ErrOAuthScopeMismatch = errors.New("OAuth permissions changed")
+	ErrNotAuthenticated        = errors.New("not authenticated")
+	ErrOAuthScopeMismatch      = errors.New("OAuth permissions changed")
+	ErrAuthFactorTokenRequired = errors.New("two-factor authentication code required")
+	ErrNotActingAsOrg          = errors.New("not currently acting as an organization")
 )
 
 const (
@@ -50,6 +52,7 @@ type AuthManager struct {
 	insecureStore     *insecureFileStore
 	client            *http.Client
 	selector          string
+	actAsSelector     string
 	pendingIdentifier string
 }
 
@@ -63,6 +66,86 @@ const (
 
 func (m *AuthManager) SetAccount(selector string) {
 	m.selector = selector
+}
+
+// SetActAs temporarily delegates operations in this process to orgSelector
+// while preserving the active account as controller.
+func (m *AuthManager) SetActAs(orgSelector string) {
+	m.actAsSelector = strings.TrimSpace(orgSelector)
+}
+
+// ActAs switches the persisted active session to orgSelector while remembering
+// the controller account so ExitOrg can restore it.
+func (m *AuthManager) ActAs(orgSelector string) (Account, Account, error) {
+	org, controller, err := m.store.ActAs(strings.TrimSpace(orgSelector))
+	if err != nil {
+		return Account{}, Account{}, err
+	}
+	if m.insecureStore != nil {
+		if activeErr := m.insecureStore.setActive(false); activeErr != nil {
+			return Account{}, Account{}, activeErr
+		}
+	}
+	m.selector = org.DID
+	m.actAsSelector = ""
+	return org, controller, nil
+}
+
+// ExitOrg leaves organization delegation and restores the controller account.
+func (m *AuthManager) ExitOrg() (Account, string, error) {
+	controller, exitedOrgDID, err := m.store.ExitOrg()
+	if err != nil {
+		return Account{}, "", err
+	}
+	m.selector = controller.DID
+	m.actAsSelector = ""
+	return controller, exitedOrgDID, nil
+}
+
+// ControllerDID returns the controller account DID when acting on behalf of an
+// organization (either persisted via ActAs or scoped via SetActAs).
+func (m *AuthManager) ControllerDID() (string, error) {
+	if m.actAsSelector != "" {
+		return m.scopedControllerDID()
+	}
+	storedController, err := m.store.ControllerDID()
+	if err != nil || storedController == "" || m.selector == "" {
+		return storedController, err
+	}
+	return m.selectorControllerDID(storedController)
+}
+
+func (m *AuthManager) scopedControllerDID() (string, error) {
+	baseAccount, _, err := m.baseActiveAccount()
+	if err != nil {
+		if errors.Is(err, ErrNotAuthenticated) {
+			return "", nil
+		}
+		return "", err
+	}
+	orgAccount, _, err := m.activeAccount()
+	if err != nil {
+		return "", err
+	}
+	if orgAccount.DID == baseAccount.DID {
+		return "", nil
+	}
+	return baseAccount.DID, nil
+}
+
+func (m *AuthManager) selectorControllerDID(storedController string) (string, error) {
+	active, _, err := m.activeAccount()
+	if err != nil {
+		if errors.Is(err, ErrNotAuthenticated) {
+			return "", nil
+		}
+		return "", err
+	}
+	_, storedActive, _ := m.store.Accounts()
+	if active.DID == storedActive {
+		return storedController, nil
+	}
+	return "", nil
 }
 
 // Accounts lists stored accounts from both credential stores. A file account
@@ -113,10 +196,21 @@ func (m *AuthManager) SelectAccount(selector string) (Account, error) {
 }
 
 func (m *AuthManager) activeAccount() (Account, sessionSource, error) {
+	if m.actAsSelector != "" {
+		return m.lookupAccount(m.actAsSelector)
+	}
+	return m.baseActiveAccount()
+}
+
+func (m *AuthManager) baseActiveAccount() (Account, sessionSource, error) {
 	selector := m.selector
 	if selector == "" && m.insecureStore != nil {
 		selector = m.insecureStore.activeDID()
 	}
+	return m.lookupAccount(selector)
+}
+
+func (m *AuthManager) lookupAccount(selector string) (Account, sessionSource, error) {
 	// Prefer the keyring when the selected account exists in both stores.
 	account, err := m.store.Account(selector)
 	if err == nil {
@@ -193,6 +287,12 @@ func (m *AuthManager) SetCallbackURL(callbackURL string) {
 // for headless systems without a Secret Service provider. Keyring-backed logins
 // replace any existing OAuth session for the account.
 func (m *AuthManager) LoginWithPassword(ctx context.Context, identifier, password string, useInsecureFileStore bool) error {
+	return m.LoginWithPasswordWithFactor(ctx, identifier, password, "", useInsecureFileStore)
+}
+
+// LoginWithPasswordWithFactor authenticates with an atproto password and an
+// optional two-factor authentication code (authFactorToken).
+func (m *AuthManager) LoginWithPasswordWithFactor(ctx context.Context, identifier, password, authFactorToken string, useInsecureFileStore bool) error {
 	if useInsecureFileStore && m.insecureStore == nil {
 		return errors.New("insecure credential storage is unavailable")
 	}
@@ -215,8 +315,11 @@ func (m *AuthManager) LoginWithPassword(ctx context.Context, identifier, passwor
 	if m.app != nil && m.app.Dir != nil {
 		dir = m.app.Dir
 	}
-	client, err := atclient.LoginWithPassword(ctx, dir, parsedIdentifier, password, "", persist)
+	client, err := atclient.LoginWithPassword(ctx, dir, parsedIdentifier, password, strings.TrimSpace(authFactorToken), persist)
 	if err != nil {
+		if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && strings.EqualFold(apiErr.Name, "AuthFactorTokenRequired") {
+			return fmt.Errorf("%w: %w", ErrAuthFactorTokenRequired, err)
+		}
 		return err
 	}
 	passwordAuth, ok := client.Auth.(*atclient.PasswordAuth)

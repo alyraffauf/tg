@@ -28,6 +28,7 @@ type Service struct {
 	jetstreamURL         string
 	attestationDirectory string
 	appviewHost          string
+	readAuthMode         tangled.ReadAuthMode
 	viewerMu             sync.Mutex
 	viewerCache          viewerTokenCache
 	resolver             identityResolver
@@ -107,7 +108,12 @@ func NewWithOptions(appviewHost string, opts Options) *Service {
 		Client: &atclient.APIClient{
 			Client: tangled.NewViewerHTTPClient(httpClient),
 			Host:   appviewHost,
-			Auth:   tangled.ViewerAuth{Token: service.viewerToken},
+			Auth: tangled.ViewerAuth{
+				Mode:         service.readAuthModeValue,
+				Token:        service.viewerToken,
+				Proxy:        service.proxyBobbinRead,
+				ServiceToken: service.bobbinReadServiceToken,
+			},
 		},
 		Logger: slog.Default(),
 	}
@@ -132,6 +138,35 @@ func (s *Service) SetOAuthCallbackURL(callbackURL string) {
 func (s *Service) SetAccount(selector string) {
 	s.auth.SetAccount(selector)
 	s.clearViewerTokenCache()
+}
+
+// SetActAs temporarily delegates operations in this process to orgSelector
+// while retaining the current account as controller.
+func (s *Service) SetActAs(orgSelector string) {
+	s.auth.SetActAs(orgSelector)
+	s.clearViewerTokenCache()
+}
+
+// SetReadAuth configures how Bobbin GET reads authenticate: viewer (default),
+// proxied (PDS atproto-proxy), signed (service-auth Bearer), or none (anonymous).
+func (s *Service) SetReadAuth(raw string) error {
+	mode, err := tangled.ParseReadAuthMode(raw)
+	if err != nil {
+		return err
+	}
+	s.viewerMu.Lock()
+	s.readAuthMode = mode
+	s.viewerMu.Unlock()
+	return nil
+}
+
+func (s *Service) readAuthModeValue() tangled.ReadAuthMode {
+	s.viewerMu.Lock()
+	defer s.viewerMu.Unlock()
+	if s.readAuthMode == "" {
+		return tangled.ReadAuthViewer
+	}
+	return s.readAuthMode
 }
 
 // SetFosterKnot configures an explicit read-only migration host.

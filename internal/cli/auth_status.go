@@ -81,10 +81,16 @@ func writeAuthHeading(writer io.Writer, style lipgloss.Style, icon, text string)
 
 func writeAuthIdentity(writer io.Writer, styles authOutputStyles, result *app.AuthStatusResult) {
 	if result.Handle != "" {
-		writeAuthDetail(writer, styles, "Account", styles.value.Render(result.Handle))
+		writeAuthDetail(writer, styles, "Account", styles.value.Render(terminalCommentText(result.Handle)))
 	}
 	if result.DID != "" {
-		writeAuthDetail(writer, styles, "DID", styles.dim.Render(result.DID))
+		writeAuthDetail(writer, styles, "DID", styles.dim.Render(terminalCommentText(result.DID)))
+	}
+	if result.ControllerHandle != "" {
+		writeAuthDetail(writer, styles, "Controller", styles.value.Render(terminalCommentText(result.ControllerHandle)))
+	}
+	if result.ControllerDID != "" {
+		writeAuthDetail(writer, styles, "Controller DID", styles.dim.Render(terminalCommentText(result.ControllerDID)))
 	}
 }
 

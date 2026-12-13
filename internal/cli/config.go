@@ -27,6 +27,9 @@ type settings struct {
 	Jetstream      string
 	Appview        string
 	Account        string
+	ActAs          string
+	ReadAuth       string
+	Anonymous      bool
 	Knot           string
 	SSHPort        string
 	Protocol       string
@@ -43,6 +46,12 @@ type flagSettings struct {
 	ConfigPath        string
 	Appview           string
 	Account           string
+	ActAs             string
+	ActAsSet          bool
+	ReadAuth          string
+	ReadAuthSet       bool
+	Anonymous         bool
+	AnonymousSet      bool
 	RequestTimeout    time.Duration
 	RequestTimeoutSet bool
 	StructuredOutput  bool
@@ -78,6 +87,9 @@ func loadConfig(flags flagSettings) (settings, error) {
 	config.SetDefault("via", "bobbin")
 	config.SetDefault("jetstream", app.DefaultJetstream)
 	config.SetDefault("account", "")
+	config.SetDefault("act-as", "")
+	config.SetDefault("read-auth", "viewer")
+	config.SetDefault("anonymous", false)
 	config.SetDefault("knot", "")
 	config.SetDefault("ssh-port", "22")
 	config.SetDefault("protocol", "ssh")
@@ -101,6 +113,9 @@ func loadConfig(flags flagSettings) (settings, error) {
 		Via:            config.GetString("via"),
 		Jetstream:      config.GetString("jetstream"),
 		Account:        config.GetString("account"),
+		ActAs:          config.GetString("act-as"),
+		ReadAuth:       config.GetString("read-auth"),
+		Anonymous:      config.GetBool("anonymous"),
 		Knot:           config.GetString("knot"),
 		SSHPort:        config.GetString("ssh-port"),
 		Protocol:       config.GetString("protocol"),
@@ -159,6 +174,18 @@ func applyFlagSettings(resolved settings, flags flagSettings) settings {
 	}
 	if flags.AccountSet {
 		resolved.Account = flags.Account
+	}
+	if flags.ActAsSet {
+		resolved.ActAs = flags.ActAs
+	}
+	if flags.ReadAuthSet {
+		resolved.ReadAuth = flags.ReadAuth
+	}
+	if flags.AnonymousSet {
+		resolved.Anonymous = flags.Anonymous
+	}
+	if resolved.Anonymous {
+		resolved.ReadAuth = "none"
 	}
 	return resolved
 }

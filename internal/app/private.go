@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
+	"github.com/bluesky-social/indigo/atproto/syntax"
 
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/knot"
@@ -48,6 +49,73 @@ func (s *Service) appviewServiceDID() (string, error) {
 		return "", fmt.Errorf("invalid appview host %q", s.appviewHost)
 	}
 	return serviceDID(parsed.Host), nil
+}
+
+func (s *Service) bobbinProxyAudience() (string, error) {
+	did, err := s.appviewServiceDID()
+	if err != nil {
+		return "", err
+	}
+	return did + "#tangled_bobbin", nil
+}
+
+func (s *Service) proxyBobbinRead(req *http.Request, endpoint syntax.NSID) (*http.Response, bool, error) {
+	pdsClient, err := s.sessions.APIClient(req.Context())
+	if err != nil {
+		if isNotAuthenticated(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	proxyAud, err := s.bobbinProxyAudience()
+	if err != nil {
+		return nil, false, err
+	}
+	pdsURL, err := url.Parse(strings.TrimRight(pdsClient.Host, "/"))
+	if err != nil || pdsURL.Scheme == "" || pdsURL.Host == "" {
+		return nil, false, fmt.Errorf("invalid PDS host %q", pdsClient.Host)
+	}
+	proxyReq := req.Clone(req.Context())
+	proxyReq.URL.Scheme = pdsURL.Scheme
+	proxyReq.URL.Host = pdsURL.Host
+	proxyReq.Host = pdsURL.Host
+	proxyReq.RequestURI = ""
+	proxyReq.Header.Del("Authorization")
+	proxyReq.Header.Del("X-Tangled-Viewer")
+	proxyReq.Header.Set("Atproto-Proxy", proxyAud)
+	httpClient := pdsClient.Client
+	if httpClient == nil {
+		httpClient = s.httpClient
+	}
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	httpClient = tangled.NewViewerHTTPClient(httpClient)
+	if pdsClient.Auth != nil {
+		resp, doErr := pdsClient.Auth.DoWithAuth(httpClient, proxyReq, endpoint)
+		return resp, doErr == nil, doErr
+	}
+	resp, doErr := httpClient.Do(proxyReq) //nolint:gosec // PDS host comes from the authenticated session
+	return resp, doErr == nil, doErr
+}
+
+func (s *Service) bobbinReadServiceToken(ctx context.Context, endpoint syntax.NSID) (string, error) {
+	pds, _, err := s.authenticatedPDS(ctx)
+	if err != nil {
+		if isNotAuthenticated(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	aud, err := s.bobbinProxyAudience()
+	if err != nil {
+		return "", err
+	}
+	token, err := pds.GetServiceAuth(ctx, aud, string(endpoint))
+	if err != nil {
+		return "", wrapPrivateAuthError(fmt.Sprintf("could not sign %s for Bobbin", endpoint), err)
+	}
+	return token, nil
 }
 
 // viewerToken returns a cached Bobbin viewer token for optional-auth reads, or

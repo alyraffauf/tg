@@ -26,6 +26,7 @@ const oauthCallbackReadHeaderTimeout = 10 * time.Second
 func newAuthLoginCommand(service *app.Service) *cobra.Command {
 	var passwordStdin bool
 	var useInsecureFileStore bool
+	var authFactorToken string
 
 	command := &cobra.Command{
 		Use:               "login <handle> [app-password]",
@@ -40,21 +41,49 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			if usePassword {
-				return runAuthLoginPassword(cmd, service, identifier, password, useInsecureFileStore)
+				return runAuthLoginPassword(cmd, service, identifier, password, authFactorToken, passwordStdin, useInsecureFileStore)
+			}
+			if strings.TrimSpace(authFactorToken) != "" {
+				return errors.New("--auth-factor-token is only used with password login")
 			}
 			return runAuthLoginOAuth(cmd, service, identifier, useInsecureFileStore)
 		},
 	}
 	command.Flags().BoolVar(&passwordStdin, "password-stdin", false, "Read the app password from standard input")
+	command.Flags().StringVar(&authFactorToken, "auth-factor-token", "", "Two-factor authentication code for password login")
 	command.Flags().BoolVar(&useInsecureFileStore, "insecure", false, "Store credentials in ~/.local/share/tg/credentials.json instead of the system keyring.")
 	return command
 }
 
-func runAuthLoginPassword(cmd *cobra.Command, service *app.Service, identifier, password string, useInsecureFileStore bool) error {
-	if err := service.LoginWithPassword(cmd.Context(), identifier, password, useInsecureFileStore); err != nil {
+func runAuthLoginPassword(cmd *cobra.Command, service *app.Service, identifier, password, authFactorToken string, passwordStdin, useInsecureFileStore bool) error {
+	err := service.LoginWithPasswordWithFactor(cmd.Context(), identifier, password, authFactorToken, useInsecureFileStore)
+	if errors.Is(err, app.ErrAuthFactorTokenRequired) && strings.TrimSpace(authFactorToken) == "" {
+		if passwordStdin {
+			return errors.New("two-factor authentication code required; re-run with --auth-factor-token <code>")
+		}
+		code, promptErr := promptAuthFactorToken(cmd.InOrStdin(), cmd.ErrOrStderr())
+		if promptErr != nil {
+			return fmt.Errorf("two-factor authentication code required: %w", promptErr)
+		}
+		err = service.LoginWithPasswordWithFactor(cmd.Context(), identifier, password, code, useInsecureFileStore)
+	}
+	if err != nil {
 		return err
 	}
 	return confirmAndRenderLogin(cmd.Context(), cmd, service)
+}
+
+func promptAuthFactorToken(reader io.Reader, writer io.Writer) (string, error) {
+	_, _ = fmt.Fprint(writer, "Two-factor authentication code: ")
+	line, err := bufio.NewReader(reader).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	code := strings.TrimSpace(line)
+	if code == "" {
+		return "", errors.New("no code provided; pass --auth-factor-token <code>")
+	}
+	return code, nil
 }
 
 func runAuthLoginOAuth(cmd *cobra.Command, service *app.Service, identifier string, useInsecureFileStore bool) error {
