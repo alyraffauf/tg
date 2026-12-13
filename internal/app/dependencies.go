@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -36,6 +37,11 @@ type appviewClient interface {
 	GetRepo(context.Context, string) (*tangled.Repo, error)
 	GetRepoByDID(context.Context, string) (*tangled.Repo, error)
 	GetBlob(context.Context, string, string) ([]byte, error)
+	GetBlobAt(context.Context, string, string, string) ([]byte, error)
+	GetTree(context.Context, string, string, string) (*tangled.GitTree, error)
+	ListCommitsByRef(context.Context, string, string, string, int) (*tangled.GitCommitList, error)
+	ListBranches(context.Context, string, int) (*tangled.GitBranchList, error)
+	GetArchive(context.Context, string, string, string, string) (io.ReadCloser, error)
 	ListRepos(context.Context, string) (*tangled.RepoList, error)
 	ListIssues(context.Context, string, tangled.ListOpts) (*tangled.List, error)
 	ListPulls(context.Context, string, tangled.ListOpts) (*tangled.List, error)
@@ -97,6 +103,10 @@ type knotClient interface {
 	ListRecords(context.Context, string, string, atproto.ListRecordsOpts) (*atproto.ListRecordsOutput, error)
 	Health(context.Context) (*knot.Health, error)
 	ListMembers(context.Context, string) ([]knot.Member, error)
+	GetTree(context.Context, string, string, string) (*knot.GitTree, error)
+	ListCommits(context.Context, string, string, string, int) (*knot.GitCommitList, error)
+	ListBranches(context.Context, string, int) (*knot.GitBranchList, error)
+	GetArchive(context.Context, string, string, string, string) (io.ReadCloser, error)
 	CreateRepo(context.Context, knot.CreateRepoInput) (string, error)
 	DeleteRepo(context.Context, knot.DeleteRepoInput) error
 	SetDefaultBranch(context.Context, knot.SetDefaultBranchInput) error

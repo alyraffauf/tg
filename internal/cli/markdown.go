@@ -1245,6 +1245,16 @@ func renderInspectMarkdownValue(writer io.Writer, data any) (bool, error) {
 		return true, renderRecordListMarkdown(writer, v)
 	case *app.RecordHistoryResult:
 		return true, renderRecordHistoryMarkdown(writer, v)
+	case *app.GitTreeResult:
+		return true, renderGitTreeMarkdown(writer, v)
+	case *app.GitBlobResult:
+		return true, renderGitBlobMarkdown(writer, v)
+	case *app.GitCommitListResult:
+		return true, renderGitCommitsMarkdown(writer, v)
+	case *app.GitBranchListResult:
+		return true, renderGitBranchesMarkdown(writer, v)
+	case *app.GitArchiveResult:
+		return true, renderGitArchiveMarkdown(writer, v)
 	default:
 		return false, nil
 	}
@@ -1401,4 +1411,108 @@ func renderRecordHistoryMarkdown(writer io.Writer, history *app.RecordHistoryRes
 		}
 	}
 	return nil
+}
+
+func renderGitTreeMarkdown(writer io.Writer, tree *app.GitTreeResult) error {
+	if len(tree.Entries) == 0 {
+		_, err := io.WriteString(writer, "Empty tree.\n")
+		return err
+	}
+	rows := make([][]string, 0, len(tree.Entries))
+	for _, entry := range tree.Entries {
+		sizeStr := strconv.FormatInt(entry.Size, 10)
+		if entry.Kind == "directory" {
+			sizeStr = "-"
+		}
+		commitCell := ""
+		if entry.LastCommit != nil {
+			oid := entry.LastCommit.OID
+			if len(oid) > 12 {
+				oid = oid[:12]
+			}
+			commitCell = markdownCodeTableCell(oid)
+			if entry.LastCommit.Subject != "" {
+				commitCell += " " + escapeMarkdownTableProse(entry.LastCommit.Subject)
+			}
+		}
+		rows = append(rows, []string{
+			escapeMarkdownTableProse(entry.Kind),
+			markdownCodeTableCell(entry.Name),
+			sizeStr,
+			commitCell,
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Kind", "Name", "Size", "Last Commit"}, rows)
+}
+
+func renderGitBlobMarkdown(writer io.Writer, blob *app.GitBlobResult) error {
+	fields := []detailField{
+		{"Path", markdownCode(blob.Path)},
+		{"Ref", markdownCode(blob.Ref)},
+		{"Size", strconv.Itoa(blob.Size)},
+		{"Encoding", escapeMarkdownInline(blob.Encoding)},
+	}
+	if err := renderMarkdownFields(writer, "Blob", fields); err != nil {
+		return err
+	}
+	_, err := io.WriteString(writer, "\n"+markdownCodeBlock("", blob.Content))
+	return err
+}
+
+func renderGitCommitsMarkdown(writer io.Writer, list *app.GitCommitListResult) error {
+	if len(list.Commits) == 0 {
+		_, err := io.WriteString(writer, "No commits found.\n")
+		return err
+	}
+	rows := make([][]string, 0, len(list.Commits))
+	for _, c := range list.Commits {
+		oid := c.OID
+		if len(oid) > 12 {
+			oid = oid[:12]
+		}
+		rows = append(rows, []string{
+			markdownCodeTableCell(oid),
+			markdownCodeTableCell(c.ChangeID),
+			escapeMarkdownTableProse(c.Author.Name),
+			escapeMarkdownTableProse(c.Author.When),
+			escapeMarkdownTableProse(c.Subject),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Commit", "Change", "Author", "Date", "Subject"}, rows)
+}
+
+func renderGitBranchesMarkdown(writer io.Writer, list *app.GitBranchListResult) error {
+	if len(list.Branches) == 0 {
+		_, err := io.WriteString(writer, "No branches found.\n")
+		return err
+	}
+	rows := make([][]string, 0, len(list.Branches))
+	for _, b := range list.Branches {
+		oid := b.Head
+		if len(oid) > 12 {
+			oid = oid[:12]
+		}
+		def := ""
+		if b.Default {
+			def = "yes"
+		}
+		rows = append(rows, []string{
+			markdownCodeTableCell(b.Name),
+			def,
+			markdownCodeTableCell(oid),
+			escapeMarkdownTableProse(b.CommittedAt),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Branch", "Default", "Head", "Committed"}, rows)
+}
+
+func renderGitArchiveMarkdown(writer io.Writer, res *app.GitArchiveResult) error {
+	return renderMarkdownFields(writer, "Archive", []detailField{
+		{"Output", markdownCode(res.Output)},
+		{"Format", escapeMarkdownInline(res.Format)},
+		{"Ref", markdownCode(res.Ref)},
+		{"Prefix", markdownCode(res.Prefix)},
+		{"Source", escapeMarkdownInline(res.Source)},
+		{"Bytes", strconv.FormatInt(res.Bytes, 10)},
+	})
 }

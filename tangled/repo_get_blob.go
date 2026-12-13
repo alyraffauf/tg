@@ -15,8 +15,15 @@ import (
 const maxBlobSize = 10 << 20
 
 func (t *Tangled) GetBlob(ctx context.Context, repoDID, path string) ([]byte, error) {
+	return t.GetBlobAt(ctx, repoDID, "", path)
+}
+
+func (t *Tangled) GetBlobAt(ctx context.Context, repoDID, ref, path string) ([]byte, error) {
 	request := atclient.NewAPIRequest(http.MethodGet, syntax.NSID("org.tangled.temp.git.getBlob"), nil)
 	request.QueryParams = map[string][]string{"repo": {repoDID}, "path": {path}}
+	if ref != "" {
+		request.QueryParams["ref"] = []string{ref}
+	}
 
 	response, err := t.Client.Do(ctx, request)
 	if err != nil {

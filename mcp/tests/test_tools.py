@@ -1471,3 +1471,101 @@ async def test_knot_identity_and_record_inspection_tools(
         "--",
         uri,
     ]
+
+
+async def test_remote_git_read_tools(client: Client, fake_tg: FakeTG) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repo": "did:plc:repo",
+                "source": "bobbin",
+                "ref": "HEAD",
+                "path": "src",
+                "entries": [
+                    {
+                        "name": "main.go",
+                        "path": "src/main.go",
+                        "kind": "file",
+                        "size": 42,
+                    }
+                ],
+            }
+        )
+    )
+    tree = await client.call_tool(
+        "repo_tree", {"repo": "alice.example/repo", "ref": "main", "path": "src"}
+    )
+    assert tree.structured_content is not None
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "repo",
+        "tree",
+        "--ref=main",
+        "--path=src",
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repo": "did:plc:repo",
+                "ref": "main",
+                "path": "README.md",
+                "size": 5,
+                "encoding": "utf-8",
+                "content": "hello",
+            }
+        )
+    )
+    blob = await client.call_tool(
+        "repo_blob", {"repo": "alice.example/repo", "path": "README.md", "ref": "main"}
+    )
+    assert blob.structured_content is not None
+    assert blob.structured_content["content"] == "hello"
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repo": "did:plc:repo",
+                "source": "bobbin",
+                "ref": "main",
+                "commits": [
+                    {
+                        "oid": "a" * 40,
+                        "subject": "init",
+                        "message": "init",
+                        "author": {
+                            "name": "Alice",
+                            "email": "a@example.com",
+                            "when": "2026-10-01T00:00:00Z",
+                        },
+                        "committer": {
+                            "name": "Alice",
+                            "email": "a@example.com",
+                            "when": "2026-10-01T00:00:00Z",
+                        },
+                    }
+                ],
+            }
+        )
+    )
+    commits = await client.call_tool(
+        "repo_commits", {"repo": "alice.example/repo", "ref": "main", "limit": 5}
+    )
+    assert commits.structured_content is not None
+    assert len(commits.structured_content["commits"]) == 1
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repo": "did:plc:repo",
+                "source": "bobbin",
+                "defaultBranch": "main",
+                "branches": [{"name": "main", "head": "a" * 40, "default": True}],
+            }
+        )
+    )
+    branches = await client.call_tool("repo_branches", {"repo": "alice.example/repo"})
+    assert branches.structured_content is not None
+    assert branches.structured_content["defaultBranch"] == "main"

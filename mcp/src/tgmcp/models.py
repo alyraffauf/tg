@@ -719,3 +719,72 @@ class RecordHistoryResult(TGOutput):
     host: str
     versions: list[RecordHistoryEntry] = Field(default_factory=list)
     unread_editors: list[RecordHistoryUnread] = Field(default_factory=list)
+
+
+class GitSignature(TGOutput):
+    name: str
+    email: str
+    when: str
+
+
+class GitCommitSummary(TGOutput):
+    oid: str
+    subject: str
+    committer: GitSignature
+
+
+class GitTreeEntry(TGOutput):
+    name: str
+    path: str
+    kind: str
+    size: int
+    last_commit: GitCommitSummary | None = None
+
+
+class GitTreeResult(TGOutput):
+    repo: str
+    source: str
+    ref: str
+    path: str
+    entries: list[GitTreeEntry] = Field(default_factory=list)
+
+
+class GitBlobResult(TGOutput):
+    repo: str
+    ref: str
+    path: str
+    size: int
+    encoding: str
+    content: str
+
+
+class GitCommit(TGOutput):
+    oid: str
+    subject: str
+    message: str
+    author: GitSignature
+    committer: GitSignature
+    parents: list[str] = Field(default_factory=list)
+    change_id: str = ""
+
+
+class GitCommitListResult(TGOutput):
+    repo: str
+    source: str
+    ref: str
+    path: str = ""
+    commits: list[GitCommit] = Field(default_factory=list)
+
+
+class GitBranch(TGOutput):
+    name: str
+    head: str
+    default: bool
+    committed_at: str = ""
+
+
+class GitBranchListResult(TGOutput):
+    repo: str
+    source: str
+    default_branch: str = ""
+    branches: list[GitBranch] = Field(default_factory=list)

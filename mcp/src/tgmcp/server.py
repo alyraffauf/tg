@@ -39,6 +39,10 @@ from tgmcp.models import (
     PullDiffResult,
     PullWatchResult,
     RecordHistoryResult,
+    GitBlobResult,
+    GitBranchListResult,
+    GitCommitListResult,
+    GitTreeResult,
     RecordListResult,
     RecordResult,
     RepoCloneResult,
@@ -1238,3 +1242,57 @@ async def watch_pull_request(
         rkey,
     ]
     return await runner.run_json(arguments, PullWatchResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def repo_tree(
+    repo: RepoTarget,
+    ref: NonEmptyText = "HEAD",
+    path: str = "",
+) -> GitTreeResult:
+    """List files and directories in a remote repository without cloning."""
+    arguments = ["repo", "tree", *optional_flags(ref=ref)]
+    if path:
+        arguments.append(f"--path={path}")
+    arguments.extend(["--", repo])
+    return await runner.run_json(arguments, GitTreeResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def repo_blob(
+    repo: RepoTarget,
+    path: NonEmptyText,
+    ref: NonEmptyText = "HEAD",
+) -> GitBlobResult:
+    """Read a remote file's contents from Bobbin without cloning."""
+    return await runner.run_json(
+        ["repo", "blob", *optional_flags(ref=ref), "--", path, repo],
+        GitBlobResult,
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def repo_commits(
+    repo: RepoTarget,
+    ref: NonEmptyText = "HEAD",
+    path: str = "",
+    limit: Annotated[int, Field(ge=1, le=100)] = 20,
+) -> GitCommitListResult:
+    """List remote repository commits without cloning."""
+    arguments = ["repo", "commits", *optional_flags(ref=ref, limit=limit)]
+    if path:
+        arguments.append(f"--path={path}")
+    arguments.extend(["--", repo])
+    return await runner.run_json(arguments, GitCommitListResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def repo_branches(
+    repo: RepoTarget,
+    limit: Annotated[int, Field(ge=1, le=100)] = 50,
+) -> GitBranchListResult:
+    """List remote repository branches without cloning."""
+    return await runner.run_json(
+        ["repo", "branches", *optional_flags(limit=limit), "--", repo],
+        GitBranchListResult,
+    )

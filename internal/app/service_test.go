@@ -1,10 +1,12 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -353,6 +355,14 @@ type testKnot struct {
 	healthErr               error
 	members                 []knot.Member
 	membersErr              error
+	gitTree                 *knot.GitTree
+	gitTreeErr              error
+	gitCommits              *knot.GitCommitList
+	gitCommitsErr           error
+	gitBranches             *knot.GitBranchList
+	gitBranchesErr          error
+	gitArchive              []byte
+	gitArchiveErr           error
 	listRecords             []atproto.RecordItem
 	listRecordsByCollection map[string][]atproto.RecordItem
 	listRecordsCursor       string
@@ -384,6 +394,43 @@ func (k *testKnot) ListMembers(context.Context, string) ([]knot.Member, error) {
 		return nil, k.membersErr
 	}
 	return k.members, nil
+}
+
+func (k *testKnot) GetTree(context.Context, string, string, string) (*knot.GitTree, error) {
+	if k.gitTreeErr != nil {
+		return nil, k.gitTreeErr
+	}
+	if k.gitTree != nil {
+		return k.gitTree, nil
+	}
+	return &knot.GitTree{}, nil
+}
+
+func (k *testKnot) ListCommits(context.Context, string, string, string, int) (*knot.GitCommitList, error) {
+	if k.gitCommitsErr != nil {
+		return nil, k.gitCommitsErr
+	}
+	if k.gitCommits != nil {
+		return k.gitCommits, nil
+	}
+	return &knot.GitCommitList{}, nil
+}
+
+func (k *testKnot) ListBranches(context.Context, string, int) (*knot.GitBranchList, error) {
+	if k.gitBranchesErr != nil {
+		return nil, k.gitBranchesErr
+	}
+	if k.gitBranches != nil {
+		return k.gitBranches, nil
+	}
+	return &knot.GitBranchList{}, nil
+}
+
+func (k *testKnot) GetArchive(context.Context, string, string, string, string) (io.ReadCloser, error) {
+	if k.gitArchiveErr != nil {
+		return nil, k.gitArchiveErr
+	}
+	return io.NopCloser(bytes.NewReader(k.gitArchive)), nil
 }
 
 func (k *testKnot) ListRecords(_ context.Context, _, collection string, _ atproto.ListRecordsOpts) (*atproto.ListRecordsOutput, error) {
@@ -537,6 +584,14 @@ type testAppview struct {
 	blob             []byte
 	blobErr          error
 	blobHook         func(repoDid, path string) ([]byte, error)
+	gitTree          *tangled.GitTree
+	gitTreeErr       error
+	gitCommits       *tangled.GitCommitList
+	gitCommitsErr    error
+	gitBranches      *tangled.GitBranchList
+	gitBranchesErr   error
+	gitArchive       []byte
+	gitArchiveErr    error
 
 	listPullsHook        func(tangled.ListOpts) (*tangled.List, error)
 	listIssuesHook       func(tangled.ListOpts) (*tangled.List, error)
@@ -580,6 +635,47 @@ func (a testAppview) GetBlob(_ context.Context, repoDID, path string) ([]byte, e
 		return nil, a.blobErr
 	}
 	return a.blob, nil
+}
+
+func (a testAppview) GetBlobAt(ctx context.Context, repoDID, _, path string) ([]byte, error) {
+	return a.GetBlob(ctx, repoDID, path)
+}
+
+func (a testAppview) GetTree(context.Context, string, string, string) (*tangled.GitTree, error) {
+	if a.gitTreeErr != nil {
+		return nil, a.gitTreeErr
+	}
+	if a.gitTree != nil {
+		return a.gitTree, nil
+	}
+	return &tangled.GitTree{}, nil
+}
+
+func (a testAppview) ListCommitsByRef(context.Context, string, string, string, int) (*tangled.GitCommitList, error) {
+	if a.gitCommitsErr != nil {
+		return nil, a.gitCommitsErr
+	}
+	if a.gitCommits != nil {
+		return a.gitCommits, nil
+	}
+	return &tangled.GitCommitList{}, nil
+}
+
+func (a testAppview) ListBranches(context.Context, string, int) (*tangled.GitBranchList, error) {
+	if a.gitBranchesErr != nil {
+		return nil, a.gitBranchesErr
+	}
+	if a.gitBranches != nil {
+		return a.gitBranches, nil
+	}
+	return &tangled.GitBranchList{}, nil
+}
+
+func (a testAppview) GetArchive(context.Context, string, string, string, string) (io.ReadCloser, error) {
+	if a.gitArchiveErr != nil {
+		return nil, a.gitArchiveErr
+	}
+	return io.NopCloser(bytes.NewReader(a.gitArchive)), nil
 }
 
 func (testAppview) ListRepos(context.Context, string) (*tangled.RepoList, error) {

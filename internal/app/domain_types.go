@@ -740,3 +740,93 @@ type RecordHistoryResult struct {
 	Versions      []RecordHistoryEntry  `json:"versions"`
 	UnreadEditors []RecordHistoryUnread `json:"unreadEditors,omitempty"`
 }
+
+// GitSignature is a git commit author or committer identity.
+type GitSignature struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+	When  string `json:"when"`
+}
+
+// GitCommitSummary is the last-commit summary attached to a tree entry.
+type GitCommitSummary struct {
+	OID       string       `json:"oid"`
+	Subject   string       `json:"subject"`
+	Committer GitSignature `json:"committer"`
+}
+
+// GitTreeEntry is one entry in a remote repository tree listing.
+type GitTreeEntry struct {
+	Name       string            `json:"name"`
+	Path       string            `json:"path"`
+	Kind       string            `json:"kind"`
+	Size       int64             `json:"size"`
+	LastCommit *GitCommitSummary `json:"lastCommit,omitempty"`
+}
+
+// GitTreeResult is returned by RepoTree.
+type GitTreeResult struct {
+	Repo    string         `json:"repo"`
+	Source  string         `json:"source"`
+	Ref     string         `json:"ref"`
+	Path    string         `json:"path"`
+	Entries []GitTreeEntry `json:"entries"`
+}
+
+// GitBlobResult is returned by RepoBlob.
+type GitBlobResult struct {
+	Repo     string `json:"repo"`
+	Ref      string `json:"ref"`
+	Path     string `json:"path"`
+	Size     int    `json:"size"`
+	Encoding string `json:"encoding"`
+	Content  string `json:"content"`
+	Raw      []byte `json:"-"`
+}
+
+// GitCommit is one commit returned by RepoCommits.
+type GitCommit struct {
+	OID       string       `json:"oid"`
+	Subject   string       `json:"subject"`
+	Message   string       `json:"message"`
+	Author    GitSignature `json:"author"`
+	Committer GitSignature `json:"committer"`
+	Parents   []string     `json:"parents,omitempty"`
+	ChangeID  string       `json:"changeId,omitempty"`
+}
+
+// GitCommitListResult is returned by RepoCommits.
+type GitCommitListResult struct {
+	Repo    string      `json:"repo"`
+	Source  string      `json:"source"`
+	Ref     string      `json:"ref"`
+	Path    string      `json:"path,omitempty"`
+	Commits []GitCommit `json:"commits"`
+}
+
+// GitBranch is one branch returned by RepoBranches.
+type GitBranch struct {
+	Name        string `json:"name"`
+	Head        string `json:"head"`
+	Default     bool   `json:"default"`
+	CommittedAt string `json:"committedAt,omitempty"`
+}
+
+// GitBranchListResult is returned by RepoBranches.
+type GitBranchListResult struct {
+	Repo          string      `json:"repo"`
+	Source        string      `json:"source"`
+	DefaultBranch string      `json:"defaultBranch,omitempty"`
+	Branches      []GitBranch `json:"branches"`
+}
+
+// GitArchiveResult summarizes a downloaded repository archive.
+type GitArchiveResult struct {
+	Repo   string `json:"repo"`
+	Source string `json:"source"`
+	Ref    string `json:"ref"`
+	Format string `json:"format"`
+	Prefix string `json:"prefix"`
+	Output string `json:"output"`
+	Bytes  int64  `json:"bytes"`
+}
