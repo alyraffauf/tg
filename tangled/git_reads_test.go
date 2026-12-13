@@ -94,3 +94,14 @@ func TestBobbinGitReads(t *testing.T) {
 		t.Fatalf("archive = %q, want archive-bytes", string(raw))
 	}
 }
+
+func TestArchiveHTTPClientBlocksHTTPSDowngradeOnAnyHop(t *testing.T) {
+	client := newArchiveHTTPClient(nil)
+	httpOrigin, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://origin.example/xrpc/org.tangled.temp.git.getArchive", http.NoBody)
+	httpsHop, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://mirror.example/archive.tar.gz", http.NoBody)
+	httpDowngrade, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://cdn.example/archive.tar.gz", http.NoBody)
+
+	if err := client.CheckRedirect(httpDowngrade, []*http.Request{httpOrigin, httpsHop}); err == nil {
+		t.Fatal("CheckRedirect allowed HTTPS -> HTTP downgrade on second hop")
+	}
+}

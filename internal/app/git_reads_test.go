@@ -165,8 +165,11 @@ func TestRemoteGitReadsBobbinAndDirectKnot(t *testing.T) {
 		t.Fatal("RepoBlob(via=knot) succeeded, want Bobbin-required error")
 	}
 
-	// Path traversal rejected.
+	// Path traversal rejected; leading/trailing spaces in git filenames preserved.
 	if _, err := service.RepoTree(context.Background(), didTarget, "", "../secret"); err == nil {
 		t.Fatal("accepted path traversal")
+	}
+	if got, err := normalizeRepoPath("notes ", false); err != nil || got != "notes " {
+		t.Fatalf("normalizeRepoPath(%q) = (%q, %v), want (%q, nil)", "notes ", got, err, "notes ")
 	}
 }

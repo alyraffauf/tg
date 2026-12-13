@@ -201,6 +201,11 @@ func downloadArchiveToFile(
 	}
 	if destPath == "" {
 		destPath = result.Prefix + "." + result.Format
+		if err := os.Link(tmpPath, destPath); err != nil {
+			return nil, fmt.Errorf("publish archive to %q: %w", destPath, err)
+		}
+		result.Output = destPath
+		return result, nil
 	}
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		return nil, fmt.Errorf("move archive to %q: %w", destPath, err)

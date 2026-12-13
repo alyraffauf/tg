@@ -182,10 +182,11 @@ func newKnotArchiveHTTPClient(base *http.Client) *http.Client {
 			return errors.New("stopped after 10 redirects")
 		}
 		if len(via) > 0 {
-			origin := via[0]
-			if strings.EqualFold(origin.URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+			previous := via[len(via)-1]
+			if strings.EqualFold(previous.URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
 				return fmt.Errorf("refusing HTTPS downgrade redirect to %s://%s", req.URL.Scheme, req.URL.Host)
 			}
+			origin := via[0]
 			if !strings.EqualFold(origin.URL.Scheme, req.URL.Scheme) || !strings.EqualFold(origin.URL.Host, req.URL.Host) {
 				req.Header.Del("Authorization")
 			}

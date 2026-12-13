@@ -419,7 +419,7 @@ func normalizeGitRef(raw string) string {
 }
 
 func normalizeRepoPath(raw string, allowEmpty bool) (string, error) {
-	trimmed := strings.Trim(strings.TrimSpace(raw), "/")
+	trimmed := strings.Trim(raw, "/")
 	if trimmed == "" {
 		if allowEmpty {
 			return "", nil
