@@ -34,14 +34,30 @@ type watchHistoryScan struct {
 	Ready       bool                 `json:"ready"`
 }
 
+type watchStreamedMutation struct {
+	CID     string `json:"cid,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
+}
+
+type watchPendingJetstream struct {
+	Operation  string          `json:"operation"`
+	CID        string          `json:"cid,omitempty"`
+	Record     json.RawMessage `json:"record,omitempty"`
+	OccurredAt string          `json:"occurredAt,omitempty"`
+	Actor      string          `json:"actor,omitempty"`
+}
+
 type watchRecord struct {
-	Scan             *watchHistoryScan `json:"scan,omitempty"`
-	Kind             string            `json:"kind"`
-	CID              string            `json:"cid,omitempty"`
-	Value            json.RawMessage   `json:"value"`
-	ChangeID         string            `json:"changeId"`
-	HistoryAttempted bool              `json:"historyAttempted"`
-	HistoryReady     bool              `json:"historyReady"`
+	Scan             *watchHistoryScan       `json:"scan,omitempty"`
+	Kind             string                  `json:"kind"`
+	CID              string                  `json:"cid,omitempty"`
+	Value            json.RawMessage         `json:"value"`
+	ChangeID         string                  `json:"changeId"`
+	HistoryAttempted bool                    `json:"historyAttempted"`
+	HistoryReady     bool                    `json:"historyReady"`
+	AwaitingHead     bool                    `json:"awaitingHead,omitempty"`
+	PendingOverlap   []watchPendingJetstream `json:"pendingOverlap,omitempty"`
+	Streamed         []watchStreamedMutation `json:"streamed,omitempty"`
 }
 
 type watchRepoMetadata struct {
@@ -82,27 +98,29 @@ func (meta watchRepoMetadata) toRepoMetadata() tangled.RepoMetadata {
 }
 
 type watchSession struct {
-	Repository      watchRepoMetadata      `json:"repository"`
-	Private         bool                   `json:"private,omitempty"`
-	ViewerDID       string                 `json:"viewerDid,omitempty"`
-	PipelineNext    int                    `json:"pipelineNext"`
-	Version         int                    `json:"version"`
-	ID              string                 `json:"id"`
-	PR              string                 `json:"pr"`
-	Scope           string                 `json:"scope"`
-	NextPollAt      time.Time              `json:"nextPollAt"`
-	CreatedAt       time.Time              `json:"createdAt"`
-	HistoryNext     int                    `json:"historyNext"`
-	CommentCursors  map[string]string      `json:"commentCursors"`
-	CommentsNext    int                    `json:"commentsNext"`
-	PipelineCursor  string                 `json:"pipelineCursor"`
-	JetstreamCursor int64                  `json:"jetstreamCursor,omitempty"`
-	Initialized     bool                   `json:"initialized"`
-	Records         map[string]watchRecord `json:"records"`
-	Pipelines       map[string]Pipeline    `json:"pipelines"`
-	Coverage        map[string]string      `json:"coverage"`
-	Errors          map[string]string      `json:"errors"`
-	Events          []PullWatchEvent       `json:"events"`
+	Repository            watchRepoMetadata      `json:"repository"`
+	Private               bool                   `json:"private,omitempty"`
+	ViewerDID             string                 `json:"viewerDid,omitempty"`
+	PipelineNext          int                    `json:"pipelineNext"`
+	Version               int                    `json:"version"`
+	ID                    string                 `json:"id"`
+	PR                    string                 `json:"pr"`
+	Scope                 string                 `json:"scope"`
+	NextPollAt            time.Time              `json:"nextPollAt"`
+	CreatedAt             time.Time              `json:"createdAt"`
+	HistoryNext           int                    `json:"historyNext"`
+	CommentCursors        map[string]string      `json:"commentCursors"`
+	CommentsNext          int                    `json:"commentsNext"`
+	PipelineCursor        string                 `json:"pipelineCursor"`
+	JetstreamEndpoint     string                 `json:"jetstreamEndpoint,omitempty"`
+	JetstreamCursor       int64                  `json:"jetstreamCursor,omitempty"`
+	JetstreamOverlapEndUS int64                  `json:"jetstreamOverlapEndUs,omitempty"`
+	Initialized           bool                   `json:"initialized"`
+	Records               map[string]watchRecord `json:"records"`
+	Pipelines             map[string]Pipeline    `json:"pipelines"`
+	Coverage              map[string]string      `json:"coverage"`
+	Errors                map[string]string      `json:"errors"`
+	Events                []PullWatchEvent       `json:"events"`
 }
 
 func watchCursor(id string, sequence int) string {
@@ -332,7 +350,7 @@ func validWatchSessionState(session *watchSession) bool {
 	if session.Records == nil || session.Pipelines == nil || session.Coverage == nil || session.Errors == nil {
 		return false
 	}
-	return session.HistoryNext >= 0 && session.CommentsNext >= 0 && session.PipelineNext >= 0 && session.JetstreamCursor >= 0
+	return session.HistoryNext >= 0 && session.CommentsNext >= 0 && session.PipelineNext >= 0 && session.JetstreamCursor >= 0 && session.JetstreamOverlapEndUS >= 0
 }
 
 func saveWatchSession(dir string, session *watchSession) error {

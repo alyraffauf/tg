@@ -34,9 +34,6 @@ func (s *Service) WatchPullBatch(ctx context.Context, input PullWatchInput) (*Pu
 	// Bind replay to caller-supplied configuration without an online lookup.
 	// Resumed collection uses the repository endpoints pinned at creation.
 	scope := s.watchScope + "\n" + s.fosterKnot + "\n" + input.Target.String() + "\n" + input.Target.RepoDID
-	if s.jetstreamURL != "" {
-		scope += "\n" + s.jetstreamURL
-	}
 	session, sequence, lock, err := openWatchSession(dir, input.Cursor, uri, scope)
 	if err != nil {
 		return nil, err
@@ -250,7 +247,7 @@ func (session *watchSession) discover(kind, uri, cid string, value any) {
 		return
 	}
 	raw := marshalWatchJSON(value)
-	session.Records[uri] = watchRecord{Kind: kind, CID: cid, Value: raw}
+	session.Records[uri] = watchRecord{Kind: kind, CID: cid, Value: raw, AwaitingHead: cid != ""}
 	session.emit(kind+".discovered", "bobbin", pullRecordEvent{URI: uri, CID: cid, Value: raw}, "", "")
 }
 
@@ -268,6 +265,8 @@ func (s *Service) observePull(ctx context.Context, target Target, repo *tangled.
 	if initial {
 		session.Initialized = true
 		session.emit("snapshot.complete", "watch", session.Coverage, "", "")
+	} else if session.JetstreamEndpoint != "" {
+		session.JetstreamOverlapEndUS = max(session.JetstreamOverlapEndUS, s.watchTime().UnixMicro())
 	}
 	return nil
 }
@@ -462,6 +461,8 @@ func (session *watchSession) observeRecord(kind, uri, cid string, value any) {
 	session.emit(kind+".observed", "bobbin", pullRecordEvent{URI: uri, CID: cid, Value: raw, Previous: record.Value, ChangedFields: changedJSONFields(record.Value, raw)}, "", "")
 	record.CID = cid
 	record.Value = raw
+	record.AwaitingHead = cid != ""
+	record.PendingOverlap = nil
 	session.Records[uri] = record
 }
 
@@ -578,15 +579,26 @@ func (session *watchSession) replayHistoryVersions(
 	record *watchRecord,
 ) error {
 	scan := record.Scan
+	diverged := false
 	for len(scan.Versions) > 0 {
 		version := scan.Versions[0]
-		value := json.RawMessage("null")
-		if version.CID != "" {
-			raw, err := getVersion(ctx, uri, version.CID)
-			if err != nil {
-				return err
+		if !scan.Baseline && matchesStreamedMutation(record.Streamed, version.CID) {
+			if diverged {
+				value, err := fetchHistoryVersionValue(ctx, getVersion, uri, version.CID)
+				if err != nil {
+					return err
+				}
+				record.CID = version.CID
+				record.Value = value
 			}
-			value = raw
+			record.ChangeID = version.ChangeID
+			record.Streamed = record.Streamed[1:]
+			scan.Versions = scan.Versions[1:]
+			continue
+		}
+		value, err := fetchHistoryVersionValue(ctx, getVersion, uri, version.CID)
+		if err != nil {
+			return err
 		}
 		kind := historyEventKind(record.Kind, version.CID, scan.Baseline)
 		session.emit(kind, "knot", pullRecordEvent{URI: uri, CID: version.CID, ChangeID: version.ChangeID, Value: value, Previous: record.Value, ChangedFields: changedJSONFields(record.Value, value)}, version.CreatedAt, version.Editor)
@@ -594,9 +606,36 @@ func (session *watchSession) replayHistoryVersions(
 		record.Value = value
 		record.ChangeID = version.ChangeID
 		record.HistoryReady = true
+		record.AwaitingHead = version.CID != ""
+		record.PendingOverlap = nil
+		if !scan.Baseline {
+			diverged = true
+		}
 		scan.Versions = scan.Versions[1:]
 	}
 	return nil
+}
+
+func fetchHistoryVersionValue(
+	ctx context.Context,
+	getVersion func(context.Context, string, string) (json.RawMessage, error),
+	uri, cid string,
+) (json.RawMessage, error) {
+	if cid == "" {
+		return json.RawMessage("null"), nil
+	}
+	return getVersion(ctx, uri, cid)
+}
+
+func matchesStreamedMutation(streamed []watchStreamedMutation, cid string) bool {
+	if len(streamed) == 0 {
+		return false
+	}
+	next := streamed[0]
+	if next.Deleted {
+		return cid == ""
+	}
+	return cid != "" && cid == next.CID
 }
 
 func historyEventKind(recordKind, cid string, baseline bool) string {

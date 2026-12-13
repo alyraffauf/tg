@@ -275,22 +275,31 @@ func TestLoadConfigRejectsInvalidRequestTimeout(t *testing.T) {
 
 func TestLoadConfigJetstreamPrecedence(t *testing.T) {
 	tests := []struct {
-		name  string
-		cfg   string
-		env   string
-		flags flagSettings
-		want  string
+		name   string
+		cfg    string
+		env    string
+		envSet bool
+		flags  flagSettings
+		want   string
 	}{
 		{name: "default", want: app.DefaultJetstream},
 		{name: "config", cfg: "jetstream = \"wss://cfg.example\"\n", want: "wss://cfg.example"},
-		{name: "env over config", cfg: "jetstream = \"wss://cfg.example\"\n", env: "wss://env.example", want: "wss://env.example"},
-		{name: "flag disables", cfg: "jetstream = \"wss://cfg.example\"\n", env: "wss://env.example", flags: flagSettings{Jetstream: "", JetstreamSet: true}, want: ""},
+		{name: "env over config", cfg: "jetstream = \"wss://cfg.example\"\n", env: "wss://env.example", envSet: true, want: "wss://env.example"},
+		{name: "empty env disables config", cfg: "jetstream = \"wss://cfg.example\"\n", env: "", envSet: true, want: ""},
+		{name: "flag disables", cfg: "jetstream = \"wss://cfg.example\"\n", env: "wss://env.example", envSet: true, flags: flagSettings{Jetstream: "", JetstreamSet: true}, want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			xdg := t.TempDir()
 			t.Setenv("XDG_CONFIG_HOME", xdg)
-			t.Setenv("TG_JETSTREAM", tt.env)
+			if tt.envSet {
+				t.Setenv("TG_JETSTREAM", tt.env)
+			} else {
+				t.Setenv("TG_JETSTREAM", "")
+				if err := os.Unsetenv("TG_JETSTREAM"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tt.cfg != "" {
 				configDir := filepath.Join(xdg, "tg")
 				if err := os.MkdirAll(configDir, 0o700); err != nil {

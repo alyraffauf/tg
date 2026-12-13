@@ -33,8 +33,10 @@ The initial snapshot discovers current items. For public repositories, subsequen
 ticket, patch round, comment, reaction, and attestation events stream live over
 Jetstream (configured via --jetstream / TG_JETSTREAM, empty to disable), while
 Spindle CI status polls on --interval. Private repositories and Jetstream outages
-fall back automatically to Bobbin and Knot polling. Logs are available separately
-through pipeline logs. Collection runs only while this command runs.
+fall back automatically to Bobbin and Knot polling (note that polling cannot
+discover new reactions or attestations during a Jetstream outage; those rely on
+stream replay after recovery). Logs are available separately through pipeline
+logs. Collection runs only while this command runs.
 
 Sessions expire after seven days and retain at most 16 MiB each, with 32 sessions
 per state directory. Errors and source coverage appear in structured output.

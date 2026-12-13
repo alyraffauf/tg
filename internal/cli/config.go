@@ -101,6 +101,9 @@ func loadConfig(flags flagSettings) (settings, error) {
 		Protocol:       config.GetString("protocol"),
 		RequestTimeout: requestTimeout,
 	}
+	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
+		resolved.Jetstream = value
+	}
 	return applyFlagSettings(resolved, flags), nil
 }
 

@@ -183,6 +183,9 @@ func TestJetstreamRejectsImmediateDropLoop(t *testing.T) {
 		if err != nil {
 			return
 		}
+		// Even delivering a valid frame on each short-lived connection must not
+		// reset the retry budget and cause an unbounded reconnect loop.
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"did":"did:plc:ewvi7nxzyoun6zhxrhs64oiz","time_us":1000,"kind":"commit","commit":{"operation":"create","collection":"org.tangled.feed.comment","rkey":"3k2a","cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku","record":{}}}`))
 		_ = conn.Close()
 	}))
 	defer server.Close()

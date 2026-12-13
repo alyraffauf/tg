@@ -17,6 +17,13 @@ func (s *Service) canUseJetstream(repo *tangled.Repo) bool {
 	return s.jetstream != nil && !repo.IsPrivate()
 }
 
+func (s *Service) canUseJetstreamForSession(repo *tangled.Repo, session *watchSession) bool {
+	if !s.canUseJetstream(repo) {
+		return false
+	}
+	return session.JetstreamEndpoint != "" && session.JetstreamEndpoint == s.jetstreamURL
+}
+
 func (s *Service) collectWatchEvents(
 	ctx context.Context,
 	dir string,
@@ -28,7 +35,7 @@ func (s *Service) collectWatchEvents(
 	if !session.Initialized {
 		return s.collectInitialWatchSnapshot(ctx, dir, input, repo, session, sequence)
 	}
-	if s.canUseJetstream(repo) {
+	if s.canUseJetstreamForSession(repo, session) {
 		return s.streamWatchUntilEvents(ctx, dir, input, repo, session, sequence)
 	}
 	if repo.IsPrivate() && s.jetstream != nil {
@@ -59,8 +66,12 @@ func (s *Service) collectInitialWatchSnapshot(
 	if err := s.observePull(ctx, input.Target, repo, input.Rkey, session); err != nil {
 		return nil, err
 	}
-	if jetstreamStart > 0 && session.JetstreamCursor == 0 {
-		session.JetstreamCursor = jetstreamStart
+	if s.canUseJetstream(repo) {
+		session.JetstreamEndpoint = s.jetstreamURL
+		if jetstreamStart > 0 && session.JetstreamCursor == 0 {
+			session.JetstreamCursor = jetstreamStart
+		}
+		session.JetstreamOverlapEndUS = max(session.JetstreamOverlapEndUS, s.watchTime().UnixMicro())
 	}
 	session.NextPollAt = s.watchTime().Add(input.Interval)
 	if err := saveWatchSession(dir, session); err != nil {
@@ -128,9 +139,9 @@ func (s *Service) streamWatchUntilEvents(
 ) (*PullWatchResult, error) {
 	repoDID := stringValue(repo.Value.RepoDid)
 	runner := s.startJetstreamWatch(ctx, session.JetstreamCursor)
-	spindleTimer, spindleC := s.newSpindleWatchTimer(repo, session)
-	if spindleTimer != nil {
-		defer spindleTimer.Stop()
+	maintTimer, maintC := s.newWatchMaintenanceTimer(repo, session)
+	if maintTimer != nil {
+		defer maintTimer.Stop()
 	}
 
 	for {
@@ -149,10 +160,8 @@ func (s *Service) streamWatchUntilEvents(
 				runner.stop()
 				return finishWatchBatch(dir, session, sequence, input)
 			}
-		case <-spindleC:
-			s.pollWatchSpindle(ctx, input.Target, repo, session)
-			session.NextPollAt = s.watchTime().Add(input.Interval)
-			spindleTimer.Reset(input.Interval)
+		case <-maintC:
+			maintC = s.handleWatchMaintenance(ctx, input, repo, session, maintTimer)
 			if sequence < len(session.Events) {
 				runner.stop()
 				return finishWatchBatch(dir, session, sequence, input)
@@ -189,13 +198,52 @@ func (s *Service) handleJetstreamExit(
 	return s.pollWatchUntilEvents(ctx, dir, input, repo, session, sequence)
 }
 
-func (s *Service) newSpindleWatchTimer(repo *tangled.Repo, session *watchSession) (*time.Timer, <-chan time.Time) {
-	if stringValue(repo.Value.Spindle) == "" {
+func (session *watchSession) needsMaintenance(repo *tangled.Repo) bool {
+	return stringValue(repo.Value.Spindle) != "" || session.hasPendingDiscovery()
+}
+
+func (session *watchSession) hasPendingDiscovery() bool {
+	if session.Coverage["comments"] == "partial_scan" {
+		return true
+	}
+	for _, cursor := range session.CommentCursors {
+		if cursor != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) newWatchMaintenanceTimer(repo *tangled.Repo, session *watchSession) (*time.Timer, <-chan time.Time) {
+	if !session.needsMaintenance(repo) {
 		return nil, nil
 	}
 	delay := max(time.Duration(0), session.NextPollAt.Sub(s.watchTime()))
 	timer := time.NewTimer(delay)
 	return timer, timer.C
+}
+
+func (s *Service) handleWatchMaintenance(
+	ctx context.Context,
+	input PullWatchInput,
+	repo *tangled.Repo,
+	session *watchSession,
+	timer *time.Timer,
+) <-chan time.Time {
+	if session.hasPendingDiscovery() {
+		s.observePullRounds(ctx, repo, input.Rkey, session)
+		s.observePullComments(ctx, session)
+		session.JetstreamOverlapEndUS = max(session.JetstreamOverlapEndUS, s.watchTime().UnixMicro())
+	}
+	if stringValue(repo.Value.Spindle) != "" {
+		s.pollWatchSpindle(ctx, input.Target, repo, session)
+	}
+	session.NextPollAt = s.watchTime().Add(input.Interval)
+	if session.needsMaintenance(repo) {
+		timer.Reset(input.Interval)
+		return timer.C
+	}
+	return nil
 }
 
 func (s *Service) pollWatchSpindle(ctx context.Context, target Target, repo *tangled.Repo, session *watchSession) {
@@ -238,6 +286,29 @@ func (session *watchSession) consumeJetstreamEvent(ev tangled.JetstreamEvent, re
 		session.JetstreamCursor = ev.TimeUS
 	}
 	session.applyJetstreamEvent(ev, repoDID, rkey)
+	if ev.TimeUS > session.JetstreamOverlapEndUS {
+		session.flushExpiredOverlap()
+	}
+}
+
+func (session *watchSession) flushExpiredOverlap() {
+	uris := make([]string, 0)
+	for uri, record := range session.Records {
+		if record.AwaitingHead {
+			uris = append(uris, uri)
+		}
+	}
+	slices.Sort(uris)
+	for _, uri := range uris {
+		record := session.Records[uri]
+		pending := record.PendingOverlap
+		record.AwaitingHead = false
+		record.PendingOverlap = nil
+		session.Records[uri] = record
+		for _, item := range pending {
+			session.applyJetstreamMutation(record.Kind, uri, item.Operation, item.CID, item.Record, item.OccurredAt, item.Actor)
+		}
+	}
 }
 
 func (session *watchSession) applyJetstreamEvent(ev tangled.JetstreamEvent, repoDID, rkey string) {
@@ -249,7 +320,9 @@ func (session *watchSession) applyJetstreamEvent(ev tangled.JetstreamEvent, repo
 		return
 	}
 	if ev.Commit.Operation == "delete" {
-		session.applyJetstreamDelete(uri, ev)
+		if existing, exists := session.Records[uri]; exists {
+			session.applyJetstreamWithOverlap(existing.Kind, uri, "delete", "", nil, ev)
+		}
 		return
 	}
 	if ev.Commit.Operation != "create" && ev.Commit.Operation != "update" {
@@ -259,7 +332,46 @@ func (session *watchSession) applyJetstreamEvent(ev tangled.JetstreamEvent, repo
 	if !matched {
 		return
 	}
-	session.applyJetstreamUpsert(kind, uri, ev)
+	session.applyJetstreamWithOverlap(kind, uri, ev.Commit.Operation, ev.Commit.CID, ev.Commit.Record, ev)
+}
+
+func (session *watchSession) applyJetstreamWithOverlap(kind, uri, op, cid string, raw json.RawMessage, ev tangled.JetstreamEvent) {
+	existing, exists := session.Records[uri]
+	if exists && existing.AwaitingHead {
+		if op != "delete" && cid != "" && existing.CID != "" && cid == existing.CID {
+			existing.AwaitingHead = false
+			existing.PendingOverlap = nil
+			session.Records[uri] = existing
+			return
+		}
+		if ev.TimeUS <= session.JetstreamOverlapEndUS {
+			existing.PendingOverlap = append(existing.PendingOverlap, watchPendingJetstream{
+				Operation:  op,
+				CID:        cid,
+				Record:     raw,
+				OccurredAt: ev.OccurredAt(),
+				Actor:      ev.DID,
+			})
+			session.Records[uri] = existing
+			return
+		}
+		pending := existing.PendingOverlap
+		existing.AwaitingHead = false
+		existing.PendingOverlap = nil
+		session.Records[uri] = existing
+		for _, item := range pending {
+			session.applyJetstreamMutation(existing.Kind, uri, item.Operation, item.CID, item.Record, item.OccurredAt, item.Actor)
+		}
+	}
+	session.applyJetstreamMutation(kind, uri, op, cid, raw, ev.OccurredAt(), ev.DID)
+}
+
+func (session *watchSession) applyJetstreamMutation(kind, uri, op, cid string, raw json.RawMessage, occurredAt, actor string) {
+	if op == "delete" {
+		session.applyJetstreamDelete(uri, occurredAt, actor)
+		return
+	}
+	session.applyJetstreamUpsert(kind, uri, cid, raw, occurredAt, actor)
 }
 
 func (session *watchSession) matchJetstreamCommit(ev tangled.JetstreamEvent, uri, repoDID, rkey string) (string, bool) {
@@ -290,7 +402,7 @@ func (session *watchSession) hasRecordKind(uri string, kinds ...string) bool {
 	return exists && slices.Contains(kinds, record.Kind)
 }
 
-func (session *watchSession) applyJetstreamDelete(uri string, ev tangled.JetstreamEvent) {
+func (session *watchSession) applyJetstreamDelete(uri, occurredAt, actor string) {
 	existing, exists := session.Records[uri]
 	if !exists {
 		return
@@ -308,24 +420,25 @@ func (session *watchSession) applyJetstreamDelete(uri string, ev tangled.Jetstre
 			Previous:      existing.Value,
 			ChangedFields: changedJSONFields(existing.Value, nullValue),
 		},
-		ev.OccurredAt(),
-		ev.DID,
+		occurredAt,
+		actor,
 	)
 	existing.CID = ""
 	existing.Value = nullValue
+	if existing.HistoryReady {
+		existing.Streamed = append(existing.Streamed, watchStreamedMutation{Deleted: true})
+	}
 	session.Records[uri] = existing
 }
 
-func (session *watchSession) applyJetstreamUpsert(kind, uri string, ev tangled.JetstreamEvent) {
-	raw := ev.Commit.Record
+func (session *watchSession) applyJetstreamUpsert(kind, uri, cid string, raw json.RawMessage, occurredAt, actor string) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		raw = json.RawMessage("{}")
 	}
-	cid := ev.Commit.CID
 	existing, exists := session.Records[uri]
 	if !exists {
 		session.Records[uri] = watchRecord{Kind: kind, CID: cid, Value: raw}
-		session.emit(kind+".discovered", "jetstream", pullRecordEvent{URI: uri, CID: cid, Value: raw}, ev.OccurredAt(), ev.DID)
+		session.emit(kind+".discovered", "jetstream", pullRecordEvent{URI: uri, CID: cid, Value: raw}, occurredAt, actor)
 		return
 	}
 	if cid != "" && existing.CID != "" && existing.CID == cid {
@@ -348,11 +461,14 @@ func (session *watchSession) applyJetstreamUpsert(kind, uri string, ev tangled.J
 			Previous:      existing.Value,
 			ChangedFields: changedJSONFields(existing.Value, raw),
 		},
-		ev.OccurredAt(),
-		ev.DID,
+		occurredAt,
+		actor,
 	)
 	existing.CID = cid
 	existing.Value = raw
+	if existing.HistoryReady {
+		existing.Streamed = append(existing.Streamed, watchStreamedMutation{CID: cid})
+	}
 	session.Records[uri] = existing
 }
 

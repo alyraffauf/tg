@@ -25,6 +25,8 @@ const (
 	maxJetstreamDIDs         = 10_000
 	maxJetstreamMessageBytes = 8 << 20
 	maxJetstreamRetries      = 3
+
+	defaultMinHealthyDuration = 30 * time.Second
 )
 
 // ErrJetstreamStop is returned by a Subscribe callback to end streaming cleanly.
@@ -86,9 +88,10 @@ func (e JetstreamEvent) OccurredAt() string {
 
 // JetstreamClient subscribes to an ATProto Jetstream WebSocket endpoint.
 type JetstreamClient struct {
-	Endpoint string
-	Dialer   *websocket.Dialer
-	Backoffs []time.Duration
+	Endpoint           string
+	Dialer             *websocket.Dialer
+	Backoffs           []time.Duration
+	MinHealthyDuration time.Duration
 }
 
 // NewJetstreamClient validates endpoint and constructs a JetstreamClient.
@@ -103,7 +106,8 @@ func NewJetstreamClient(endpoint string) (*JetstreamClient, error) {
 			Proxy:            http.ProxyFromEnvironment,
 			HandshakeTimeout: 10 * time.Second,
 		},
-		Backoffs: []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second},
+		Backoffs:           []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second},
+		MinHealthyDuration: defaultMinHealthyDuration,
 	}, nil
 }
 
@@ -213,18 +217,19 @@ func (c *JetstreamClient) Subscribe(ctx context.Context, opts JetstreamOptions, 
 	cursor := opts.Cursor
 	openedOnce := false
 	retries := 0
+	minHealthy := c.minHealthyDuration()
 	for {
 		attemptOpts := opts
 		attemptOpts.Cursor = cursor
-		opened, received, err := c.subscribeOnce(ctx, attemptOpts, &cursor, onEvent)
+		opened, connectedFor, err := c.subscribeOnce(ctx, attemptOpts, &cursor, onEvent)
 		if err == nil || errors.Is(err, ErrJetstreamStop) {
 			return nil
 		}
 		if opened {
 			openedOnce = true
-		}
-		if received > 0 {
-			retries = 0
+			if connectedFor >= minHealthy {
+				retries = 0
+			}
 		}
 		if ctx.Err() != nil || !openedOnce || !isRetryableJetstreamError(err) || retries >= maxJetstreamRetries {
 			return err
@@ -236,12 +241,19 @@ func (c *JetstreamClient) Subscribe(ctx context.Context, opts JetstreamOptions, 
 	}
 }
 
+func (c *JetstreamClient) minHealthyDuration() time.Duration {
+	if c.MinHealthyDuration > 0 {
+		return c.MinHealthyDuration
+	}
+	return defaultMinHealthyDuration
+}
+
 func (c *JetstreamClient) subscribeOnce(
 	ctx context.Context,
 	opts JetstreamOptions,
 	cursor *int64,
 	onEvent func(JetstreamEvent) error,
-) (bool, int, error) {
+) (bool, time.Duration, error) {
 	subscribeURL, err := BuildJetstreamURL(c.Endpoint, opts)
 	if err != nil {
 		return false, 0, err
@@ -258,11 +270,12 @@ func (c *JetstreamClient) subscribeOnce(
 	if err != nil {
 		return false, 0, fmt.Errorf("connect jetstream: %w", err)
 	}
+	connectedAt := time.Now()
 	if opts.OnConnect != nil {
 		opts.OnConnect()
 	}
-	received, readErr := readJetstreamLoop(ctx, conn, cursor, onEvent)
-	return true, received, readErr
+	readErr := readJetstreamLoop(ctx, conn, cursor, onEvent)
+	return true, time.Since(connectedAt), readErr
 }
 
 func readJetstreamLoop(
@@ -270,7 +283,7 @@ func readJetstreamLoop(
 	conn *websocket.Conn,
 	cursor *int64,
 	onEvent func(JetstreamEvent) error,
-) (int, error) {
+) error {
 	conn.SetReadLimit(maxJetstreamMessageBytes)
 	done := make(chan struct{})
 	go func() {
@@ -286,14 +299,13 @@ func readJetstreamLoop(
 		_ = conn.Close()
 	}()
 
-	received := 0
 	for {
 		msgType, payload, err := conn.ReadMessage()
 		if err != nil {
 			if ctx.Err() != nil {
-				return received, ctx.Err()
+				return ctx.Err()
 			}
-			return received, &jetstreamStreamError{err: err}
+			return &jetstreamStreamError{err: err}
 		}
 		if msgType != websocket.TextMessage {
 			continue
@@ -302,13 +314,12 @@ func readJetstreamLoop(
 		if !ok {
 			continue
 		}
-		received++
 		if event.TimeUS > *cursor {
 			*cursor = event.TimeUS
 		}
 		if onEvent != nil {
 			if cbErr := onEvent(event); cbErr != nil {
-				return received, cbErr
+				return cbErr
 			}
 		}
 	}
