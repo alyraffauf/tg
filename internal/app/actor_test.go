@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
@@ -152,8 +154,54 @@ func TestLatestCommitRoutesAccountToPDSAndRepoToKnot(t *testing.T) {
 		t.Fatalf("repoCommit = %+v", repoCommit)
 	}
 
+	// Bare legacy repo DID (advertises only atproto_pds, no tangled_knot) routes to knot via Bobbin.
+	const legacyRepoDID = "did:plc:legacyrepodid1234567890"
+	legacyIdent := &identity.Identity{
+		DID: syntax.DID(legacyRepoDID),
+		Services: map[string]identity.ServiceEndpoint{
+			"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: "https://knot.example"},
+		},
+	}
+	service.resolver = actorResolver{
+		byHandle: map[string]*identity.Identity{"alice.test": accountIdent},
+		byDID: map[string]*identity.Identity{
+			accountDID:    accountIdent,
+			repoDID:       repoIdent,
+			legacyRepoDID: legacyIdent,
+		},
+	}
+	name := "legacy"
+	legacyDIDCopy := legacyRepoDID
+	service.appview = testAppview{
+		repoByDID: &tangled.Repo{
+			OwnerDID: accountDID,
+			Value:    tangled.RepoMetadata{Name: &name, Knot: "knot.example", RepoDid: &legacyDIDCopy},
+		},
+	}
+	legacyCommit, err := service.LatestCommit(context.Background(), legacyRepoDID)
+	if err != nil {
+		t.Fatalf("LatestCommit(legacyRepoDID) error = %v", err)
+	}
+	if legacyCommit.HostKind != "knot" || legacyCommit.Host != "https://knot.example" {
+		t.Fatalf("legacyCommit = %+v, want hostKind=knot", legacyCommit)
+	}
+
+	// Bare account DID falls back to PDS when Bobbin returns 404 for getRepoByRepoDid.
+	service.appview = testAppview{
+		repoByDIDErr: &atclient.APIError{StatusCode: http.StatusNotFound, Name: "NotFound"},
+	}
+	bareAcctCommit, err := service.LatestCommit(context.Background(), accountDID)
+	if err != nil {
+		t.Fatalf("LatestCommit(bare accountDID) error = %v", err)
+	}
+	if bareAcctCommit.HostKind != "pds" || bareAcctCommit.Rev != "3m7k6x2abc222" {
+		t.Fatalf("bareAcctCommit = %+v, want hostKind=pds", bareAcctCommit)
+	}
+
 	// PublicOnly blocks loopback/private endpoints even when advertised in a DID doc.
+	hit := false
 	localServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit = true
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer localServer.Close()
@@ -164,7 +212,14 @@ func TestLatestCommitRoutesAccountToPDSAndRepoToKnot(t *testing.T) {
 		},
 	}
 	service.resolver = actorResolver{byDID: map[string]*identity.Identity{repoDID: localIdent}}
-	if _, err := service.LatestCommit(context.Background(), repoDID, LatestCommitOptions{PublicOnly: true}); err == nil {
+	_, err = service.LatestCommit(context.Background(), repoDID, LatestCommitOptions{PublicOnly: true})
+	if err == nil {
 		t.Fatal("LatestCommit(PublicOnly=true) reached loopback server")
+	}
+	if hit {
+		t.Fatal("PublicOnly request hit loopback TLS server")
+	}
+	if !strings.Contains(err.Error(), "unsafe network address") {
+		t.Fatalf("LatestCommit(PublicOnly=true) error = %v, want dial-policy rejection", err)
 	}
 }

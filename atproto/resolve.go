@@ -49,12 +49,14 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 }
 
 // NewPublicHTTPClient returns an HTTP client whose dialer rejects loopback,
-// link-local, private, and unspecified addresses and refuses redirects.
+// link-local, private, and unspecified addresses, ignores environment proxies,
+// and refuses redirects.
 func NewPublicHTTPClient(timeout time.Duration) *http.Client {
 	client := NewHTTPClient(timeout)
 	ssrfDialer := ssrf.PublicOnlyDialer()
 	ssrfDialer.Timeout = client.Timeout
 	if transport, ok := client.Transport.(*http.Transport); ok {
+		transport.Proxy = nil
 		transport.DialContext = ssrfDialer.DialContext
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {

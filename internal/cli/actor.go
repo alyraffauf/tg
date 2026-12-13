@@ -179,7 +179,11 @@ func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
 		fields = append(fields, detailField{"Links", strings.Join(links, ", ")})
 	}
 	if len(profile.PinnedRepositories) > 0 {
-		fields = append(fields, detailField{"Pinned", strings.Join(profile.PinnedRepositories, ", ")})
+		pinned := make([]string, 0, len(profile.PinnedRepositories))
+		for _, repo := range profile.PinnedRepositories {
+			pinned = append(pinned, terminalCommentText(repo))
+		}
+		fields = append(fields, detailField{"Pinned", strings.Join(pinned, ", ")})
 	}
 	if profile.URI != "" {
 		fields = append(fields, detailField{"URI", terminalCommentText(profile.URI)})

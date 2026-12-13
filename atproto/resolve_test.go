@@ -137,3 +137,14 @@ func TestNewHTTPClientConfiguresTimeouts(t *testing.T) {
 		t.Errorf("TLSHandshakeTimeout = %v, want %v", transport.TLSHandshakeTimeout, want)
 	}
 }
+
+func TestNewPublicHTTPClientDisablesProxy(t *testing.T) {
+	client := NewPublicHTTPClient(5 * time.Second)
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("Transport = %T, want *http.Transport", client.Transport)
+	}
+	if transport.Proxy != nil {
+		t.Fatal("NewPublicHTTPClient transport.Proxy != nil; environment proxy could bypass SSRF dialer")
+	}
+}

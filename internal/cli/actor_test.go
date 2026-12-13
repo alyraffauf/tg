@@ -10,14 +10,15 @@ import (
 
 func TestRenderActorViewsAndMarkdown(t *testing.T) {
 	profile := &app.ActorProfileResult{
-		DID:         "did:plc:alice",
-		Handle:      "alice.test",
-		HasProfile:  true,
-		URI:         "at://did:plc:alice/org.tangled.actor.profile/self",
-		Description: "Hello \x1b[31mworld",
-		Location:    "NYC",
-		Pronouns:    "she/her",
-		Links:       []string{"https://example.com"},
+		DID:                "did:plc:alice",
+		Handle:             "alice.test",
+		HasProfile:         true,
+		URI:                "at://did:plc:alice/org.tangled.actor.profile/self",
+		Description:        "Hello \x1b[31mworld",
+		Location:           "NYC",
+		Pronouns:           "she/her",
+		Links:              []string{"https://example.com"},
+		PinnedRepositories: []string{"at://did:plc:alice/org.tangled.repo/\x1b[31mrepo"},
 	}
 	var out bytes.Buffer
 	renderActorProfile(&out, profile)
@@ -37,15 +38,16 @@ func TestRenderActorViewsAndMarkdown(t *testing.T) {
 	}
 
 	activity := &app.ActorActivityResult{
-		DID:    "did:plc:alice",
-		Handle: "alice.test",
-		Months: []app.ActorActivityMonth{{Start: "2026-10-01T00:00:00Z", Commits: 5, CommitRepoCount: 2}},
+		DID:       "did:plc:alice",
+		Handle:    "alice.test",
+		Months:    []app.ActorActivityMonth{{Start: "2026-10-01T00:00:00Z", Commits: 5, CommitRepoCount: 2}},
+		Truncated: true,
 	}
 	var actMD bytes.Buffer
 	if err := renderActorActivityMarkdown(&actMD, activity); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(actMD.String(), "2026-10") || !strings.Contains(actMD.String(), "| 5 |") {
+	if !strings.Contains(actMD.String(), "2026-10") || !strings.Contains(actMD.String(), "| 5 |") || !strings.Contains(actMD.String(), "truncated by server limit") {
 		t.Fatalf("activity markdown = %s", actMD.String())
 	}
 

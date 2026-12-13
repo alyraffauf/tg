@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
@@ -122,11 +123,30 @@ func (s *Service) LatestCommit(ctx context.Context, target string, opts ...Lates
 	if knotHost := knotHostFromIdentity(ident); knotHost != "" {
 		return s.latestCommitOnKnot(ctx, did, knotHost, options.PublicOnly)
 	}
+	if strings.HasPrefix(trimmed, "did:") && s.appview != nil {
+		repo, repoErr := s.resolveRepo(ctx, Target{RepoDID: did})
+		if repoErr == nil && repo != nil && repo.Value.Knot != "" {
+			return s.latestCommitOnKnot(ctx, did, repo.Value.Knot, options.PublicOnly)
+		}
+		if repoErr != nil && !isRepoLookupNotFound(repoErr) {
+			return nil, fmt.Errorf("check whether %q is a repository DID: %w", did, repoErr)
+		}
+	}
 	pdsURL := pdsURLFromIdentity(ident)
 	if pdsURL == "" {
 		return nil, fmt.Errorf("%q DID document names neither a knot nor a PDS", did)
 	}
 	return s.latestCommitOnPDS(ctx, did, pdsURL, options.PublicOnly)
+}
+
+func isRepoLookupNotFound(err error) bool {
+	if tangled.IsNotFound(err) {
+		return true
+	}
+	if apiErr, ok := errors.AsType[*atclient.APIError](err); ok {
+		return apiErr.Name == "NotFound" || apiErr.Name == "RepoNotFound"
+	}
+	return false
 }
 
 func (s *Service) latestCommitForRepoTarget(ctx context.Context, raw string, publicOnly bool) (*LatestCommitResult, error) {

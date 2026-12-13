@@ -1194,7 +1194,14 @@ func renderActorActivityMarkdown(writer io.Writer, activity *app.ActorActivityRe
 			strconv.Itoa(len(month.Repos)),
 		})
 	}
-	return renderMarkdownRawTable(writer, []string{"Month", "Commits", "Commit Repos", "Issues", "PRs", "Repos"}, rows)
+	if err := renderMarkdownRawTable(writer, []string{"Month", "Commits", "Commit Repos", "Issues", "PRs", "Repos"}, rows); err != nil {
+		return err
+	}
+	if activity.Truncated {
+		_, err := io.WriteString(writer, "\n*(activity truncated by server limit)*\n")
+		return err
+	}
+	return nil
 }
 
 func renderActorSearchMarkdown(writer io.Writer, found *app.ActorSearchResult) error {
