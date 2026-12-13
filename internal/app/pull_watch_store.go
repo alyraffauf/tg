@@ -37,6 +37,7 @@ type watchHistoryScan struct {
 type watchRecord struct {
 	Scan             *watchHistoryScan `json:"scan,omitempty"`
 	Kind             string            `json:"kind"`
+	CID              string            `json:"cid,omitempty"`
 	Value            json.RawMessage   `json:"value"`
 	ChangeID         string            `json:"changeId"`
 	HistoryAttempted bool              `json:"historyAttempted"`
@@ -81,26 +82,27 @@ func (meta watchRepoMetadata) toRepoMetadata() tangled.RepoMetadata {
 }
 
 type watchSession struct {
-	Repository     watchRepoMetadata      `json:"repository"`
-	Private        bool                   `json:"private,omitempty"`
-	ViewerDID      string                 `json:"viewerDid,omitempty"`
-	PipelineNext   int                    `json:"pipelineNext"`
-	Version        int                    `json:"version"`
-	ID             string                 `json:"id"`
-	PR             string                 `json:"pr"`
-	Scope          string                 `json:"scope"`
-	NextPollAt     time.Time              `json:"nextPollAt"`
-	CreatedAt      time.Time              `json:"createdAt"`
-	HistoryNext    int                    `json:"historyNext"`
-	CommentCursors map[string]string      `json:"commentCursors"`
-	CommentsNext   int                    `json:"commentsNext"`
-	PipelineCursor string                 `json:"pipelineCursor"`
-	Initialized    bool                   `json:"initialized"`
-	Records        map[string]watchRecord `json:"records"`
-	Pipelines      map[string]Pipeline    `json:"pipelines"`
-	Coverage       map[string]string      `json:"coverage"`
-	Errors         map[string]string      `json:"errors"`
-	Events         []PullWatchEvent       `json:"events"`
+	Repository      watchRepoMetadata      `json:"repository"`
+	Private         bool                   `json:"private,omitempty"`
+	ViewerDID       string                 `json:"viewerDid,omitempty"`
+	PipelineNext    int                    `json:"pipelineNext"`
+	Version         int                    `json:"version"`
+	ID              string                 `json:"id"`
+	PR              string                 `json:"pr"`
+	Scope           string                 `json:"scope"`
+	NextPollAt      time.Time              `json:"nextPollAt"`
+	CreatedAt       time.Time              `json:"createdAt"`
+	HistoryNext     int                    `json:"historyNext"`
+	CommentCursors  map[string]string      `json:"commentCursors"`
+	CommentsNext    int                    `json:"commentsNext"`
+	PipelineCursor  string                 `json:"pipelineCursor"`
+	JetstreamCursor int64                  `json:"jetstreamCursor,omitempty"`
+	Initialized     bool                   `json:"initialized"`
+	Records         map[string]watchRecord `json:"records"`
+	Pipelines       map[string]Pipeline    `json:"pipelines"`
+	Coverage        map[string]string      `json:"coverage"`
+	Errors          map[string]string      `json:"errors"`
+	Events          []PullWatchEvent       `json:"events"`
 }
 
 func watchCursor(id string, sequence int) string {
@@ -317,13 +319,20 @@ func validateWatchSession(session *watchSession, id string, sequence int, pr, sc
 	if time.Since(session.CreatedAt) > watchSessionTTL {
 		return errors.New("cursor_expired")
 	}
-	if session.Records == nil || session.Pipelines == nil || session.Coverage == nil || session.Errors == nil || session.HistoryNext < 0 || session.CommentsNext < 0 || session.PipelineNext < 0 {
+	if !validWatchSessionState(session) {
 		return errors.New("invalid watch session state")
 	}
 	if sequence > len(session.Events) {
 		return errors.New("cursor_invalid")
 	}
 	return nil
+}
+
+func validWatchSessionState(session *watchSession) bool {
+	if session.Records == nil || session.Pipelines == nil || session.Coverage == nil || session.Errors == nil {
+		return false
+	}
+	return session.HistoryNext >= 0 && session.CommentsNext >= 0 && session.PipelineNext >= 0 && session.JetstreamCursor >= 0
 }
 
 func saveWatchSession(dir string, session *watchSession) error {

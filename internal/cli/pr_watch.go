@@ -29,10 +29,12 @@ JSON output is one event per line. Each event includes a continuation cursor.
 Use --batch for one bounded JSON result containing events and a cursor, suitable
 for MCP callers. Resume with --cursor on the same host and state directory.
 
-The initial snapshot discovers current items. Knot history recovers subsequent
-versions of known records. CI reports observed transitions, not every transient
-state. Comments erased before discovery may be missed. Logs are available
-separately through pipeline logs. Collection runs only while this command runs.
+The initial snapshot discovers current items. For public repositories, subsequent
+ticket, patch round, comment, reaction, and attestation events stream live over
+Jetstream (configured via --jetstream / TG_JETSTREAM, empty to disable), while
+Spindle CI status polls on --interval. Private repositories and Jetstream outages
+fall back automatically to Bobbin and Knot polling. Logs are available separately
+through pipeline logs. Collection runs only while this command runs.
 
 Sessions expire after seven days and retain at most 16 MiB each, with 32 sessions
 per state directory. Errors and source coverage appear in structured output.

@@ -23,6 +23,7 @@ type Service struct {
 	watchDirectory       string
 	watchScope           string
 	fosterKnot           string
+	jetstreamURL         string
 	attestationDirectory string
 	appviewHost          string
 	viewerMu             sync.Mutex
@@ -34,11 +35,15 @@ type Service struct {
 	git                  gitClient
 	knot                 knotClientFactory
 	spindle              spindleClientFactory
+	jetstream            jetstreamSubscriber
 	httpClient           *http.Client
 }
 
 // DefaultKnot is used when repository creation does not specify a knot.
 const DefaultKnot = knot.DefaultKnot
+
+// DefaultJetstream is Tangled's public Jetstream endpoint used by pr watch.
+const DefaultJetstream = tangled.DefaultJetstream
 
 // DefaultRequestTimeout is the default deadline for network requests and
 // identity resolution.
@@ -135,5 +140,22 @@ func (s *Service) SetFosterKnot(raw string) error {
 		return err
 	}
 	s.fosterKnot = endpoint.Authority
+	return nil
+}
+
+// SetJetstream configures the Jetstream WebSocket endpoint used by pr watch
+// for public repositories. An empty string disables Jetstream and uses polling.
+func (s *Service) SetJetstream(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		s.jetstreamURL = ""
+		s.jetstream = nil
+		return nil
+	}
+	client, err := tangled.NewJetstreamClient(raw)
+	if err != nil {
+		return err
+	}
+	s.jetstreamURL = client.Endpoint
+	s.jetstream = client
 	return nil
 }

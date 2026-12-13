@@ -23,6 +23,7 @@ const (
 // command-line flags, environment variables prefixed TG_, config file, defaults.
 type settings struct {
 	FosterKnot     string
+	Jetstream      string
 	Appview        string
 	Account        string
 	Knot           string
@@ -34,6 +35,8 @@ type settings struct {
 type flagSettings struct {
 	FosterKnot        string
 	FosterKnotSet     bool
+	Jetstream         string
+	JetstreamSet      bool
 	ConfigPath        string
 	Appview           string
 	Account           string
@@ -69,6 +72,7 @@ func loadConfig(flags flagSettings) (settings, error) {
 	config.AutomaticEnv()
 	config.SetDefault("appview", defaultAppview)
 	config.SetDefault("foster-knot", "")
+	config.SetDefault("jetstream", app.DefaultJetstream)
 	config.SetDefault("account", "")
 	config.SetDefault("knot", "")
 	config.SetDefault("ssh-port", "22")
@@ -90,6 +94,7 @@ func loadConfig(flags flagSettings) (settings, error) {
 	resolved := settings{
 		Appview:        config.GetString("appview"),
 		FosterKnot:     config.GetString("foster-knot"),
+		Jetstream:      config.GetString("jetstream"),
 		Account:        config.GetString("account"),
 		Knot:           config.GetString("knot"),
 		SSHPort:        config.GetString("ssh-port"),
@@ -134,6 +139,9 @@ func resolveRequestTimeout(config *viper.Viper, flags flagSettings) (time.Durati
 func applyFlagSettings(resolved settings, flags flagSettings) settings {
 	if flags.FosterKnotSet {
 		resolved.FosterKnot = flags.FosterKnot
+	}
+	if flags.JetstreamSet {
+		resolved.Jetstream = flags.Jetstream
 	}
 	if flags.AppviewSet {
 		resolved.Appview = flags.Appview

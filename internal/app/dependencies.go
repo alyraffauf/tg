@@ -126,6 +126,10 @@ type spindleClientFactory interface {
 	NewWithToken(string, string) (pipelineClient, error)
 }
 
+type jetstreamSubscriber interface {
+	Subscribe(context.Context, tangled.JetstreamOptions, func(tangled.JetstreamEvent) error) error
+}
+
 type productionSessions struct {
 	auth       *atproto.AuthManager
 	resolver   identityResolver
@@ -217,12 +221,13 @@ func isNotAuthenticated(err error) bool {
 }
 
 var (
-	_ identityResolver = (*atproto.Resolver)(nil)
-	_ appviewClient    = (*tangled.Tangled)(nil)
-	_ gitClient        = (*gitutil.Client)(nil)
-	_ pdsClient        = (*atproto.ATProto)(nil)
-	_ knotClient       = (*knot.Client)(nil)
-	_ pipelineClient   = (*spindle.Client)(nil)
+	_ identityResolver    = (*atproto.Resolver)(nil)
+	_ appviewClient       = (*tangled.Tangled)(nil)
+	_ gitClient           = (*gitutil.Client)(nil)
+	_ pdsClient           = (*atproto.ATProto)(nil)
+	_ knotClient          = (*knot.Client)(nil)
+	_ pipelineClient      = (*spindle.Client)(nil)
+	_ jetstreamSubscriber = (*tangled.JetstreamClient)(nil)
 )
 
 func (s productionSessions) CurrentDID(ctx context.Context) (string, error) {

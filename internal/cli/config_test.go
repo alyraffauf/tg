@@ -272,3 +272,41 @@ func TestLoadConfigRejectsInvalidRequestTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigJetstreamPrecedence(t *testing.T) {
+	tests := []struct {
+		name  string
+		cfg   string
+		env   string
+		flags flagSettings
+		want  string
+	}{
+		{name: "default", want: app.DefaultJetstream},
+		{name: "config", cfg: "jetstream = \"wss://cfg.example\"\n", want: "wss://cfg.example"},
+		{name: "env over config", cfg: "jetstream = \"wss://cfg.example\"\n", env: "wss://env.example", want: "wss://env.example"},
+		{name: "flag disables", cfg: "jetstream = \"wss://cfg.example\"\n", env: "wss://env.example", flags: flagSettings{Jetstream: "", JetstreamSet: true}, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			xdg := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("TG_JETSTREAM", tt.env)
+			if tt.cfg != "" {
+				configDir := filepath.Join(xdg, "tg")
+				if err := os.MkdirAll(configDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(tt.cfg), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := loadConfig(tt.flags)
+			if err != nil {
+				t.Fatalf("loadConfig() error = %v", err)
+			}
+			if got.Jetstream != tt.want {
+				t.Fatalf("Jetstream = %q, want %q", got.Jetstream, tt.want)
+			}
+		})
+	}
+}

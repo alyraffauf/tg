@@ -34,6 +34,9 @@ func (s *Service) WatchPullBatch(ctx context.Context, input PullWatchInput) (*Pu
 	// Bind replay to caller-supplied configuration without an online lookup.
 	// Resumed collection uses the repository endpoints pinned at creation.
 	scope := s.watchScope + "\n" + s.fosterKnot + "\n" + input.Target.String() + "\n" + input.Target.RepoDID
+	if s.jetstreamURL != "" {
+		scope += "\n" + s.jetstreamURL
+	}
 	session, sequence, lock, err := openWatchSession(dir, input.Cursor, uri, scope)
 	if err != nil {
 		return nil, err
@@ -46,7 +49,7 @@ func (s *Service) WatchPullBatch(ctx context.Context, input PullWatchInput) (*Pu
 	if sequence < len(session.Events) {
 		return session.batch(sequence, input), nil
 	}
-	return s.pollWatchUntilEvents(ctx, dir, input, repo, session, sequence)
+	return s.collectWatchEvents(ctx, dir, input, repo, session, sequence)
 }
 
 func validateWatchInput(input PullWatchInput) error {
@@ -125,7 +128,9 @@ func (s *Service) pollWatchUntilEvents(
 	for {
 		if !waitWatchTurn(ctx, session.NextPollAt.Sub(s.watchTime())) {
 			result := session.batch(sequence, input)
-			result.StopReason = "timeout"
+			if len(result.Events) == 0 {
+				result.StopReason = "timeout"
+			}
 			return result, nil
 		}
 		if err := s.observePull(ctx, input.Target, repo, input.Rkey, session); err != nil {
@@ -245,7 +250,7 @@ func (session *watchSession) discover(kind, uri, cid string, value any) {
 		return
 	}
 	raw := marshalWatchJSON(value)
-	session.Records[uri] = watchRecord{Kind: kind, Value: raw}
+	session.Records[uri] = watchRecord{Kind: kind, CID: cid, Value: raw}
 	session.emit(kind+".discovered", "bobbin", pullRecordEvent{URI: uri, CID: cid, Value: raw}, "", "")
 }
 
@@ -286,7 +291,7 @@ func (s *Service) observePullTicket(ctx context.Context, repo *tangled.Repo, rke
 		// The appview is still useful on older knots without record history. This
 		// event claims observation, not a complete revision or deletion history.
 		if !session.Records[item.URI].HistoryReady {
-			session.observeRecord("ticket", item.URI, ticket)
+			session.observeRecord("ticket", item.URI, item.CID, ticket)
 		}
 	}
 	return nil
@@ -306,7 +311,7 @@ func (s *Service) observePullRounds(ctx context.Context, repo *tangled.Repo, rke
 			}
 			session.discover("round", patch.URI, patch.CID, patch.Value)
 			if !session.Records[patch.URI].HistoryReady {
-				session.observeRecord("round", patch.URI, patch.Value)
+				session.observeRecord("round", patch.URI, patch.CID, patch.Value)
 			}
 		}
 	}
@@ -380,7 +385,7 @@ func (s *Service) observeCommentSubject(ctx context.Context, session *watchSessi
 		}
 		session.discover("comment", comment.URI, comment.CID, comment)
 		if !session.Records[comment.URI].HistoryReady {
-			session.observeRecord("comment", comment.URI, comment)
+			session.observeRecord("comment", comment.URI, comment.CID, comment)
 		}
 	}
 	return page.Cursor == "", itemErr
@@ -441,13 +446,21 @@ func (s *Service) watchHistoryClients(ctx context.Context, host, repoDID string,
 	return versionsClient, blocksClient, err
 }
 
-func (session *watchSession) observeRecord(kind, uri string, value any) {
+func (session *watchSession) observeRecord(kind, uri, cid string, value any) {
 	record := session.Records[uri]
-	raw := marshalWatchJSON(value)
-	if jsonEqual(record.Value, raw) {
+	if cid != "" && record.CID != "" && record.CID == cid {
 		return
 	}
-	session.emit(kind+".observed", "bobbin", pullRecordEvent{URI: uri, Value: raw, Previous: record.Value, ChangedFields: changedJSONFields(record.Value, raw)}, "", "")
+	raw := marshalWatchJSON(value)
+	if jsonEqual(record.Value, raw) {
+		if record.CID == "" && cid != "" {
+			record.CID = cid
+			session.Records[uri] = record
+		}
+		return
+	}
+	session.emit(kind+".observed", "bobbin", pullRecordEvent{URI: uri, CID: cid, Value: raw, Previous: record.Value, ChangedFields: changedJSONFields(record.Value, raw)}, "", "")
+	record.CID = cid
 	record.Value = raw
 	session.Records[uri] = record
 }
@@ -577,6 +590,7 @@ func (session *watchSession) replayHistoryVersions(
 		}
 		kind := historyEventKind(record.Kind, version.CID, scan.Baseline)
 		session.emit(kind, "knot", pullRecordEvent{URI: uri, CID: version.CID, ChangeID: version.ChangeID, Value: value, Previous: record.Value, ChangedFields: changedJSONFields(record.Value, value)}, version.CreatedAt, version.Editor)
+		record.CID = version.CID
 		record.Value = value
 		record.ChangeID = version.ChangeID
 		record.HistoryReady = true
