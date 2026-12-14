@@ -25,8 +25,12 @@ latest authoritative record versions. For public repositories, subsequent
 ticket, patch round, comment, reaction, and editor PDS attestation events stream
 live over Jetstream (default `wss://index.tangled.network`; override with
 `--jetstream` / `TG_JETSTREAM`, or set empty to force polling), while Spindle CI
-status polls on `--interval`. Private repositories and Jetstream outages fall
-back automatically to Bobbin and Knot polling, where Knot history reads recover
+status polls on `--interval`. Set `--jetstream` or `TG_JETSTREAM` before
+starting a new watch session: sessions pin their initial Jetstream endpoint, so
+resuming with `--cursor` under a different Jetstream URL falls back to polling
+instead of connecting to the new endpoint (start without `--cursor` to switch
+endpoints). Private repositories and Jetstream outages also fall back
+automatically to Bobbin and Knot polling, where Knot history reads recover
 edits, reverts, and authoritative removals of known records. `*.observed` events
 report current-state changes when history is unavailable. Missing listing rows
 never count as deletion.

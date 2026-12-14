@@ -36,7 +36,10 @@ Pass `--via knot` with a bare repository DID (`did:plc:...`) to read manifests, 
 
 When creating a repository, configure CI or default branch at creation time with `--spindle <host|did>` and `--default-branch <name>`.
 
-Run the following recipes inside a checkout or pass `--repo <handle/repo | did:plc:...>`. tg detects the repository from Git remotes, checking `origin` first.
+Run the repository-scoped recipes below inside a checkout (tg detects the repository from Git remotes, checking `origin` first), or supply the target explicitly:
+
+- List/status/spindle commands take a positional target: `tg issue list alice.example.com/project --state open --json`, `tg pr list alice.example.com/project --json`, `tg pipeline status alice.example.com/project --json`.
+- Single-item and write commands accept `--repo`: `tg pr view <key> --repo alice.example.com/project --json`, `tg issue create 'Title' --repo alice.example.com/project --body '...' --json`.
 
 ## Authenticate and control read auth
 

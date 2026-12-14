@@ -5,8 +5,9 @@ description: Browse remote Git trees and archives without cloning, query directl
 
 ## Remote Git reads without cloning
 
-Inspect trees, file contents, commits, branches, and downloadable archives
-directly from Bobbin or a Knot without cloning the repository:
+Inspect trees, commits, branches, and downloadable archives through Bobbin or
+directly from a Knot without cloning. File contents (`repo blob` and `repo cat`)
+require Bobbin:
 
 ```bash
 # List a directory at any branch, tag, or commit OID
