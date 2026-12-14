@@ -6,7 +6,7 @@ description: Config file, environment variables, and flags.
 `tg` resolves configuration values from the following sources, in increasing
 precedence (later sources override earlier ones):
 
-1. **Defaults.** `appview` is `https://api.tangled.org`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`.
+1. **Defaults.** `appview` is `https://api.tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`.
 2. **Config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`)
 3. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
 4. **Command-line flags** — e.g. `--appview`
@@ -18,11 +18,25 @@ The config file is optional; a missing file is not an error.
 ```toml
 # ~/.config/tg/config.toml
 appview = "https://api.tangled.org"
+via = "bobbin"
+read-auth = "viewer"
+jetstream = "wss://index.tangled.network"
 knot = "knot.example.com"
 ssh-port = 2222
 protocol = "ssh"
 request-timeout = "30s"
 ```
+
+`via` selects where repository reads go: `bobbin` (the default) or `knot` to
+resolve repository DIDs directly to their Knot without Bobbin.
+
+`read-auth` configures how signed-in Bobbin reads authenticate: `viewer`
+(default), `proxied`, `signed`, or `none`. Setting `anonymous = true` (or
+`--anonymous` / `TG_ANONYMOUS=1`) is shorthand for `read-auth = "none"`.
+
+`jetstream` sets the WebSocket URL for `tg stream` and live public `tg pr watch`
+events. Set `TG_JETSTREAM=""` or `--jetstream=""` to disable Jetstream and force
+polling in `tg pr watch`.
 
 `knot` selects where `tg repo create` provisions a repository. If you select a
 Knot explicitly, or if the repository is private, new repository DID remotes
@@ -44,26 +58,39 @@ Override the config file location with `--config /path/to/config.toml`.
 
 ## Environment variables
 
-| Variable             | Config key        | Purpose                                            |
-| -------------------- | ----------------- | -------------------------------------------------- |
-| `TG_APPVIEW`         | `appview`         | Appview host URL                                   |
-| `TG_ACCOUNT`         | `account`         | Account handle or DID                              |
-| `TG_KNOT`            | `knot`            | Knot host for repo creation                        |
-| `TG_SSH_PORT`        | `ssh-port`        | SSH port for an explicitly selected Knot           |
-| `TG_PROTOCOL`        | `protocol`        | Clone URL protocol (`ssh` or `https`)              |
-| `TG_REQUEST_TIMEOUT` | `request-timeout` | Timeout for network requests and handle resolution |
+| Variable             | Config key        | Purpose                                                                 |
+| -------------------- | ----------------- | ----------------------------------------------------------------------- |
+| `TG_CONFIG`          | —                 | Path to config file                                                     |
+| `TG_APPVIEW`         | `appview`         | Appview host URL                                                        |
+| `TG_ACCOUNT`         | `account`         | Account handle or DID                                                   |
+| `TG_ACT_AS`          | `act-as`          | Organization handle or DID to act on behalf of                          |
+| `TG_READ_AUTH`       | `read-auth`       | Bobbin read auth mode (`viewer`, `proxied`, `signed`, or `none`)        |
+| `TG_ANONYMOUS`       | `anonymous`       | Read publicly without viewer auth (shorthand for `read-auth = "none"`)  |
+| `TG_VIA`             | `via`             | Repository read source (`bobbin` or `knot`)                             |
+| `TG_JETSTREAM`       | `jetstream`       | Jetstream WebSocket URL (empty string disables Jetstream in `pr watch`) |
+| `TG_FOSTER_KNOT`     | `foster-knot`     | Foster knot origin for legacy social history reads                      |
+| `TG_KNOT`            | `knot`            | Knot host for repo creation                                             |
+| `TG_SSH_PORT`        | `ssh-port`        | SSH port for an explicitly selected Knot                                |
+| `TG_PROTOCOL`        | `protocol`        | Clone URL protocol (`ssh` or `https`)                                   |
+| `TG_REQUEST_TIMEOUT` | `request-timeout` | Timeout for network requests and handle resolution                      |
 
 Keys containing `.` or `-` map to `TG_`-prefixed underscore-separated names
 (e.g. `foo.bar` → `TG_FOO_BAR`).
 
 ## Flags
 
-| Flag                | Purpose                                                           |
-| ------------------- | ----------------------------------------------------------------- |
-| `--config`          | Path to config file                                               |
-| `--appview`         | Appview host URL (overrides config file and `TG_APPVIEW`)         |
-| `--account`         | Account handle or DID for this command                            |
-| `--request-timeout` | Timeout for network requests and identity resolution (e.g. `60s`) |
+| Flag                | Purpose                                                                 |
+| ------------------- | ----------------------------------------------------------------------- |
+| `--config`          | Path to config file                                                     |
+| `--appview`         | Appview host URL (overrides config file and `TG_APPVIEW`)               |
+| `--account`         | Account handle or DID for this command                                  |
+| `--act-as`          | Organization handle or DID to act on behalf of for this command         |
+| `--read-auth`       | Bobbin read auth mode: `viewer`, `proxied`, `signed`, or `none`         |
+| `--anonymous`       | Read Bobbin publicly without viewer authentication (`--read-auth none`) |
+| `--via`             | Repository read source: `bobbin` (default) or `knot`                    |
+| `--jetstream`       | Jetstream WebSocket URL (empty to force polling in `pr watch`)          |
+| `--foster-knot`     | Foster knot origin for legacy social history reads                      |
+| `--request-timeout` | Timeout for network requests and identity resolution (e.g. `60s`)       |
 
 ## Repository creation host
 
@@ -75,6 +102,11 @@ Repository creation uses `knot1.tangled.sh` by default. Select another host with
 Put the relevant `tg completion` command in your shell config to source the
 completions on startup _or_ pipe the generated completions to a file somewhere
 your shell will source on startup.
+
+Generated completions include dynamic Tangled handle typeahead (backed by
+`org.tangled.actor.searchActorsTypeahead`) for handle arguments and flags such
+as `actor profile`, `identity`, `record list`, `repo list`, `auth login`,
+`auth act-as`, `--act-as`, `issue/pr list --author`, and `stream --actor`.
 
 ### Bash
 

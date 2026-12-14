@@ -1,6 +1,18 @@
 # Appview used for read operations.
 appview = "https://api.tangled.org"
 
+# Repository read source: "bobbin" (default) or "knot" (direct repo DID reads).
+# via = "bobbin"
+
+# Bobbin read auth mode: "viewer" (default), "proxied", "signed", or "none".
+# read-auth = "viewer"
+
+# Read Bobbin publicly without viewer authentication (shorthand for read-auth = "none").
+# anonymous = false
+
+# Jetstream WebSocket URL for tg stream and live public pr watch (empty to poll).
+# jetstream = "wss://index.tangled.network"
+
 # SSH port for repository creation and SSH clones.
 ssh-port = 22
 
@@ -9,6 +21,9 @@ protocol = "ssh"
 
 # Account handle or DID to use by default.
 # account = "alice.example"
+
+# Organization handle or DID to act on behalf of.
+# act-as = "org.example"
 
 # Knot selected for repository creation. Omit to use knot1.tangled.sh.
 # knot = "knot.example"

@@ -7,8 +7,9 @@
 
 `tg` is an analogue to the GitHub CLI (`gh`). It reads from the Bobbin appview and writes through authenticated PDS records and Knot RPCs.
 
-- **Issues and pull requests.** List, filter by label, view, comment on, check out, and merge tickets and pull requests with ruled tables, label badges, and rendered Markdown.
-- **Repositories and pipelines.** Clone by `handle/repo` or repository DID, manage forks, labels, strings, and SSH keys, and inspect Spindle pipeline runs and logs.
+- **Issues and pull requests.** List, search, filter, view with comments and checks, reply in threads, watch live over Jetstream, check out, and merge tickets and pull requests with ruled tables, label badges, and rendered Markdown.
+- **Repositories and pipelines.** Clone by `handle/repo` or repository DID, browse remote Git trees, blobs, commits, branches, and archives without cloning, inspect collaborators and permissions, manage forks, labels, strings, and SSH keys, and inspect Spindle pipelines, batch commit statuses, health, and live logs.
+- **Actors, knots, records, and streaming.** Inspect profiles and activity graphs, classify identities, check knot health and members, read directly from Knots (`--via knot`), verify record edit history and PDS attestations, and stream live Jetstream events (`tg stream`).
 - **Structured output.** Pass `--json` for highlighted terminal JSON (or plain JSON when piped) and `--markdown` for raw GitHub-flavored Markdown on any command.
 - **Agent integration.** Expose Tangled tools to coding agents through the [tgmcp](mcp/README.md) MCP server or the included [agent skill](SKILL.md).
 

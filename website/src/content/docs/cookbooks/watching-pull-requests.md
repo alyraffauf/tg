@@ -21,7 +21,12 @@ tg pr watch 4829 --repo tangled.org/core --json
 
 The initial snapshot discovers the ticket, patch rounds, comments on the ticket
 and its rounds, and associated pipelines. `*.baseline` events establish the
-latest authoritative record versions. Subsequent Knot history reads recover
+latest authoritative record versions. For public repositories, subsequent
+ticket, patch round, comment, reaction, and editor PDS attestation events stream
+live over Jetstream (default `wss://index.tangled.network`; override with
+`--jetstream` / `TG_JETSTREAM`, or set empty to force polling), while Spindle CI
+status polls on `--interval`. Private repositories and Jetstream outages fall
+back automatically to Bobbin and Knot polling, where Knot history reads recover
 edits, reverts, and authoritative removals of known records. `*.observed` events
 report current-state changes when history is unavailable. Missing listing rows
 never count as deletion.
@@ -79,5 +84,10 @@ large discussions or histories. A failed source retains its last good checkpoint
 Collection only runs while the CLI or MCP call is active. Knot history can recover
 revisions of known hosted records between calls, but comments created and erased
 before discovery can be missed. CI transitions between observations can also be
-missed. This watcher is not an always-running collector. Reactions, formal review
-verdicts, and pipeline log continuation are outside its coverage.
+missed. During a Jetstream outage or on private repositories, polling fallback
+cannot discover new reactions or attestations; live Jetstream streaming delivers
+them for public repositories. Formal review verdicts and pipeline log
+continuation remain outside `pr watch` coverage.
+
+For general-purpose Jetstream streaming across arbitrary accounts, repositories,
+collections, or issues, see [`tg stream`](/cookbooks/inspecting-and-streaming/#live-jetstream-streaming).

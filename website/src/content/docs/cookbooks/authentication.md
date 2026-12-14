@@ -24,18 +24,54 @@ To avoid exposing the app password in shell history, pass it on standard input:
 printf '%s\n' "$ATPROTO_APP_PASSWORD" | tg auth login alice.example.com --password-stdin
 ```
 
-## Multiple accounts
+If your PDS requires a two-factor authentication code (`AuthFactorTokenRequired`),
+`tg` prompts for the code interactively. When using `--password-stdin` or non-interactive
+scripts, pass it explicitly with `--auth-factor-token`:
+
+```bash
+printf '%s\n' "$ATPROTO_APP_PASSWORD" | tg auth login alice.example.com --password-stdin --auth-factor-token 123456
+```
+
+## Multiple accounts & organization delegation
 
 Multiple accounts can be stored at once. Logging in adds or replaces that
 account and selects it as the default.
 
 - `tg auth list` — list stored accounts
 - `tg auth switch <handle-or-did>` — select the default account
-- `tg auth status` — show the active account
+- `tg auth status` — show the active account (and controller account when acting as an organization)
 - `tg auth logout` — remove the selected account (`--all` removes every account)
 
 Use `--account <handle-or-did>` (or `TG_ACCOUNT`) for a one-command override of
 the default account.
+
+To act on behalf of a stored organization account while remembering your personal
+controller account:
+
+```bash
+# Persist organization delegation until you exit
+tg auth act-as org.example.com
+tg auth status
+tg auth exit-org
+
+# Or delegate for a single command
+tg --act-as org.example.com repo list
+```
+
+Persistent `tg auth act-as` requires a keyring-backed controller account.
+
+## Bobbin read authentication
+
+When signed in, `tg` authenticates Bobbin appview reads according to `--read-auth`
+(or `TG_READ_AUTH` / `read-auth` in `config.toml`):
+
+- `viewer` (default) — exchanges a PDS service-auth token for a short-lived Bobbin viewer token (`X-Tangled-Viewer`)
+- `proxied` — sends Bobbin reads through your PDS using `atproto-proxy`
+- `signed` — sends direct Bobbin reads with a PDS-minted service-auth `Bearer` token
+- `none` — reads publicly without viewer authentication (shorthand: `--anonymous` or `TG_ANONYMOUS=1`)
+
+Use `--anonymous` when you want to verify public visibility or anonymous permissions
+(`tg --anonymous repo permissions alice.example.com/project`) without logging out.
 
 ## Token storage
 

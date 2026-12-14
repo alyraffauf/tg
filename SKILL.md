@@ -1,57 +1,80 @@
 ---
 name: tg
-description: Use the tg CLI for Tangled tasks, including repositories, issues, pull requests, and CI.
+description: Use the tg CLI for Tangled tasks, including repositories, remote Git reads, issues, pull requests, CI, actors, knots, records, and Jetstream streaming.
 ---
 
 # tg
 
-Use `tg` for Tangled operations. Consult `tg <command> --help` for other flags. Prefer boolean `--json` for structured results.
+Use `tg` for Tangled operations. Consult `tg <command> --help` for other flags. Prefer boolean `--json` for structured results (or `--markdown` for raw Markdown).
 
-Replace the example repository with the task's target. Replace `<key>` with an issue or PR record key, the final segment of its `at://` URI.
+Replace the example repository with the task's target (`handle/repo` or a bare repository DID `did:plc:...`). Replace `<key>` with an issue or PR record key, the final segment of its `at://` URI.
 
-## Find and clone a repository
+## Find, inspect, and browse a repository
 
-Search, inspect, or clone with these commands:
+Search, inspect metadata/collaborators/permissions, or clone with these commands:
 
 ```bash
 tg repo search 'project' --json
 tg repo view alice.example.com/project --json
+tg repo collaborators alice.example.com/project --json
+tg repo permissions alice.example.com/project --json
 tg repo clone alice.example.com/project
 cd project
 ```
 
-Run the following recipes inside the checkout. tg detects the repository from Git remotes, checking `origin` first.
-
-## Authenticate for writes
-
-If the account is uncertain, check `tg auth status --json`. If login is needed, run `tg auth login <handle>`. Select an existing login per command with `--account <handle-or-did>`.
-
-## Read and file issues
-
-List open issues, then inspect a returned key:
+Browse remote Git trees, files, commits, branches, and archives without cloning:
 
 ```bash
-tg issue list --state open --json
-tg issue view <key> --json
+tg repo tree alice.example.com/project --path src --ref main --json
+tg repo blob README.md alice.example.com/project --ref main
+tg repo commits alice.example.com/project --path go.mod --limit 10 --json
+tg repo branches alice.example.com/project --json
+tg repo archive alice.example.com/project --ref main --format tar.gz --output /tmp/repo.tar.gz --json
 ```
 
-To file an issue or comment on one, supply the text explicitly:
+Pass `--via knot` with a bare repository DID (`did:plc:...`) to read manifests, trees, commits, branches, archives, collaborators, issues, and PRs directly from the Knot without Bobbin (`repo blob` requires Bobbin).
+
+When creating a repository, configure CI or default branch at creation time with `--spindle <host|did>` and `--default-branch <name>`.
+
+Run the following recipes inside a checkout or pass `--repo <handle/repo | did:plc:...>`. tg detects the repository from Git remotes, checking `origin` first.
+
+## Authenticate and control read auth
+
+If the account is uncertain, check `tg auth status --json`. If login is needed, run `tg auth login <handle>`. For password login with 2FA, pass `--auth-factor-token <code>` (or omit `--password-stdin` to answer the prompt).
+
+- Select an existing login per command with `--account <handle-or-did>`.
+- Act on behalf of an organization persistently with `tg auth act-as <handle-or-did>` and `tg auth exit-org` (requires a keyring-backed controller), or per command with `--act-as <handle-or-did>`.
+- Control Bobbin read authentication with `--read-auth viewer|proxied|signed|none` or `--anonymous` (shorthand for `--read-auth none`).
+
+## Read, search, and file issues
+
+List or search issues, then inspect a returned key (with `--comments` to include discussion):
+
+```bash
+tg issue list --state open --query 'oauth' --sort relevance --json
+tg issue list --author alice.example.com --since 2026-01-01 --json
+tg issue view <key> --comments --json
+```
+
+To file an issue or comment on one (optionally replying to a parent comment with `--reply-to <rkey-or-uri>`), supply the text explicitly:
 
 ```bash
 tg issue create 'Clone fails' --body 'Steps to reproduce...' --json
-tg issue comment <key> --body 'Reproduced on Linux.' --json
+tg issue comment <key> --body 'Reproduced on Linux.' --reply-to <parent-key> --json
 ```
 
 For multiline create or comment bodies, use `--body-file <path>`. Pass a real file path. `--body-file -` reads a file named `-`.
 
-## Review and submit pull requests
+## Review, watch, and submit pull requests
 
-Find a PR and inspect its patch:
+Find a PR and inspect its patch, comments, and CI checks:
 
 ```bash
 tg pr list --state open --json
-tg pr view <key> --json
+tg pr view <key> --comments --checks --json
+tg pr checks <key> --json
 tg pr diff <key>
+tg pr watch <key> --batch --timeout 20s --json
 ```
 
 Push your source branch, write the description to `body.md`, then create the PR:
@@ -66,16 +89,37 @@ To submit revised commits, run `tg pr update <key>`. It appends a patch round fr
 
 Issue edits, PR edits, and PR updates accept `--repo` or detect the repository from the checkout. For edits, use `--title` or `--body`.
 
-## Inspect CI
+## Inspect CI and Spindles
 
-Find the pipeline for the intended commit, then inspect its status or logs:
+Filter pipelines, batch-check commits, inspect the configured Spindle, or stream logs:
 
 ```bash
-tg pipeline list --json
+tg pipeline list --commit <40-char-sha> --trigger push --limit 10 --json
+tg pipeline status --commit <sha1> --commit <sha2> --json
+tg pipeline spindle --json
 tg pipeline view <id> --json
 tg pipeline logs <id> --json
 ```
 
 Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Use `tg pipeline status --json` for that pipeline. Failed or timed-out workflows produce output and an unsuccessful exit.
+
+## Inspect actors, knots, identities, records, and live streams
+
+```bash
+tg actor profile alice.example.com --json
+tg actor activity alice.example.com --months 6 --json
+tg actor search ali --limit 10 --json
+tg actor latest-commit alice.example.com/project --json
+
+tg knot info knot1.tangled.sh --json
+tg knot members knot1.tangled.sh --limit 50 --json
+tg identity did:plc:example --json
+
+tg record get at://did:plc:example/org.tangled.repo.manifest/self --json
+tg record list alice.example.com org.tangled.repo.declaration --limit 50 --json
+tg record history at://did:plc:example/org.tangled.track.ticket/1 --values --json
+
+tg stream --repo alice.example.com/project --pr <key> --since 2026-12-01T00:00:00Z --limit 20 --json
+```
 
 If a write loses its connection, inspect remote state before retrying. The server may have accepted the request.
