@@ -259,8 +259,8 @@ func (s *Service) observePull(ctx context.Context, target Target, repo *tangled.
 	s.observePullRounds(ctx, repo, rkey, session)
 	s.observePullComments(ctx, session)
 	s.observePullHistory(ctx, repo, session)
-	spindleCtx, cancelSpindle := watchSourceContext(ctx)
-	s.observePullPipelinesWithParent(ctx, spindleCtx, target, repo, session)
+	spindleCtx, cancelSpindle, spindleClipped := watchSourceContextWithBudget(ctx)
+	s.observePullPipelinesWithParent(ctx, spindleCtx, spindleClipped, target, repo, session)
 	cancelSpindle()
 	if initial {
 		session.Initialized = true
@@ -678,10 +678,10 @@ func changedJSONFields(left, right json.RawMessage) []string {
 }
 
 func (s *Service) observePullPipelines(ctx context.Context, target Target, repo *tangled.Repo, session *watchSession) {
-	s.observePullPipelinesWithParent(context.Background(), ctx, target, repo, session)
+	s.observePullPipelinesWithParent(context.Background(), ctx, false, target, repo, session)
 }
 
-func (s *Service) observePullPipelinesWithParent(parentCtx, ctx context.Context, target Target, repo *tangled.Repo, session *watchSession) {
+func (s *Service) observePullPipelinesWithParent(parentCtx, ctx context.Context, clipped bool, target Target, repo *tangled.Repo, session *watchSession) {
 	if parentCtx.Err() != nil {
 		return
 	}
@@ -691,25 +691,19 @@ func (s *Service) observePullPipelinesWithParent(parentCtx, ctx context.Context,
 	}
 	host, repoDID, err := s.pipelineRepoTarget(ctx, target, repo)
 	if err != nil {
-		if parentCtx.Err() != nil {
-			return
-		}
-		session.sourceStatus("spindle", "degraded", err)
+		reportSpindleError(parentCtx, ctx, clipped, session, err)
 		return
 	}
 	queryClient, err := s.pipelineReadClientForRepo(ctx, repo, host, repoDID, "org.tangled.ci.queryPipelines")
 	if err != nil {
-		if parentCtx.Err() != nil {
-			return
-		}
-		session.sourceStatus("spindle", "degraded", err)
+		reportSpindleError(parentCtx, ctx, clipped, session, err)
 		return
 	}
 	refreshErr := s.refreshActivePullPipelines(ctx, target, repo, host, repoDID, queryClient, session)
 	if parentCtx.Err() != nil {
 		return
 	}
-	s.scanPullPipelinePages(parentCtx, ctx, queryClient, repoDID, stringValue(repo.Value.Spindle), refreshErr, session)
+	s.scanPullPipelinePages(parentCtx, ctx, clipped, queryClient, repoDID, stringValue(repo.Value.Spindle), refreshErr, session)
 }
 
 func (s *Service) refreshActivePullPipelines(
@@ -777,15 +771,23 @@ func pipelineHasActiveWorkflow(pipeline Pipeline) bool {
 	return false
 }
 
-func reportSpindleError(parentCtx context.Context, session *watchSession, err error) {
-	if parentCtx.Err() != nil {
+func reportSpindleError(parentCtx, ctx context.Context, clipped bool, session *watchSession, err error) {
+	if parentCtx.Err() != nil ||
+		(clipped && errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded)) {
 		return
 	}
 	session.sourceStatus("spindle", "degraded", err)
 }
 
+func reportSpindlePartialScan(parentCtx context.Context, clipped bool, session *watchSession, refreshErr error) {
+	if parentCtx.Err() == nil && !clipped {
+		session.sourceStatus("spindle", "partial_scan", refreshErr)
+	}
+}
+
 func (s *Service) scanPullPipelinePages(
 	parentCtx, ctx context.Context,
+	clipped bool,
 	queryClient pipelineClient,
 	repoDID, spindleHost string,
 	refreshErr error,
@@ -794,7 +796,7 @@ func (s *Service) scanPullPipelinePages(
 	// Always inspect the newest page, then continue any older discovery scan.
 	page, err := queryClient.QueryPipelines(ctx, repoDID, "", "org.tangled.event.pullRequest")
 	if err != nil {
-		reportSpindleError(parentCtx, session, errors.Join(refreshErr, err))
+		reportSpindleError(parentCtx, ctx, clipped, session, errors.Join(refreshErr, err))
 		return
 	}
 	if page == nil {
@@ -812,9 +814,7 @@ func (s *Service) scanPullPipelinePages(
 	for count := 0; cursor != "" && count < maxPipelinePages; count++ {
 		session.PipelineCursor = cursor
 		if ctx.Err() != nil {
-			if parentCtx.Err() == nil {
-				session.sourceStatus("spindle", "partial_scan", refreshErr)
-			}
+			reportSpindlePartialScan(parentCtx, clipped, session, refreshErr)
 			return
 		}
 		if seen[cursor] {
@@ -824,7 +824,7 @@ func (s *Service) scanPullPipelinePages(
 		seen[cursor] = true
 		next, nextErr := queryClient.QueryPipelines(ctx, repoDID, cursor, "org.tangled.event.pullRequest")
 		if nextErr != nil {
-			reportSpindleError(parentCtx, session, errors.Join(refreshErr, nextErr))
+			reportSpindleError(parentCtx, ctx, clipped, session, errors.Join(refreshErr, nextErr))
 			return
 		}
 		if next == nil {
@@ -846,11 +846,21 @@ func (s *Service) scanPullPipelinePages(
 
 // Reserve time for other sources when one upstream is slow.
 func watchSourceContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	sourceCtx, cancel, _ := watchSourceContextWithBudget(ctx)
+	return sourceCtx, cancel
+}
+
+func watchSourceContextWithBudget(ctx context.Context) (context.Context, context.CancelFunc, bool) {
 	budget := 5 * time.Second
+	clipped := false
 	if deadline, ok := ctx.Deadline(); ok {
-		budget = min(budget, time.Until(deadline)/4)
+		if remaining := time.Until(deadline) / 4; remaining < budget {
+			budget = remaining
+			clipped = true
+		}
 	}
-	return context.WithTimeout(ctx, budget)
+	sourceCtx, cancel := context.WithTimeout(ctx, budget)
+	return sourceCtx, cancel, clipped
 }
 
 func (session *watchSession) observePipeline(pipeline Pipeline, repoDID, host string) {

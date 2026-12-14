@@ -212,3 +212,39 @@ func TestInsecureFileStoreExitOrgAndControllerDIDWithoutKeyring(t *testing.T) {
 		t.Fatalf("ExitOrg() = %v, want ErrNotActingAsOrg", err)
 	}
 }
+
+func TestKeyringExitOrgPreservesRestoreErrorEvenWhenFileAccountExists(t *testing.T) {
+	manager := newAuthManagerWithFileStore(t, "http://127.0.0.1:45678/callback")
+	ctx := context.Background()
+	userDID := mustDID(t, "did:plc:useruseruseruseruseruser")
+	orgDID := mustDID(t, "did:plc:orgoneorgoneorgoneorgone")
+	fileDID := mustDID(t, "did:plc:filefilefilefilefilefile")
+
+	if err := manager.store.SavePasswordSession(ctx, samplePasswordSession(userDID, "https://pds.example")); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.store.SavePasswordSession(ctx, samplePasswordSession(orgDID, "https://pds.example")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.SelectAccount(userDID.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := manager.ActAs(orgDID.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.insecureStore.SaveSession(ctx, fullyPopulatedSession(t, fileDID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.insecureStore.setActive(false); err != nil {
+		t.Fatal(err)
+	}
+	// Remove the controller's stored session while the keyring index still points
+	// to orgDID with controller=userDID, causing ExitOrg restore verification to fail.
+	if err := manager.store.backend.Delete(keyringService, passwordKey(userDID.String())); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := manager.ExitOrg()
+	if err == nil || errors.Is(err, ErrNotActingAsOrg) {
+		t.Fatalf("ExitOrg() = %v, want controller restore error (must not mask as ErrNotActingAsOrg)", err)
+	}
+}

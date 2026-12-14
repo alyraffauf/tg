@@ -710,18 +710,78 @@ func TestWatchStagingRecoveryDoesNotRemoveActiveSave(t *testing.T) {
 	}
 }
 
-func TestObservePullPipelinesIgnoresParentBatchExpiration(t *testing.T) {
-	service, _, _, _ := newWatchFixture(t)
-	repoDID := "did:plc:repo"
-	spindleDID := "did:web:spindle.example"
-	repo := &tangled.Repo{Value: tangled.RepoMetadata{RepoDid: &repoDID, Spindle: &spindleDID}}
-	service.spindle = testSpindleFactory{client: &testPipelineClient{err: context.DeadlineExceeded}}
-	session := &watchSession{ID: "session", PR: ticketList(true).Items[0].URI, Pipelines: map[string]Pipeline{}, Errors: map[string]string{}, Coverage: map[string]string{"spindle": "observed_transitions"}}
+type blockingPipelineClient struct {
+	*testPipelineClient
 
-	expiredParent, cancel := context.WithCancel(context.Background())
-	cancel()
-	service.observePullPipelinesWithParent(expiredParent, expiredParent, migrationTarget(), repo, session)
-	if len(session.Events) != 0 || len(session.Errors) != 0 || session.Coverage["spindle"] != "observed_transitions" {
-		t.Fatalf("expired batch parent degraded spindle: events=%+v errors=%+v coverage=%+v", session.Events, session.Errors, session.Coverage)
+	started chan struct{}
+}
+
+func (c *blockingPipelineClient) QueryPipelines(ctx context.Context, _, _ string, _ ...string) (*spindle.QueryPipelinesOutput, error) {
+	select {
+	case c.started <- struct{}{}:
+	default:
 	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestObservePullPipelinesIgnoresInFlightParentAndClippedBatchTimeouts(t *testing.T) {
+	repoDID := "did:plc:repo"
+	spindleHost := "spindle.example"
+	repo := &tangled.Repo{Value: tangled.RepoMetadata{RepoDid: &repoDID, Spindle: &spindleHost}}
+
+	t.Run("parent batch cancels in-flight request", func(t *testing.T) {
+		service, _, _, _ := newWatchFixture(t)
+		client := &blockingPipelineClient{testPipelineClient: &testPipelineClient{}, started: make(chan struct{}, 1)}
+		service.spindle = testSpindleFactory{client: client}
+		session := &watchSession{ID: "session", PR: ticketList(true).Items[0].URI, Pipelines: map[string]Pipeline{}, Errors: map[string]string{}, Coverage: map[string]string{"spindle": "observed_transitions"}}
+
+		parentCtx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			spindleCtx, cancelSpindle, clipped := watchSourceContextWithBudget(parentCtx)
+			defer cancelSpindle()
+			service.observePullPipelinesWithParent(parentCtx, spindleCtx, clipped, migrationTarget(), repo, session)
+		}()
+		select {
+		case <-client.started:
+		case <-done:
+			t.Fatalf("QueryPipelines was never called; errors=%+v", session.Errors)
+		}
+		cancel()
+		<-done
+
+		if len(session.Events) != 0 || len(session.Errors) != 0 || session.Coverage["spindle"] != "observed_transitions" {
+			t.Fatalf("parent cancel degraded spindle: events=%+v errors=%+v coverage=%+v", session.Events, session.Errors, session.Coverage)
+		}
+	})
+
+	t.Run("batch-clipped spindle deadline expires before parent", func(t *testing.T) {
+		service, _, _, _ := newWatchFixture(t)
+		client := &blockingPipelineClient{testPipelineClient: &testPipelineClient{}, started: make(chan struct{}, 1)}
+		service.spindle = testSpindleFactory{client: client}
+		session := &watchSession{ID: "session", PR: ticketList(true).Items[0].URI, Pipelines: map[string]Pipeline{}, Errors: map[string]string{}, Coverage: map[string]string{"spindle": "observed_transitions"}}
+
+		// Parent has 120ms remaining -> watchSourceContextWithBudget clips spindle to 30ms.
+		parentCtx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+		defer cancel()
+		spindleCtx, cancelSpindle, clipped := watchSourceContextWithBudget(parentCtx)
+		defer cancelSpindle()
+		if !clipped {
+			t.Fatal("expected watchSourceContextWithBudget to clip budget")
+		}
+		service.observePullPipelinesWithParent(parentCtx, spindleCtx, clipped, migrationTarget(), repo, session)
+		select {
+		case <-client.started:
+		default:
+			t.Fatalf("QueryPipelines was never called; errors=%+v", session.Errors)
+		}
+		if parentCtx.Err() != nil {
+			t.Fatalf("parentCtx expired unexpectedly: %v", parentCtx.Err())
+		}
+		if len(session.Events) != 0 || len(session.Errors) != 0 || session.Coverage["spindle"] != "observed_transitions" {
+			t.Fatalf("clipped deadline degraded spindle: events=%+v errors=%+v coverage=%+v", session.Events, session.Errors, session.Coverage)
+		}
+	})
 }

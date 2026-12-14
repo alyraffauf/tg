@@ -250,8 +250,8 @@ func (s *Service) pollWatchSpindle(ctx context.Context, target Target, repo *tan
 	if ctx.Err() != nil {
 		return
 	}
-	spindleCtx, cancelSpindle := watchSourceContext(ctx)
-	s.observePullPipelinesWithParent(ctx, spindleCtx, target, repo, session)
+	spindleCtx, cancelSpindle, clipped := watchSourceContextWithBudget(ctx)
+	s.observePullPipelinesWithParent(ctx, spindleCtx, clipped, target, repo, session)
 	cancelSpindle()
 }
 

@@ -68,10 +68,14 @@ func (m *AuthManager) SetAccount(selector string) {
 	m.selector = selector
 }
 
+func normalizeOrgSelector(selector string) string {
+	return strings.TrimPrefix(strings.TrimSpace(selector), "@")
+}
+
 // SetActAs temporarily delegates operations in this process to orgSelector
 // while preserving the active account as controller.
 func (m *AuthManager) SetActAs(orgSelector string) {
-	m.actAsSelector = strings.TrimSpace(orgSelector)
+	m.actAsSelector = normalizeOrgSelector(orgSelector)
 }
 
 // ActAs switches the persisted active session to orgSelector while remembering
@@ -81,7 +85,7 @@ func (m *AuthManager) ActAs(orgSelector string) (Account, Account, error) {
 	if err != nil {
 		return Account{}, Account{}, err
 	}
-	org, controller, err := m.store.ActAs(strings.TrimSpace(orgSelector), controllerSelector)
+	org, controller, err := m.store.ActAs(normalizeOrgSelector(orgSelector), controllerSelector)
 	if err != nil {
 		return Account{}, Account{}, err
 	}
@@ -112,18 +116,18 @@ func (m *AuthManager) controllerForActAs() (string, error) {
 	return "", nil
 }
 
+func (m *AuthManager) effectiveAccountIsFileBacked() bool {
+	_, source, err := m.baseActiveAccount()
+	return err == nil && source == sessionSourceInsecureFile
+}
+
 // ExitOrg leaves organization delegation and restores the controller account.
 func (m *AuthManager) ExitOrg() (Account, string, error) {
-	if m.selector == "" && m.insecureStore != nil && m.insecureStore.activeDID() != "" {
+	if m.effectiveAccountIsFileBacked() {
 		return Account{}, "", ErrNotActingAsOrg
 	}
 	controller, exitedOrgDID, err := m.store.ExitOrg()
 	if err != nil {
-		if m.insecureStore != nil && !errors.Is(err, ErrNotActingAsOrg) {
-			if _, ok, fileErr := m.findInsecureFileAccount(); fileErr == nil && ok {
-				return Account{}, "", ErrNotActingAsOrg
-			}
-		}
 		return Account{}, "", err
 	}
 	m.selector = controller.DID
@@ -137,20 +141,12 @@ func (m *AuthManager) ControllerDID() (string, error) {
 	if m.actAsSelector != "" {
 		return m.scopedControllerDID()
 	}
-	if m.selector == "" && m.insecureStore != nil && m.insecureStore.activeDID() != "" {
+	if m.effectiveAccountIsFileBacked() {
 		return "", nil
 	}
 	storedController, err := m.store.ControllerDID()
-	if err != nil {
-		if m.insecureStore != nil {
-			if _, ok, fileErr := m.findInsecureFileAccount(); fileErr == nil && ok {
-				return "", nil
-			}
-		}
-		return "", err
-	}
-	if storedController == "" || m.selector == "" {
-		return storedController, nil
+	if err != nil || storedController == "" || m.selector == "" {
+		return storedController, err
 	}
 	return m.selectorControllerDID(storedController)
 }

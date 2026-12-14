@@ -124,14 +124,14 @@ func TestAuthManagerSetActAsAndControllerDID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	manager.SetActAs("acme.test")
+	manager.SetActAs("@acme.test")
 	gotDID, err := manager.CurrentDID(ctx)
 	if err != nil || gotDID != orgDID {
-		t.Fatalf("CurrentDID with SetActAs = (%q, %v), want %q", gotDID, err, orgDID)
+		t.Fatalf("CurrentDID with SetActAs(@acme.test) = (%q, %v), want %q", gotDID, err, orgDID)
 	}
 	ctrl, err := manager.ControllerDID()
 	if err != nil || ctrl != userDID.String() {
-		t.Fatalf("ControllerDID with SetActAs = (%q, %v), want %q", ctrl, err, userDID)
+		t.Fatalf("ControllerDID with SetActAs(@acme.test) = (%q, %v), want %q", ctrl, err, userDID)
 	}
 
 	// Persistent ActAs with explicit --account override records that selected account as controller.
@@ -144,7 +144,7 @@ func TestAuthManagerSetActAsAndControllerDID(t *testing.T) {
 	}
 	manager.SetActAs("")
 	manager.SetAccount("bob.test")
-	orgAcc, ctrlAcc, err := manager.ActAs("acme.test")
+	orgAcc, ctrlAcc, err := manager.ActAs("@acme.test")
 	if err != nil {
 		t.Fatalf("ActAs(acme.test) with --account bob.test error = %v", err)
 	}
