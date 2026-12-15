@@ -501,22 +501,33 @@ func (theme uiTheme) renderSummaryFooter(parts ...string) string {
 	if theme.caps.colorEnabled {
 		sep = theme.subtle.Render(sep)
 	}
-	maxWidth := theme.caps.width
-	if maxWidth <= 0 {
+	if theme.caps.width <= 0 {
 		return "\n" + strings.Join(clean, sep) + "\n"
 	}
+	return "\n" + strings.Join(wrapFooterParts(clean, sep, theme.caps.width), "\n") + "\n"
+}
 
+func wrapFooterParts(parts []string, sep string, maxWidth int) []string {
 	sepWidth := lipgloss.Width(sep)
 	var lines []string
 	var current []string
 	lineWidth := 0
-	for _, part := range clean {
-		partWidth := lipgloss.Width(part)
-		if len(current) > 0 && lineWidth+sepWidth+partWidth > maxWidth {
+	flush := func() {
+		if len(current) > 0 {
 			lines = append(lines, strings.Join(current, sep))
-			current = []string{part}
-			lineWidth = partWidth
+			current = nil
+			lineWidth = 0
+		}
+	}
+	for _, part := range parts {
+		partWidth := lipgloss.Width(part)
+		if partWidth > maxWidth {
+			flush()
+			lines = append(lines, wrapTextHard(part, maxWidth))
 			continue
+		}
+		if len(current) > 0 && lineWidth+sepWidth+partWidth > maxWidth {
+			flush()
 		}
 		if len(current) > 0 {
 			lineWidth += sepWidth
@@ -524,10 +535,8 @@ func (theme uiTheme) renderSummaryFooter(parts ...string) string {
 		current = append(current, part)
 		lineWidth += partWidth
 	}
-	if len(current) > 0 {
-		lines = append(lines, strings.Join(current, sep))
-	}
-	return "\n" + strings.Join(lines, "\n") + "\n"
+	flush()
+	return lines
 }
 
 func stateSymbol(state string) string {

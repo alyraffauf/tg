@@ -165,7 +165,11 @@ func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
 	if len(profile.Links) > 0 {
 		links := make([]string, 0, len(profile.Links))
 		for _, link := range profile.Links {
-			links = append(links, renderHyperlink(theme, sanitizeTerminalText(link)))
+			text := sanitizeTerminalText(link)
+			if theme.caps.colorEnabled {
+				text = renderHyperlink(theme, text)
+			}
+			links = append(links, text)
 		}
 		fields = append(fields, detailField{"Links", strings.Join(links, theme.subtle.Render(" · "))})
 	}

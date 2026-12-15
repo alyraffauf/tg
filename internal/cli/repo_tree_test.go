@@ -277,6 +277,7 @@ func TestInteractiveViewsUnifiedDesign(t *testing.T) {
 			t.Errorf("stream event unexpected:\n%s", buf.String())
 		}
 
+		terminalWidth = func(io.Writer) int { return 80 }
 		buf.Reset()
 		renderActorProfile(&buf, &app.ActorProfileResult{
 			DID: "did:plc:alice", Handle: "alice.example", PreferredHandle: "ali.example", HasProfile: true,
@@ -338,6 +339,28 @@ func TestInteractiveViewsUnifiedDesign(t *testing.T) {
 		renderKnotMembers(&buf, &app.KnotMemberListResult{Cursor: "cur-next-2"})
 		if !strings.Contains(buf.String(), "No knot members.") || !strings.Contains(buf.String(), "cur-next-2") {
 			t.Errorf("empty knot members should preserve cursor:\n%s", buf.String())
+		}
+
+		terminalWidth = func(io.Writer) int { return 36 }
+		buf.Reset()
+		renderKnotMembers(&buf, &app.KnotMemberListResult{Cursor: "very-long-pagination-cursor-token-1234567890"})
+		for i, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+			if w := lipgloss.Width(line); w > 36 {
+				t.Errorf("cursor line %d is %d cols wide (max 36):\n%s", i, w, line)
+			}
+		}
+
+		terminalWidth = func(io.Writer) int { return 80 }
+		buf.Reset()
+		renderActorProfile(&buf, &app.ActorProfileResult{
+			DID: "did:plc:alice", Handle: "alice.example", HasProfile: true,
+			Links: []string{"https://alice.example/projects"},
+		})
+		if strings.Contains(buf.String(), "\x1b") {
+			t.Fatalf("NO_COLOR actor profile emitted escape sequence:\n%q", buf.String())
+		}
+		if !strings.Contains(buf.String(), "https://alice.example/projects") {
+			t.Errorf("NO_COLOR actor profile missing plain link:\n%s", buf.String())
 		}
 	})
 }
