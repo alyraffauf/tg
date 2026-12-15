@@ -192,9 +192,6 @@ func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
 }
 
 func actorDisplayTitle(profile *app.ActorProfileResult) string {
-	if profile.PreferredHandle != "" {
-		return "@" + sanitizeTerminalText(profile.PreferredHandle)
-	}
 	if profile.Handle != "" {
 		return "@" + sanitizeTerminalText(profile.Handle)
 	}

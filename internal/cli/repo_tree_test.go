@@ -55,6 +55,7 @@ func TestRelativeTime(t *testing.T) {
 		{ts: anchor.Add(-150 * 24 * time.Hour).Format(time.RFC3339), want: "5mo ago"},
 		{ts: anchor.Add(-400 * 24 * time.Hour).Format(time.RFC3339), want: "1y ago"},
 		{ts: "not-a-timestamp", want: "not-a-timestamp"},
+		{ts: "bad-date\x1b[31m\x07", want: "bad-date"},
 	}
 	for _, tt := range tests {
 		if got := relativeTime(tt.ts); got != tt.want {
@@ -269,11 +270,47 @@ func TestInteractiveViewsUnifiedDesign(t *testing.T) {
 		}
 
 		buf.Reset()
-		if err := renderStreamEvent(&buf, app.StreamEvent{Kind: "commit", Operation: "create", URI: "at://did:plc:a/c/1", CID: "bafy1234567890", Time: "2026-12-15T14:00:00Z"}); err != nil {
+		if err := renderStreamEvent(&buf, app.StreamEvent{Kind: "commit", Operation: "create", URI: "at://did:plc:a/c/1", CID: "bafyreig6urrv3k3nxxiqg6ooqdtaavinpphg", Time: "2026-12-15T14:00:00Z"}); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(buf.String(), "+ create") {
+		if !strings.Contains(buf.String(), "+ create") || !strings.Contains(buf.String(), "bafyreig6urrv3k3nxxiqg6ooqdtaavinpphg") {
 			t.Errorf("stream event unexpected:\n%s", buf.String())
+		}
+
+		buf.Reset()
+		renderActorProfile(&buf, &app.ActorProfileResult{
+			DID: "did:plc:alice", Handle: "alice.example", PreferredHandle: "ali.example", HasProfile: true,
+		})
+		if !strings.Contains(buf.String(), "@alice.example") || !strings.Contains(buf.String(), "ali.example") {
+			t.Errorf("actor profile should keep resolved handle and show preferred handle:\n%s", buf.String())
+		}
+	})
+
+	t.Run("long path header wraps and malformed git timestamps are sanitized", func(t *testing.T) {
+		t.Setenv("NO_COLOR", "1")
+		terminalWidth = func(io.Writer) int { return 46 }
+		var buf bytes.Buffer
+		renderGitTreeWithTarget(&buf, &app.GitTreeResult{
+			Repo: "did:plc:repo",
+			Ref:  "feature/very-long-branch-name-exceeding-width",
+			Path: "packages/subpackage/deeply/nested/directory/with/long/path",
+			Entries: []app.GitTreeEntry{{
+				Name: "main.go", Kind: "file", Size: 42,
+				LastCommit: &app.GitCommitSummary{
+					OID:       "abcdef123456",
+					Subject:   "init",
+					Committer: app.GitSignature{When: "bad-date\x1b[31m"},
+				},
+			}},
+		}, "aly.gg/tg")
+		out := buf.String()
+		if strings.Contains(out, "\x1b") {
+			t.Fatalf("malformed timestamp leaked ANSI escape:\n%q", out)
+		}
+		for i, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+			if w := lipgloss.Width(line); w > 46 {
+				t.Errorf("line %d is %d cols wide (max 46):\n%s", i, w, line)
+			}
 		}
 	})
 }

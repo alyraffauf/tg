@@ -136,7 +136,7 @@ func renderInteractiveStreamEvent(writer io.Writer, caps terminalCaps, event app
 		badge := renderStreamOpBadge(theme, op)
 		body = badge + "  " + theme.identifier.Render(sanitizeTerminalText(event.URI))
 		if event.CID != "" {
-			body += "  " + theme.subtle.Render(shortCommit(sanitizeTerminalText(event.CID)))
+			body += "  " + theme.subtle.Render(sanitizeTerminalText(event.CID))
 		}
 	case "identity":
 		badge := theme.renderPill("identity", theme.mergedColor)

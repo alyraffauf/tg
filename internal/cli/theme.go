@@ -420,15 +420,40 @@ func (theme uiTheme) renderHeaderBar(title, badge string, meta []string, maxWidt
 		contentWidth = max(1, maxWidth-2)
 	}
 
-	var firstParts []string
-	if title != "" {
-		firstParts = append(firstParts, title)
+	primary := formatHeaderBarPrimary(title, badge, contentWidth)
+	metaLine := theme.formatHeaderBarMeta(meta)
+	body := joinHeaderBarSections(primary, metaLine, theme.subtle.Render(" · "), contentWidth)
+	if body == "" {
+		return ""
 	}
-	if badge != "" {
-		firstParts = append(firstParts, badge)
+	if contentWidth > 0 {
+		body = wrapTextHard(body, contentWidth)
 	}
-	primary := strings.Join(firstParts, "  ")
 
+	blockStyle := lipgloss.NewStyle().
+		Border(lipgloss.ThickBorder(), false, false, false, true).
+		PaddingLeft(1)
+	if theme.caps.colorEnabled {
+		blockStyle = blockStyle.BorderForeground(theme.accentColor)
+	}
+	return blockStyle.Render(body)
+}
+
+func formatHeaderBarPrimary(title, badge string, contentWidth int) string {
+	if title == "" {
+		return badge
+	}
+	if badge == "" {
+		return title
+	}
+	combined := title + "  " + badge
+	if contentWidth == 0 || lipgloss.Width(combined) <= contentWidth {
+		return combined
+	}
+	return title + "\n" + badge
+}
+
+func (theme uiTheme) formatHeaderBarMeta(meta []string) string {
 	var metaStyled []string
 	for _, part := range meta {
 		if strings.TrimSpace(part) == "" {
@@ -440,33 +465,21 @@ func (theme uiTheme) renderHeaderBar(title, badge string, meta []string, maxWidt
 			metaStyled = append(metaStyled, theme.muted.Render(part))
 		}
 	}
-	sep := theme.subtle.Render(" · ")
-	metaLine := strings.Join(metaStyled, sep)
+	return strings.Join(metaStyled, theme.subtle.Render(" · "))
+}
 
-	var body string
-	switch {
-	case primary != "" && metaLine != "":
-		combined := primary + "  " + sep + metaLine
-		if contentWidth == 0 || lipgloss.Width(combined) <= contentWidth {
-			body = combined
-		} else {
-			body = primary + "\n" + metaLine
-		}
-	case primary != "":
-		body = primary
-	case metaLine != "":
-		body = metaLine
-	default:
-		return ""
+func joinHeaderBarSections(primary, metaLine, sep string, contentWidth int) string {
+	if primary == "" {
+		return metaLine
 	}
-
-	blockStyle := lipgloss.NewStyle().
-		Border(lipgloss.ThickBorder(), false, false, false, true).
-		PaddingLeft(1)
-	if theme.caps.colorEnabled {
-		blockStyle = blockStyle.BorderForeground(theme.accentColor)
+	if metaLine == "" {
+		return primary
 	}
-	return blockStyle.Render(body)
+	combined := primary + "  " + sep + metaLine
+	if !strings.Contains(primary, "\n") && (contentWidth == 0 || lipgloss.Width(combined) <= contentWidth) {
+		return combined
+	}
+	return primary + "\n" + metaLine
 }
 
 func (theme uiTheme) renderSummaryFooter(parts ...string) string {
@@ -588,7 +601,7 @@ func formatByteSize(size int64) string {
 }
 
 // relativeTime formats an RFC3339 timestamp as a compact relative age
-// (e.g. "2d ago", "5mo ago"), falling back to shortDate when unparseable.
+// (e.g. "2d ago", "5mo ago"), falling back to a sanitized string when unparseable.
 func relativeTime(timestamp string) string {
 	if strings.TrimSpace(timestamp) == "" {
 		return ""
@@ -597,12 +610,12 @@ func relativeTime(timestamp string) string {
 	if err != nil {
 		parsed, err = time.Parse(time.RFC3339, timestamp)
 		if err != nil {
-			return shortDate(timestamp)
+			return sanitizeTerminalText(timestamp)
 		}
 	}
 	diff := nowFunc().Sub(parsed)
 	if diff < -time.Minute {
-		return shortDate(timestamp)
+		return sanitizeTerminalText(shortDate(timestamp))
 	}
 	switch {
 	case diff < time.Minute:
