@@ -167,11 +167,15 @@ func renderKnotMembers(writer io.Writer, result *app.KnotMemberListResult) {
 		}
 		return
 	}
+	theme := newTheme(caps)
 	if len(rows) == 0 {
-		_, _ = fmt.Fprintln(writer, "No knot members.")
+		out := theme.muted.Render("No knot members.") + "\n"
+		if result.Cursor != "" {
+			out += theme.renderSummaryFooter("next cursor " + sanitizeTerminalText(result.Cursor))
+		}
+		_ = writeStyledWithCaps(writer, caps, out)
 		return
 	}
-	theme := newTheme(caps)
 	out := formatRuledTable([]string{"HANDLE", "DID", "CREATED"}, rows, theme, ruledTableOptions{})
 	parts := []string{pluralCount(len(result.Items), "member", "members")}
 	if result.Cursor != "" {

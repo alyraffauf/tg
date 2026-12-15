@@ -313,4 +313,31 @@ func TestInteractiveViewsUnifiedDesign(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("record list shows rkey at narrow widths and preserves empty-page cursors", func(t *testing.T) {
+		t.Setenv("NO_COLOR", "1")
+		terminalWidth = func(io.Writer) int { return 80 }
+		var buf bytes.Buffer
+		renderRecordListResult(&buf, &app.RecordListResult{
+			Items: []app.RecordResult{{
+				URI: "at://did:plc:zntngpowgd6rorjt3haywj36/org.tangled.repo.issue/3n4qegskuiauy",
+				CID: "bafyreidel6onnrs5lap7c7mzab57s42dazhmkq5i22nhcftxkdls6ssznq",
+			}},
+		})
+		if !strings.Contains(buf.String(), "RKEY") || !strings.Contains(buf.String(), "3n4qegskuiauy") {
+			t.Errorf("narrow record list should preserve rkey:\n%s", buf.String())
+		}
+
+		buf.Reset()
+		renderRecordListResult(&buf, &app.RecordListResult{Cursor: "cur-next-1"})
+		if !strings.Contains(buf.String(), "No records found.") || !strings.Contains(buf.String(), "cur-next-1") {
+			t.Errorf("empty record list should preserve cursor:\n%s", buf.String())
+		}
+
+		buf.Reset()
+		renderKnotMembers(&buf, &app.KnotMemberListResult{Cursor: "cur-next-2"})
+		if !strings.Contains(buf.String(), "No knot members.") || !strings.Contains(buf.String(), "cur-next-2") {
+			t.Errorf("empty knot members should preserve cursor:\n%s", buf.String())
+		}
+	})
 }

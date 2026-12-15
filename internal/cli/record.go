@@ -168,12 +168,23 @@ func renderRecordListResult(writer io.Writer, list *app.RecordListResult) {
 		}
 		return
 	}
+	theme := newTheme(caps)
 	if len(rows) == 0 {
-		_, _ = fmt.Fprintln(writer, "No records found.")
+		out := theme.muted.Render("No records found.") + "\n"
+		if list.Cursor != "" {
+			out += theme.renderSummaryFooter("next cursor " + sanitizeTerminalText(list.Cursor))
+		}
+		_ = writeStyledWithCaps(writer, caps, out)
 		return
 	}
-	theme := newTheme(caps)
-	out := formatRuledTable([]string{"URI", "CID"}, rows, theme, ruledTableOptions{})
+	header := []string{"URI", "CID"}
+	if caps.width > 0 && totalColumnsWidth(measureTableColumnWidths(header, rows)) > caps.width {
+		header[0] = "RKEY"
+		for i := range rows {
+			rows[i][0] = shortRecordKey(rows[i][0])
+		}
+	}
+	out := formatRuledTable(header, rows, theme, ruledTableOptions{})
 	parts := []string{pluralCount(len(list.Items), "record", "records")}
 	if list.Cursor != "" {
 		parts = append(parts, "next cursor "+sanitizeTerminalText(list.Cursor))
