@@ -88,7 +88,9 @@ func renderPipelineStatuses(writer io.Writer, result *app.PipelineStatusesResult
 		})
 	}
 	if caps.interactive {
-		renderTerminalTable(writer, header, rows, theme)
+		renderRuledTable(writer, header, rows, theme, ruledTableOptions{
+			preStyled: []bool{false, false, false, true},
+		})
 		return
 	}
 	renderPlainTable(writer, header, rows)

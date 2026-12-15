@@ -178,7 +178,7 @@ func renderRecordListResult(writer io.Writer, list *app.RecordListResult) {
 		return
 	}
 	header := []string{"URI", "CID"}
-	if caps.width > 0 && totalColumnsWidth(measureTableColumnWidths(header, rows)) > caps.width {
+	if caps.width > 0 && totalColumnsWidth(measureTableColumnWidths(header, rows, ruledTableOptions{})) > caps.width {
 		header[0] = "RKEY"
 		for i := range rows {
 			rows[i][0] = shortRecordKey(rows[i][0])

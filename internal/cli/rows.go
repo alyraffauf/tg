@@ -84,7 +84,7 @@ func formatRuledTable(header []string, rows [][]string, theme uiTheme, opts rule
 	if len(flexOrder) == 0 {
 		flexOrder = defaultFlexibleTableColumns(header)
 	}
-	widths := computeTableColumnWidths(header, rows, theme.caps.width, flexOrder)
+	widths := computeTableColumnWidths(header, rows, theme.caps.width, flexOrder, opts)
 	gap := strings.Repeat(" ", listColumnGap)
 
 	var builder strings.Builder
@@ -142,7 +142,8 @@ func formatRuledTableRow(header, row []string, _ int, widths []int, theme uiThem
 		if colIndex < len(row) {
 			raw = row[colIndex]
 		}
-		cell := renderRuledTableCell(header[colIndex], raw, width, theme, isPreStyledColumn(opts, colIndex, raw))
+		text, preStyled := tableCellText(opts, colIndex, raw)
+		cell := renderRuledTableCell(header[colIndex], text, width, theme, preStyled)
 		cell = alignTableCell(cell, width, colIndex, len(header), tableColumnRightAligned(header, colIndex, opts))
 		builder.WriteString(cell)
 	}
@@ -159,11 +160,11 @@ func alignTableCell(cell string, width, colIndex, colCount int, rightAlign bool)
 	return cell
 }
 
-func isPreStyledColumn(opts ruledTableOptions, colIndex int, value string) bool {
+func tableCellText(opts ruledTableOptions, colIndex int, raw string) (string, bool) {
 	if colIndex < len(opts.preStyled) && opts.preStyled[colIndex] {
-		return true
+		return raw, true
 	}
-	return strings.Contains(value, "\x1b[")
+	return sanitizeTerminalText(raw), false
 }
 
 func tableColumnRightAligned(header []string, colIndex int, opts ruledTableOptions) bool {
@@ -181,8 +182,8 @@ func tableColumnRightAligned(header []string, colIndex int, opts ruledTableOptio
 	}
 }
 
-func computeTableColumnWidths(header []string, rows [][]string, maxWidth int, flexOrder []int) []int {
-	widths := measureTableColumnWidths(header, rows)
+func computeTableColumnWidths(header []string, rows [][]string, maxWidth int, flexOrder []int, opts ruledTableOptions) []int {
+	widths := measureTableColumnWidths(header, rows, opts)
 	if maxWidth <= 0 {
 		return widths
 	}
@@ -197,17 +198,14 @@ func computeTableColumnWidths(header []string, rows [][]string, maxWidth int, fl
 	return widths
 }
 
-func measureTableColumnWidths(header []string, rows [][]string) []int {
+func measureTableColumnWidths(header []string, rows [][]string, opts ruledTableOptions) []int {
 	widths := make([]int, len(header))
 	for i, title := range header {
 		widths[i] = lipgloss.Width(title)
 	}
 	for _, row := range rows {
 		for colIndex := 0; colIndex < len(header) && colIndex < len(row); colIndex++ {
-			cell := row[colIndex]
-			if !strings.Contains(cell, "\x1b[") {
-				cell = sanitizeSingleLine(cell)
-			}
+			cell, _ := tableCellText(opts, colIndex, row[colIndex])
 			if w := lipgloss.Width(cell); w > widths[colIndex] {
 				widths[colIndex] = w
 			}

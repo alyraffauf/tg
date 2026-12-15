@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/alyraffauf/tg/internal/app"
 )
 
 func TestShortDate(t *testing.T) {
@@ -155,6 +157,43 @@ func TestRenderTable(t *testing.T) {
 			if w := lipgloss.Width(line); w > cols {
 				t.Errorf("line %d is %d cols wide (max %d):\n%s", i, w, cols, line)
 			}
+		}
+	})
+
+	t.Run("untrusted ANSI in cells is stripped while explicit preStyled cells keep styles", func(t *testing.T) {
+		isTerminal = func(io.Writer) bool { return true }
+		terminalWidth = func(io.Writer) int { return 100 }
+
+		t.Setenv("NO_COLOR", "1")
+		t.Setenv("TERM", "xterm-256color")
+		var noColorBuf bytes.Buffer
+		renderPipelineWorkflows(&noColorBuf, []app.PipelineWorkflow{{
+			Name:   "test.yml",
+			Status: "failed",
+			Error:  "boom\x1b[31m\x1b]8;;https://evil.example\x07",
+		}})
+		if strings.Contains(noColorBuf.String(), "\x1b") {
+			t.Fatalf("NO_COLOR workflow table leaked ANSI escape: %q", noColorBuf.String())
+		}
+		if !strings.Contains(noColorBuf.String(), "boom") {
+			t.Fatalf("workflow error missing sanitized text:\n%s", noColorBuf.String())
+		}
+
+		t.Setenv("NO_COLOR", "")
+		var colorBuf bytes.Buffer
+		renderPipelineList(&colorBuf, []app.Pipeline{{
+			ID:        "3n4abc",
+			Commit:    "abcdef123456",
+			Trigger:   map[string]any{"$type": "org.tangled.event.push", "ref": "refs/heads/main\x1b[31m"},
+			Workflows: []app.PipelineWorkflow{{Name: "test.yml", Status: "success"}},
+			CreatedAt: "2026-12-15T00:00:00Z",
+		}})
+		out := colorBuf.String()
+		if !strings.Contains(out, "\x1b[") || !strings.Contains(out, "✓ 1 passed") {
+			t.Fatalf("color pipeline list lost locally styled status:\n%q", out)
+		}
+		if strings.Contains(out, "refs/heads/main\x1b[31m") {
+			t.Fatalf("remote trigger retained injected ANSI escape:\n%q", out)
 		}
 	})
 }

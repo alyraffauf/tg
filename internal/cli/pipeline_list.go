@@ -69,7 +69,9 @@ func renderPipelineList(writer io.Writer, pipelines []app.Pipeline) {
 	}
 	header := []string{"ID", "COMMIT", "TRIGGER", "STATUS", "CREATED"}
 	if caps.interactive {
-		renderTerminalTable(writer, header, rows, theme)
+		renderRuledTable(writer, header, rows, theme, ruledTableOptions{
+			preStyled: []bool{false, false, false, true},
+		})
 		return
 	}
 	renderPlainTable(writer, header, rows)
