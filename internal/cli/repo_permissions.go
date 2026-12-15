@@ -36,21 +36,51 @@ Without a repository, tg uses the origin remote in the current directory.`,
 }
 
 func renderRepoPermissions(writer io.Writer, perms *app.RepoPermissionsResult) {
-	fields := []detailField{
+	plainFields := []detailField{
 		{"Repo DID", perms.RepoDID},
 	}
 	if perms.Viewer != "" {
-		fields = append(fields, detailField{"Viewer", perms.Viewer})
+		plainFields = append(plainFields, detailField{"Viewer", perms.Viewer})
 	}
-	fields = append(fields,
+	plainFields = append(plainFields,
 		detailField{"Role", perms.Role},
 		detailField{"Can Push", strconv.FormatBool(perms.CanPush)},
 		detailField{"Can Contribute", formatOptionalBool(perms.CanContribute)},
 	)
 	if perms.ContributionPolicy != "" {
-		fields = append(fields, detailField{"Policy", perms.ContributionPolicy})
+		plainFields = append(plainFields, detailField{"Policy", perms.ContributionPolicy})
 	}
-	renderDetail(writer, fields, "")
+
+	theme := themeFor(writer)
+	fields := []detailField{
+		{"Repo DID", theme.muted.Render(sanitizeTerminalText(perms.RepoDID))},
+		{"Can Push", renderPermissionBool(theme, &perms.CanPush)},
+		{"Can Contribute", renderPermissionBool(theme, perms.CanContribute)},
+	}
+	if perms.ContributionPolicy != "" {
+		fields = append(fields, detailField{"Policy", sanitizeTerminalText(perms.ContributionPolicy)})
+	}
+	var meta []string
+	if perms.Viewer != "" {
+		meta = append(meta, sanitizeTerminalText(perms.Viewer))
+	}
+	renderDetailDocument(writer, detailDocument{
+		title:       "Repository Permissions",
+		state:       perms.Role,
+		meta:        meta,
+		fields:      fields,
+		plainFields: plainFields,
+	})
+}
+
+func renderPermissionBool(theme uiTheme, value *bool) string {
+	if value == nil {
+		return theme.muted.Render("unknown")
+	}
+	if *value {
+		return theme.active.Render("✓ yes")
+	}
+	return theme.muted.Render("✗ no")
 }
 
 func formatOptionalBool(value *bool) string {

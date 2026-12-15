@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
@@ -67,6 +68,9 @@ var hasDarkBackground = func(in, out *os.File) bool {
 
 // lookupEnv reads environment variables for color policy checks.
 var lookupEnv = os.LookupEnv
+
+// nowFunc returns the current time for relative timestamps and is swappable in tests.
+var nowFunc = time.Now
 
 // detectColorProfile determines the color profile for a file-backed terminal.
 var detectColorProfile = func(file *os.File) colorprofile.Profile {
@@ -243,6 +247,10 @@ type uiTheme struct {
 	active     lipgloss.Style
 	warning    lipgloss.Style
 	error      lipgloss.Style
+	directory  lipgloss.Style
+	commitHash lipgloss.Style
+	symlink    lipgloss.Style
+	submodule  lipgloss.Style
 
 	jsonKey    lipgloss.Style
 	jsonString lipgloss.Style
@@ -292,6 +300,10 @@ func newTheme(caps terminalCaps) uiTheme {
 	theme.active = lipgloss.NewStyle().Bold(true).Foreground(theme.openColor)
 	theme.warning = lipgloss.NewStyle().Bold(true).Foreground(theme.draftColor)
 	theme.error = lipgloss.NewStyle().Bold(true).Foreground(theme.closedColor)
+	theme.directory = lipgloss.NewStyle().Bold(true).Foreground(theme.accentColor)
+	theme.commitHash = lipgloss.NewStyle().Foreground(theme.draftColor)
+	theme.symlink = lipgloss.NewStyle().Foreground(theme.mergedColor)
+	theme.submodule = lipgloss.NewStyle().Foreground(theme.draftColor)
 
 	theme.jsonKey = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#0550AE"), lipgloss.Color("#7AA2F7")))
 	theme.jsonString = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#116329"), lipgloss.Color("#9ECE6A")))
@@ -312,14 +324,16 @@ func (theme uiTheme) stateColor(state string) color.Color {
 		return nil
 	}
 	switch strings.ToLower(state) {
-	case "open":
+	case "open", "healthy", "owner", "attested", "active", "create":
 		return theme.openColor
-	case "closed":
+	case "closed", "unhealthy", "delete":
 		return theme.closedColor
-	case "merged", "completed":
+	case "merged", "completed", "knot", "spindle", "organization", "reader", "identity":
 		return theme.mergedColor
-	case "draft":
+	case "draft", "unattested", "private", "account":
 		return theme.draftColor
+	case "collaborator", "repo", "update":
+		return theme.runningColor
 	default:
 		return nil
 	}
@@ -364,26 +378,154 @@ func stateLabelWithSymbol(state string) string {
 }
 
 func (theme uiTheme) renderStatePill(state string) string {
-	if !theme.caps.colorEnabled {
-		return state
+	return theme.renderPill(stateLabelWithSymbol(state), theme.stateColor(state))
+}
+
+func (theme uiTheme) renderPill(text string, bg color.Color) string {
+	if text == "" {
+		return ""
 	}
-	bg := theme.stateColor(state)
+	if !theme.caps.colorEnabled {
+		return text
+	}
 	if bg == nil {
 		bg = theme.badgeFallback
 	}
 	fg := theme.contrastForeground(bg)
-	return lipgloss.NewStyle().Background(bg).Foreground(fg).Bold(true).Padding(0, 1).Render(stateLabelWithSymbol(state))
+	return lipgloss.NewStyle().Background(bg).Foreground(fg).Bold(true).Padding(0, 1).Render(text)
+}
+
+func (theme uiTheme) renderRefPill(ref string) string {
+	if ref == "" {
+		return ""
+	}
+	return theme.renderPill(ref, theme.accentColor)
+}
+
+func (theme uiTheme) renderAccentBar(accent color.Color) string {
+	if !theme.caps.colorEnabled {
+		return "┃"
+	}
+	if accent == nil {
+		accent = theme.accentColor
+	}
+	return lipgloss.NewStyle().Foreground(accent).Render("┃")
+}
+
+// renderHeaderBar renders a compact left-accent-bar context header for list and
+// browse views, matching detailDocument's thick left border aesthetic.
+func (theme uiTheme) renderHeaderBar(title, badge string, meta []string, maxWidth int) string {
+	contentWidth := 0
+	if maxWidth > 0 {
+		contentWidth = max(1, maxWidth-2)
+	}
+
+	var firstParts []string
+	if title != "" {
+		firstParts = append(firstParts, title)
+	}
+	if badge != "" {
+		firstParts = append(firstParts, badge)
+	}
+	primary := strings.Join(firstParts, "  ")
+
+	var metaStyled []string
+	for _, part := range meta {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		if strings.Contains(part, "\x1b[") {
+			metaStyled = append(metaStyled, part)
+		} else {
+			metaStyled = append(metaStyled, theme.muted.Render(part))
+		}
+	}
+	sep := theme.subtle.Render(" · ")
+	metaLine := strings.Join(metaStyled, sep)
+
+	var body string
+	switch {
+	case primary != "" && metaLine != "":
+		combined := primary + "  " + sep + metaLine
+		if contentWidth == 0 || lipgloss.Width(combined) <= contentWidth {
+			body = combined
+		} else {
+			body = primary + "\n" + metaLine
+		}
+	case primary != "":
+		body = primary
+	case metaLine != "":
+		body = metaLine
+	default:
+		return ""
+	}
+
+	blockStyle := lipgloss.NewStyle().
+		Border(lipgloss.ThickBorder(), false, false, false, true).
+		PaddingLeft(1)
+	if theme.caps.colorEnabled {
+		blockStyle = blockStyle.BorderForeground(theme.accentColor)
+	}
+	return blockStyle.Render(body)
+}
+
+func (theme uiTheme) renderSummaryFooter(parts ...string) string {
+	var clean []string
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		if strings.Contains(part, "\x1b[") {
+			clean = append(clean, part)
+		} else {
+			clean = append(clean, theme.muted.Render(part))
+		}
+	}
+	if len(clean) == 0 {
+		return ""
+	}
+	sep := " · "
+	if theme.caps.colorEnabled {
+		sep = theme.subtle.Render(sep)
+	}
+	maxWidth := theme.caps.width
+	if maxWidth <= 0 {
+		return "\n" + strings.Join(clean, sep) + "\n"
+	}
+
+	sepWidth := lipgloss.Width(sep)
+	var lines []string
+	var current []string
+	lineWidth := 0
+	for _, part := range clean {
+		partWidth := lipgloss.Width(part)
+		if len(current) > 0 && lineWidth+sepWidth+partWidth > maxWidth {
+			lines = append(lines, strings.Join(current, sep))
+			current = []string{part}
+			lineWidth = partWidth
+			continue
+		}
+		if len(current) > 0 {
+			lineWidth += sepWidth
+		}
+		current = append(current, part)
+		lineWidth += partWidth
+	}
+	if len(current) > 0 {
+		lines = append(lines, strings.Join(current, sep))
+	}
+	return "\n" + strings.Join(lines, "\n") + "\n"
 }
 
 func stateSymbol(state string) string {
 	switch strings.ToLower(state) {
-	case "open":
+	case "open", "healthy":
 		return "●"
-	case "closed":
+	case "closed", "unhealthy":
 		return "⊘"
-	case "merged", "completed":
+	case "merged", "completed", "attested":
 		return "✓"
-	case "draft":
+	case "draft", "unattested":
 		return "○"
 	default:
 		return ""
@@ -405,6 +547,79 @@ func sanitizeSingleLine(text string) string {
 	}
 	replacer := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ")
 	return replacer.Replace(text)
+}
+
+// sanitizeTerminalText strips ANSI escapes and control runes and collapses
+// newlines/tabs to spaces so untrusted remote strings render safely on one line.
+func sanitizeTerminalText(text string) string {
+	return sanitizeSingleLine(terminalCommentText(ansi.Strip(text)))
+}
+
+// padCellLeft pads cell on the left with spaces to reach width display cells.
+func padCellLeft(cell string, width int) string {
+	cellWidth := lipgloss.Width(cell)
+	if cellWidth >= width {
+		return cell
+	}
+	return strings.Repeat(" ", width-cellWidth) + cell
+}
+
+// formatByteSize formats a byte count as a compact human-readable string.
+func formatByteSize(size int64) string {
+	if size < 0 {
+		return "0 B"
+	}
+	const unit = 1024
+	if size < unit {
+		return strconv.FormatInt(size, 10) + " B"
+	}
+	units := []string{"KB", "MB", "GB", "TB"}
+	value := float64(size)
+	for _, u := range units {
+		value /= unit
+		if value < unit || u == units[len(units)-1] {
+			if value >= 100 {
+				return fmt.Sprintf("%.0f %s", value, u)
+			}
+			return fmt.Sprintf("%.1f %s", value, u)
+		}
+	}
+	return strconv.FormatInt(size, 10) + " B"
+}
+
+// relativeTime formats an RFC3339 timestamp as a compact relative age
+// (e.g. "2d ago", "5mo ago"), falling back to shortDate when unparseable.
+func relativeTime(timestamp string) string {
+	if strings.TrimSpace(timestamp) == "" {
+		return ""
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, timestamp)
+	if err != nil {
+		parsed, err = time.Parse(time.RFC3339, timestamp)
+		if err != nil {
+			return shortDate(timestamp)
+		}
+	}
+	diff := nowFunc().Sub(parsed)
+	if diff < -time.Minute {
+		return shortDate(timestamp)
+	}
+	switch {
+	case diff < time.Minute:
+		return "just now"
+	case diff < time.Hour:
+		return fmt.Sprintf("%dm ago", int(diff.Minutes()))
+	case diff < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(diff.Hours()))
+	case diff < 14*24*time.Hour:
+		return fmt.Sprintf("%dd ago", int(diff.Hours()/24))
+	case diff < 60*24*time.Hour:
+		return fmt.Sprintf("%dw ago", int(diff.Hours()/(24*7)))
+	case diff < 365*24*time.Hour:
+		return fmt.Sprintf("%dmo ago", int(diff.Hours()/(24*30)))
+	default:
+		return fmt.Sprintf("%dy ago", int(diff.Hours()/(24*365)))
+	}
 }
 
 // truncateDisplayWidth truncates plain text on grapheme cluster boundaries

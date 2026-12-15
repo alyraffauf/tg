@@ -80,54 +80,103 @@ func newKnotMembersCommand(service *app.Service) *cobra.Command {
 
 func renderKnotInfo(writer io.Writer, info *app.KnotInfoResult) {
 	healthValue := "unhealthy"
+	state := "unhealthy"
+	var meta []string
 	if info.Healthy {
+		state = "healthy"
 		healthValue = fmt.Sprintf("ok (HTTP %d, %dms)", info.HealthStatus, info.HealthLatencyMs)
+		meta = append(meta, fmt.Sprintf("HTTP %d", info.HealthStatus), fmt.Sprintf("%dms", info.HealthLatencyMs))
 	} else if info.HealthError != "" {
 		healthValue = "unhealthy (" + terminalCommentText(info.HealthError) + ")"
-	}
-	fields := []detailField{
-		{"Host", terminalCommentText(info.Host)},
-	}
-	if info.DID != "" {
-		fields = append(fields, detailField{"DID", terminalCommentText(info.DID)})
+		meta = append(meta, sanitizeTerminalText(info.HealthError))
 	}
 	if info.Version != "" {
-		fields = append(fields, detailField{"Version", terminalCommentText(info.Version)})
+		meta = append(meta, "v"+strings.TrimPrefix(sanitizeTerminalText(info.Version), "v"))
 	}
 	if info.Legacy {
-		fields = append(fields, detailField{"Legacy", "true"})
+		meta = append(meta, "legacy")
+	}
+
+	plainFields := []detailField{
+		{"Host", terminalCommentText(info.Host)},
+	}
+	var fields []detailField
+	if info.DID != "" {
+		plainFields = append(plainFields, detailField{"DID", terminalCommentText(info.DID)})
+		fields = append(fields, detailField{"DID", sanitizeTerminalText(info.DID)})
+	}
+	if info.Version != "" {
+		plainFields = append(plainFields, detailField{"Version", terminalCommentText(info.Version)})
+	}
+	if info.Legacy {
+		plainFields = append(plainFields, detailField{"Legacy", "true"})
 	}
 	if len(info.Capabilities) > 0 {
-		fields = append(fields, detailField{"Capabilities", terminalCommentText(strings.Join(info.Capabilities, ", "))})
+		caps := terminalCommentText(strings.Join(info.Capabilities, ", "))
+		plainFields = append(plainFields, detailField{"Capabilities", caps})
+		fields = append(fields, detailField{"Capabilities", caps})
 	}
 	if info.ContactEmail != "" {
-		fields = append(fields, detailField{"Contact", terminalCommentText(info.ContactEmail)})
+		plainFields = append(plainFields, detailField{"Contact", terminalCommentText(info.ContactEmail)})
+		fields = append(fields, detailField{"Contact", sanitizeTerminalText(info.ContactEmail)})
 	}
 	if info.PrivacyPolicy != "" {
-		fields = append(fields, detailField{"Privacy Policy", terminalCommentText(info.PrivacyPolicy)})
+		plainFields = append(plainFields, detailField{"Privacy Policy", terminalCommentText(info.PrivacyPolicy)})
+		fields = append(fields, detailField{"Privacy Policy", sanitizeTerminalText(info.PrivacyPolicy)})
 	}
 	if info.TermsOfService != "" {
-		fields = append(fields, detailField{"Terms of Service", terminalCommentText(info.TermsOfService)})
+		plainFields = append(plainFields, detailField{"Terms of Service", terminalCommentText(info.TermsOfService)})
+		fields = append(fields, detailField{"Terms of Service", sanitizeTerminalText(info.TermsOfService)})
 	}
-	fields = append(fields, detailField{"Health", healthValue})
-	renderDetail(writer, fields, "")
+	plainFields = append(plainFields, detailField{"Health", healthValue})
+
+	renderDetailDocument(writer, detailDocument{
+		title:       sanitizeTerminalText(info.Host),
+		state:       state,
+		meta:        meta,
+		fields:      fields,
+		plainFields: plainFields,
+	})
 }
 
 func renderKnotMembers(writer io.Writer, result *app.KnotMemberListResult) {
+	caps := detectTerminalCaps(writer)
 	rows := make([][]string, 0, len(result.Items))
 	for _, member := range result.Items {
 		handle := member.Handle
 		if handle == "" {
 			handle = "-"
+			if caps.interactive {
+				handle = "—"
+			}
+		}
+		created := localTimestamp(member.CreatedAt)
+		if caps.interactive {
+			created = shortDate(member.CreatedAt)
 		}
 		rows = append(rows, []string{
 			terminalCommentText(handle),
 			terminalCommentText(member.DID),
-			terminalCommentText(localTimestamp(member.CreatedAt)),
+			terminalCommentText(created),
 		})
 	}
-	renderTable(writer, []string{"HANDLE", "DID", "CREATED"}, rows, "No knot members.")
-	if result.Cursor != "" {
-		_, _ = fmt.Fprintf(writer, "\nNext cursor: %s\n", terminalCommentText(result.Cursor))
+	if !caps.interactive {
+		renderTable(writer, []string{"HANDLE", "DID", "CREATED"}, rows, "No knot members.")
+		if result.Cursor != "" {
+			_, _ = fmt.Fprintf(writer, "\nNext cursor: %s\n", terminalCommentText(result.Cursor))
+		}
+		return
 	}
+	if len(rows) == 0 {
+		_, _ = fmt.Fprintln(writer, "No knot members.")
+		return
+	}
+	theme := newTheme(caps)
+	out := formatRuledTable([]string{"HANDLE", "DID", "CREATED"}, rows, theme, ruledTableOptions{})
+	parts := []string{pluralCount(len(result.Items), "member", "members")}
+	if result.Cursor != "" {
+		parts = append(parts, "next cursor "+sanitizeTerminalText(result.Cursor))
+	}
+	out += theme.renderSummaryFooter(parts...)
+	_ = writeStyledWithCaps(writer, caps, out)
 }

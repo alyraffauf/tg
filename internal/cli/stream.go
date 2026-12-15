@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/internal/app"
@@ -80,6 +81,14 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 }
 
 func renderStreamEvent(writer io.Writer, event app.StreamEvent) error {
+	caps := detectTerminalCaps(writer)
+	if caps.interactive {
+		return renderInteractiveStreamEvent(writer, caps, event)
+	}
+	return renderPlainStreamEvent(writer, event)
+}
+
+func renderPlainStreamEvent(writer io.Writer, event app.StreamEvent) error {
 	ts := terminalCommentText(localTimestamp(event.Time))
 	if ts == "" {
 		ts = "-"
@@ -110,6 +119,61 @@ func renderStreamEvent(writer io.Writer, event app.StreamEvent) error {
 		_, err := fmt.Fprintf(writer, "%s  %s  %s\n", ts, terminalCommentText(event.Kind), terminalCommentText(event.DID))
 		return err
 	}
+}
+
+func renderInteractiveStreamEvent(writer io.Writer, caps terminalCaps, event app.StreamEvent) error {
+	theme := newTheme(caps)
+	ts := sanitizeTerminalText(localTimestamp(event.Time))
+	if ts == "" {
+		ts = "—"
+	}
+	tsRendered := theme.muted.Render(ts)
+
+	var body string
+	switch event.Kind {
+	case "commit":
+		op := sanitizeTerminalText(event.Operation)
+		badge := renderStreamOpBadge(theme, op)
+		body = badge + "  " + theme.identifier.Render(sanitizeTerminalText(event.URI))
+		if event.CID != "" {
+			body += "  " + theme.subtle.Render(shortCommit(sanitizeTerminalText(event.CID)))
+		}
+	case "identity":
+		badge := theme.renderPill("identity", theme.mergedColor)
+		body = badge + "  " + theme.bold.Render(sanitizeTerminalText(event.Handle)) + "  " + theme.muted.Render(sanitizeTerminalText(event.DID))
+	case "account":
+		active := event.Active != nil && *event.Active
+		badge := theme.renderPill("account", theme.draftColor)
+		meta := fmt.Sprintf("active=%t", active)
+		if event.Status != "" {
+			meta += "  status=" + sanitizeTerminalText(event.Status)
+		}
+		body = badge + "  " + theme.identifier.Render(sanitizeTerminalText(event.DID)) + "  " + theme.muted.Render(meta)
+	default:
+		badge := theme.renderPill(sanitizeTerminalText(event.Kind), nil)
+		body = badge + "  " + theme.identifier.Render(sanitizeTerminalText(event.DID))
+	}
+	return writeStyledWithCaps(writer, caps, tsRendered+"  "+body+"\n")
+}
+
+func renderStreamOpBadge(theme uiTheme, op string) string {
+	symbol := "●"
+	switch strings.ToLower(op) {
+	case "create":
+		symbol = "+"
+	case "update":
+		symbol = "~"
+	case "delete":
+		symbol = "-"
+	}
+	label := symbol + " " + op
+	if !theme.caps.colorEnabled {
+		return label
+	}
+	if c := theme.stateColor(op); c != nil {
+		return lipgloss.NewStyle().Foreground(c).Bold(true).Render(label)
+	}
+	return theme.muted.Render(label)
 }
 
 func renderStreamEventMarkdown(writer io.Writer, event app.StreamEvent) error {

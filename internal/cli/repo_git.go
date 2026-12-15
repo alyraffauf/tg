@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/internal/app"
@@ -32,7 +33,7 @@ func newRepoTreeCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(tree *app.GitTreeResult) {
-				renderGitTree(cmd.OutOrStdout(), tree)
+				renderGitTreeWithTarget(cmd.OutOrStdout(), tree, target.String())
 			})
 		},
 	}
@@ -95,7 +96,7 @@ func newRepoCommitsCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(list *app.GitCommitListResult) {
-				renderGitCommits(cmd.OutOrStdout(), list)
+				renderGitCommitsWithTarget(cmd.OutOrStdout(), list, target.String())
 			})
 		},
 	}
@@ -125,7 +126,7 @@ func newRepoBranchesCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(list *app.GitBranchListResult) {
-				renderGitBranches(cmd.OutOrStdout(), list)
+				renderGitBranchesWithTarget(cmd.OutOrStdout(), list, target.String())
 			})
 		},
 	}
@@ -221,38 +222,87 @@ func downloadArchiveToFile(
 	return result, nil
 }
 
-func renderGitTree(writer io.Writer, tree *app.GitTreeResult) {
-	rows := make([][]string, 0, len(tree.Entries))
-	for _, entry := range tree.Entries {
-		sizeStr := strconv.FormatInt(entry.Size, 10)
-		if entry.Kind == "directory" {
-			sizeStr = "-"
-		}
-		commitText := ""
-		if entry.LastCommit != nil {
-			commitText = shortGitOID(entry.LastCommit.OID)
-			if entry.LastCommit.Subject != "" {
-				commitText += " " + terminalCommentText(entry.LastCommit.Subject)
-			}
-		}
-		rows = append(rows, []string{
-			terminalCommentText(entry.Kind),
-			terminalCommentText(entry.Name),
-			sizeStr,
-			commitText,
-		})
-	}
-	renderTable(writer, []string{"KIND", "NAME", "SIZE", "LAST COMMIT"}, rows, "Empty tree.")
+func renderGitCommits(writer io.Writer, list *app.GitCommitListResult) {
+	renderGitCommitsWithTarget(writer, list, "")
 }
 
-func renderGitCommits(writer io.Writer, list *app.GitCommitListResult) {
-	hasChangeID := false
-	for _, c := range list.Commits {
-		if c.ChangeID != "" {
-			hasChangeID = true
-			break
-		}
+func renderGitCommitsWithTarget(writer io.Writer, list *app.GitCommitListResult, displayRepo string) {
+	caps := detectTerminalCaps(writer)
+	if !caps.interactive {
+		renderPlainGitCommits(writer, list)
+		return
 	}
+
+	theme := newTheme(caps)
+	var out strings.Builder
+	headerBar := formatGitRepoHeader(displayRepo, list.Repo, list.Path, list.Ref, list.Source, theme, caps.width)
+	if len(list.Commits) == 0 {
+		if headerBar != "" {
+			out.WriteString(headerBar)
+			out.WriteString("\n\n")
+		}
+		out.WriteString(theme.muted.Render("No commits found."))
+		out.WriteByte('\n')
+		_ = writeStyledWithCaps(writer, caps, out.String())
+		return
+	}
+	if headerBar != "" {
+		out.WriteString(headerBar)
+		out.WriteByte('\n')
+	}
+
+	hasChangeID := gitCommitsHaveChangeID(list.Commits)
+	header := []string{"COMMIT", "SUBJECT", "AUTHOR", "DATE"}
+	rightAlign := []bool{false, false, false, true}
+	flexCols := []int{1, 2}
+	if hasChangeID {
+		header = []string{"COMMIT", "CHANGE", "SUBJECT", "AUTHOR", "DATE"}
+		rightAlign = []bool{false, false, false, false, true}
+		flexCols = []int{2, 3}
+	}
+
+	rows := make([][]string, 0, len(list.Commits))
+	for _, c := range list.Commits {
+		date := relativeTime(c.Author.When)
+		if date == "" {
+			date = "—"
+		}
+		if hasChangeID {
+			changeID := sanitizeTerminalText(c.ChangeID)
+			if changeID == "" {
+				changeID = "—"
+			}
+			rows = append(rows, []string{
+				shortCommit(sanitizeTerminalText(c.OID)),
+				changeID,
+				sanitizeTerminalText(c.Subject),
+				sanitizeTerminalText(c.Author.Name),
+				date,
+			})
+			continue
+		}
+		rows = append(rows, []string{
+			shortCommit(sanitizeTerminalText(c.OID)),
+			sanitizeTerminalText(c.Subject),
+			sanitizeTerminalText(c.Author.Name),
+			date,
+		})
+	}
+
+	out.WriteString(formatRuledTable(header, rows, theme, ruledTableOptions{
+		rightAlign:  rightAlign,
+		flexColumns: flexCols,
+	}))
+	out.WriteString(theme.renderSummaryFooter(pluralCount(len(list.Commits), "commit", "commits")))
+	_ = writeStyledWithCaps(writer, caps, out.String())
+}
+
+func renderPlainGitCommits(writer io.Writer, list *app.GitCommitListResult) {
+	if len(list.Commits) == 0 {
+		_, _ = fmt.Fprintln(writer, "No commits found.")
+		return
+	}
+	hasChangeID := gitCommitsHaveChangeID(list.Commits)
 	rows := make([][]string, 0, len(list.Commits))
 	for _, c := range list.Commits {
 		if hasChangeID {
@@ -273,13 +323,86 @@ func renderGitCommits(writer io.Writer, list *app.GitCommitListResult) {
 		})
 	}
 	if hasChangeID {
-		renderTable(writer, []string{"COMMIT", "CHANGE", "AUTHOR", "DATE", "SUBJECT"}, rows, "No commits found.")
+		renderPlainTable(writer, []string{"COMMIT", "CHANGE", "AUTHOR", "DATE", "SUBJECT"}, rows)
 		return
 	}
-	renderTable(writer, []string{"COMMIT", "AUTHOR", "DATE", "SUBJECT"}, rows, "No commits found.")
+	renderPlainTable(writer, []string{"COMMIT", "AUTHOR", "DATE", "SUBJECT"}, rows)
+}
+
+func gitCommitsHaveChangeID(commits []app.GitCommit) bool {
+	for _, c := range commits {
+		if c.ChangeID != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func renderGitBranches(writer io.Writer, list *app.GitBranchListResult) {
+	renderGitBranchesWithTarget(writer, list, "")
+}
+
+func renderGitBranchesWithTarget(writer io.Writer, list *app.GitBranchListResult, displayRepo string) {
+	caps := detectTerminalCaps(writer)
+	if !caps.interactive {
+		renderPlainGitBranches(writer, list)
+		return
+	}
+
+	theme := newTheme(caps)
+	var out strings.Builder
+	headerBar := formatGitRepoHeader(displayRepo, list.Repo, "", "", list.Source, theme, caps.width)
+	if len(list.Branches) == 0 {
+		if headerBar != "" {
+			out.WriteString(headerBar)
+			out.WriteString("\n\n")
+		}
+		out.WriteString(theme.muted.Render("No branches found."))
+		out.WriteByte('\n')
+		_ = writeStyledWithCaps(writer, caps, out.String())
+		return
+	}
+	if headerBar != "" {
+		out.WriteString(headerBar)
+		out.WriteByte('\n')
+	}
+
+	rows := make([][]string, 0, len(list.Branches))
+	for _, b := range list.Branches {
+		name := sanitizeTerminalText(b.Name)
+		branchCell := theme.subtle.Render("○") + " " + theme.title.Render(name)
+		if b.Default {
+			dot := "●"
+			if theme.caps.colorEnabled {
+				dot = lipgloss.NewStyle().Foreground(theme.openColor).Render(dot)
+			}
+			branchCell = dot + " " + theme.heading.Render(name) + "  " + theme.renderPill("default", theme.openColor)
+		}
+		committed := relativeTime(b.CommittedAt)
+		if committed == "" {
+			committed = "—"
+		}
+		rows = append(rows, []string{
+			branchCell,
+			shortCommit(sanitizeTerminalText(b.Head)),
+			committed,
+		})
+	}
+
+	out.WriteString(formatRuledTable([]string{"BRANCH", "HEAD", "COMMITTED"}, rows, theme, ruledTableOptions{
+		rightAlign:  []bool{false, false, true},
+		flexColumns: []int{0},
+		preStyled:   []bool{true, false, false},
+	}))
+	out.WriteString(theme.renderSummaryFooter(pluralCount(len(list.Branches), "branch", "branches")))
+	_ = writeStyledWithCaps(writer, caps, out.String())
+}
+
+func renderPlainGitBranches(writer io.Writer, list *app.GitBranchListResult) {
+	if len(list.Branches) == 0 {
+		_, _ = fmt.Fprintln(writer, "No branches found.")
+		return
+	}
 	rows := make([][]string, 0, len(list.Branches))
 	for _, b := range list.Branches {
 		name := terminalCommentText(b.Name)
@@ -292,18 +415,53 @@ func renderGitBranches(writer io.Writer, list *app.GitBranchListResult) {
 			terminalCommentText(localTimestamp(b.CommittedAt)),
 		})
 	}
-	renderTable(writer, []string{"BRANCH", "HEAD", "COMMITTED"}, rows, "No branches found.")
+	renderPlainTable(writer, []string{"BRANCH", "HEAD", "COMMITTED"}, rows)
+}
+
+func formatGitRepoHeader(displayRepo, repoDID, path, ref, source string, theme uiTheme, maxWidth int) string {
+	repoLabel := sanitizeTerminalText(displayRepo)
+	if repoLabel == "" {
+		repoLabel = sanitizeTerminalText(repoDID)
+	}
+	cleanPath := sanitizeTerminalText(path)
+
+	var title string
+	switch {
+	case repoLabel != "" && cleanPath != "":
+		title = theme.muted.Render(repoLabel) + theme.subtle.Render("/") + theme.heading.Render(cleanPath)
+	case cleanPath != "":
+		title = theme.heading.Render(cleanPath)
+	case repoLabel != "":
+		title = theme.heading.Render(repoLabel)
+	}
+
+	badge := theme.renderRefPill(sanitizeTerminalText(ref))
+	var meta []string
+	if strings.EqualFold(source, "knot") {
+		meta = append(meta, "via knot")
+	}
+	return theme.renderHeaderBar(title, badge, meta, maxWidth)
 }
 
 func renderGitArchive(writer io.Writer, res *app.GitArchiveResult) {
-	renderDetail(writer, []detailField{
+	plainFields := []detailField{
 		{"Output", terminalCommentText(res.Output)},
 		{"Format", terminalCommentText(res.Format)},
 		{"Ref", terminalCommentText(res.Ref)},
 		{"Prefix", terminalCommentText(res.Prefix)},
 		{"Source", terminalCommentText(res.Source)},
 		{"Bytes", strconv.FormatInt(res.Bytes, 10)},
-	}, "")
+	}
+	sizeValue := fmt.Sprintf("%s (%d bytes)", formatByteSize(res.Bytes), res.Bytes)
+	renderDetailDocument(writer, detailDocument{
+		title:      terminalCommentText(res.Output),
+		identifier: terminalCommentText(res.Ref),
+		meta:       []string{terminalCommentText(res.Format), sizeValue, "via " + terminalCommentText(res.Source)},
+		fields: []detailField{
+			{"Prefix", terminalCommentText(res.Prefix)},
+		},
+		plainFields: plainFields,
+	})
 }
 
 func shortGitOID(oid string) string {

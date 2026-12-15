@@ -24,19 +24,11 @@ func newRepoSearchCommand(service *app.Service) *cobra.Command {
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 				return err
 			}, func(result *app.RepoListResult) {
-				renderTable(cmd.OutOrStdout(), []string{"NAME", "KNOT", "DESCRIPTION", "STARS"}, repoSearchRows(result.Items), "No repositories found.")
+				renderRepoTable(cmd.OutOrStdout(), result.Items, true)
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})
 		},
 	}
 	command.Flags().Int64VarP(&limit, "limit", "n", 50, "Maximum number of results")
 	return command
-}
-
-func repoSearchRows(items []app.RepoItem) [][]string {
-	rows := repoRows(items, true)
-	for i, repo := range items {
-		rows[i][0] = repo.Author + "/" + repo.Name
-	}
-	return rows
 }

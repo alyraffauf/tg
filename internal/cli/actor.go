@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/internal/app"
@@ -133,6 +134,74 @@ to inspect your active logged-in account.`,
 }
 
 func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
+	plainFields := actorProfilePlainFields(profile)
+	if !profile.HasProfile {
+		renderDetailDocument(writer, detailDocument{
+			title:       actorDisplayTitle(profile),
+			identifier:  sanitizeTerminalText(profile.DID),
+			fields:      []detailField{{"Profile", "none"}},
+			plainFields: plainFields,
+		})
+		return
+	}
+
+	theme := themeFor(writer)
+	state := ""
+	if profile.IsOrganization {
+		state = "organization"
+	}
+	var meta []string
+	if profile.Pronouns != "" {
+		meta = append(meta, sanitizeTerminalText(profile.Pronouns))
+	}
+	if profile.Location != "" {
+		meta = append(meta, sanitizeTerminalText(profile.Location))
+	}
+
+	var fields []detailField
+	if profile.PreferredHandle != "" && profile.PreferredHandle != profile.Handle {
+		fields = append(fields, detailField{"Preferred Handle", sanitizeTerminalText(profile.PreferredHandle)})
+	}
+	if len(profile.Links) > 0 {
+		links := make([]string, 0, len(profile.Links))
+		for _, link := range profile.Links {
+			links = append(links, renderHyperlink(theme, sanitizeTerminalText(link)))
+		}
+		fields = append(fields, detailField{"Links", strings.Join(links, theme.subtle.Render(" · "))})
+	}
+	if len(profile.PinnedRepositories) > 0 {
+		pinned := make([]string, 0, len(profile.PinnedRepositories))
+		for _, repo := range profile.PinnedRepositories {
+			pinned = append(pinned, sanitizeTerminalText(repo))
+		}
+		fields = append(fields, detailField{"Pinned", strings.Join(pinned, ", ")})
+	}
+	if profile.URI != "" {
+		fields = append(fields, detailField{"URI", theme.muted.Render(sanitizeTerminalText(profile.URI))})
+	}
+
+	renderDetailDocument(writer, detailDocument{
+		title:       actorDisplayTitle(profile),
+		identifier:  sanitizeTerminalText(profile.DID),
+		state:       state,
+		meta:        meta,
+		fields:      fields,
+		body:        terminalCommentText(profile.Description),
+		plainFields: plainFields,
+	})
+}
+
+func actorDisplayTitle(profile *app.ActorProfileResult) string {
+	if profile.PreferredHandle != "" {
+		return "@" + sanitizeTerminalText(profile.PreferredHandle)
+	}
+	if profile.Handle != "" {
+		return "@" + sanitizeTerminalText(profile.Handle)
+	}
+	return sanitizeTerminalText(profile.DID)
+}
+
+func actorProfilePlainFields(profile *app.ActorProfileResult) []detailField {
 	fields := []detailField{
 		{"DID", terminalCommentText(profile.DID)},
 	}
@@ -140,9 +209,7 @@ func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
 		fields = append(fields, detailField{"Handle", terminalCommentText(profile.Handle)})
 	}
 	if !profile.HasProfile {
-		fields = append(fields, detailField{"Profile", "none"})
-		renderDetail(writer, fields, "")
-		return
+		return append(fields, detailField{"Profile", "none"})
 	}
 	if profile.PreferredHandle != "" {
 		fields = append(fields, detailField{"Preferred Handle", terminalCommentText(profile.PreferredHandle)})
@@ -173,7 +240,7 @@ func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
 	if profile.URI != "" {
 		fields = append(fields, detailField{"URI", terminalCommentText(profile.URI)})
 	}
-	renderDetail(writer, fields, terminalCommentText(profile.Description))
+	return fields
 }
 
 func renderActorActivity(writer io.Writer, activity *app.ActorActivityResult) {
@@ -181,25 +248,109 @@ func renderActorActivity(writer io.Writer, activity *app.ActorActivityResult) {
 		_, _ = fmt.Fprintln(writer, "No activity.")
 		return
 	}
+	caps := detectTerminalCaps(writer)
+	if !caps.interactive {
+		rows := make([][]string, 0, len(activity.Months))
+		for _, month := range activity.Months {
+			rows = append(rows, []string{
+				terminalCommentText(activityMonthLabel(month.Start)),
+				strconv.Itoa(month.Commits),
+				strconv.Itoa(month.CommitRepoCount),
+				strconv.Itoa(len(month.Issues)),
+				strconv.Itoa(len(month.Pulls)),
+				strconv.Itoa(len(month.Repos)),
+			})
+		}
+		renderPlainTable(writer, []string{"MONTH", "COMMITS", "COMMIT REPOS", "ISSUES", "PRS", "REPOS"}, rows)
+		if activity.Truncated {
+			_, _ = fmt.Fprintln(writer, "\n(activity truncated by server limit)")
+		}
+		return
+	}
+
+	theme := newTheme(caps)
+	maxCommits := 0
+	var totalCommits, totalIssues, totalPulls, totalRepos int
+	for _, m := range activity.Months {
+		if m.Commits > maxCommits {
+			maxCommits = m.Commits
+		}
+		totalCommits += m.Commits
+		totalIssues += len(m.Issues)
+		totalPulls += len(m.Pulls)
+		totalRepos += len(m.Repos)
+	}
+
+	var out strings.Builder
+	actorLabel := sanitizeTerminalText(activity.Handle)
+	if actorLabel == "" {
+		actorLabel = sanitizeTerminalText(activity.DID)
+	} else {
+		actorLabel = "@" + actorLabel
+	}
+	if actorLabel != "" {
+		out.WriteString(theme.renderHeaderBar(
+			theme.heading.Render(actorLabel),
+			theme.renderPill(pluralCount(len(activity.Months), "month", "months"), theme.accentColor),
+			nil,
+			caps.width,
+		))
+		out.WriteByte('\n')
+	}
+
 	rows := make([][]string, 0, len(activity.Months))
 	for _, month := range activity.Months {
-		label := month.Start
-		if len(label) >= 7 {
-			label = label[:7]
-		}
 		rows = append(rows, []string{
-			terminalCommentText(label),
+			sanitizeTerminalText(activityMonthLabel(month.Start)),
 			strconv.Itoa(month.Commits),
+			renderActivityBar(month.Commits, maxCommits, theme),
 			strconv.Itoa(month.CommitRepoCount),
 			strconv.Itoa(len(month.Issues)),
 			strconv.Itoa(len(month.Pulls)),
 			strconv.Itoa(len(month.Repos)),
 		})
 	}
-	renderTable(writer, []string{"MONTH", "COMMITS", "COMMIT REPOS", "ISSUES", "PRS", "REPOS"}, rows, "No activity.")
-	if activity.Truncated {
-		_, _ = fmt.Fprintln(writer, "\n(activity truncated by server limit)")
+	out.WriteString(formatRuledTable(
+		[]string{"MONTH", "COMMITS", "ACTIVITY", "COMMIT REPOS", "ISSUES", "PRS", "REPOS"},
+		rows,
+		theme,
+		ruledTableOptions{
+			rightAlign: []bool{false, true, false, true, true, true, true},
+			preStyled:  []bool{false, false, true, false, false, false, false},
+		},
+	))
+
+	footerParts := []string{
+		pluralCount(totalCommits, "commit", "commits"),
+		pluralCount(totalIssues, "issue", "issues"),
+		pluralCount(totalPulls, "PR", "PRs"),
+		pluralCount(totalRepos, "repo", "repos"),
 	}
+	if activity.Truncated {
+		footerParts = append(footerParts, theme.warning.Render("truncated by server limit"))
+	}
+	out.WriteString(theme.renderSummaryFooter(footerParts...))
+	_ = writeStyledWithCaps(writer, caps, out.String())
+}
+
+func activityMonthLabel(start string) string {
+	if len(start) >= 7 {
+		return start[:7]
+	}
+	return start
+}
+
+func renderActivityBar(commits, maxCommits int, theme uiTheme) string {
+	const maxBarWidth = 14
+	if commits <= 0 || maxCommits <= 0 {
+		return theme.subtle.Render("·")
+	}
+	filled := max(1, (commits*maxBarWidth+maxCommits/2)/maxCommits)
+	bar := strings.Repeat("▇", filled)
+	if !theme.caps.colorEnabled {
+		return bar
+	}
+	return lipgloss.NewStyle().Foreground(theme.accentColor).Render(bar)
 }
 
 func renderActorSearch(writer io.Writer, found *app.ActorSearchResult) {
@@ -210,19 +361,39 @@ func renderActorSearch(writer io.Writer, found *app.ActorSearchResult) {
 	rows := make([][]string, 0, len(found.Actors))
 	for _, actor := range found.Actors {
 		rows = append(rows, []string{
-			terminalCommentText(actor.Handle),
-			terminalCommentText(actor.DID),
+			sanitizeTerminalText(actor.Handle),
+			sanitizeTerminalText(actor.DID),
 		})
 	}
-	renderTable(writer, []string{"HANDLE", "DID"}, rows, "No matching actors.")
+	caps := detectTerminalCaps(writer)
+	if !caps.interactive {
+		renderPlainTable(writer, []string{"HANDLE", "DID"}, rows)
+		return
+	}
+	theme := newTheme(caps)
+	out := formatRuledTable([]string{"HANDLE", "DID"}, rows, theme, ruledTableOptions{})
+	out += theme.renderSummaryFooter(pluralCount(len(found.Actors), "actor", "actors"))
+	_ = writeStyledWithCaps(writer, caps, out)
 }
 
 func renderLatestCommit(writer io.Writer, commit *app.LatestCommitResult) {
-	renderDetail(writer, []detailField{
+	plainFields := []detailField{
 		{"DID", terminalCommentText(commit.DID)},
 		{"Host", fmt.Sprintf("%s (%s)", terminalCommentText(commit.Host), commit.HostKind)},
 		{"Rev", terminalCommentText(commit.Rev)},
 		{"Time", localTimestamp(commit.Time)},
 		{"CID", terminalCommentText(commit.CID)},
-	}, "")
+	}
+	theme := themeFor(writer)
+	renderDetailDocument(writer, detailDocument{
+		title:      sanitizeTerminalText(commit.Host),
+		identifier: sanitizeTerminalText(commit.Rev),
+		state:      commit.HostKind,
+		meta:       []string{localTimestamp(commit.Time)},
+		fields: []detailField{
+			{"DID", theme.muted.Render(sanitizeTerminalText(commit.DID))},
+			{"CID", theme.muted.Render(sanitizeTerminalText(commit.CID))},
+		},
+		plainFields: plainFields,
+	})
 }

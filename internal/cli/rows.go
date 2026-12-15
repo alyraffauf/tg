@@ -8,10 +8,16 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"charm.land/lipgloss/v2/table"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/alyraffauf/tg/internal/app"
 )
+
+type ruledTableOptions struct {
+	rightAlign  []bool
+	flexColumns []int
+	preStyled   []bool
+}
 
 // shortDate renders an ISO 8601 timestamp as the date in the user's timezone.
 func shortDate(timestamp string) string {
@@ -32,9 +38,9 @@ func localTimestamp(timestamp string) string {
 }
 
 // renderTable writes a table of rows under header to writer. When writer
-// is a terminal the table uses a muted header and separator; when piped or
-// redirected it falls back to a plain tab-aligned table.
-// emptyMessage is shown when rows is empty.
+// is a terminal the table uses tg's flush-left ruled layout with semantic
+// column styling; when piped or redirected it falls back to a plain
+// tab-aligned table. emptyMessage is shown when rows is empty.
 func renderTable(writer io.Writer, header []string, rows [][]string, emptyMessage string) {
 	if len(rows) == 0 {
 		_, _ = fmt.Fprintln(writer, emptyMessage)
@@ -59,85 +65,287 @@ func renderPlainTable(writer io.Writer, header []string, rows [][]string) {
 	_ = tw.Flush()
 }
 
-// renderTerminalTable renders a styled table for interactive terminals. Cells
-// truncate (with "…") rather than wrap; on narrow terminals the table is
-// shrunk to fit the terminal width.
+// renderTerminalTable renders a flush-left ruled table for interactive
+// terminals, matching the visual grammar of tg's responsive issue/PR lists.
 func renderTerminalTable(writer io.Writer, header []string, rows [][]string, theme uiTheme) {
-	rendered := newTerminalTable(header, rows, theme).Render()
-
-	// The top border spans the full table width, so it tells us whether
-	// the natural width fits the terminal. If it overflows, re-render
-	// with a width cap so lipgloss shrinks columns instead of spilling.
-	if w := theme.caps.width; w > 0 {
-		if first, _, _ := strings.Cut(rendered, "\n"); lipgloss.Width(first) > w {
-			rendered = newTerminalTable(header, rows, theme).Width(w).Render()
-		}
-	}
-
-	_ = writeStyledWithCaps(writer, theme.caps, rendered+"\n")
+	renderRuledTable(writer, header, rows, theme, ruledTableOptions{})
 }
 
-func newTerminalTable(header []string, rows [][]string, theme uiTheme) *table.Table {
+func renderRuledTable(writer io.Writer, header []string, rows [][]string, theme uiTheme, opts ruledTableOptions) {
+	rendered := formatRuledTable(header, rows, theme, opts)
+	_ = writeStyledWithCaps(writer, theme.caps, rendered)
+}
+
+func formatRuledTable(header []string, rows [][]string, theme uiTheme, opts ruledTableOptions) string {
+	if len(header) == 0 {
+		return ""
+	}
+	flexOrder := opts.flexColumns
+	if len(flexOrder) == 0 {
+		flexOrder = defaultFlexibleTableColumns(header)
+	}
+	widths := computeTableColumnWidths(header, rows, theme.caps.width, flexOrder)
+	gap := strings.Repeat(" ", listColumnGap)
+
+	var builder strings.Builder
+	builder.WriteByte('\n')
+	builder.WriteString(formatRuledTableHeader(header, widths, theme, opts, gap))
+	builder.WriteByte('\n')
+
+	ruleWidth := totalColumnsWidth(widths)
+	if theme.caps.width > 0 && ruleWidth > theme.caps.width {
+		ruleWidth = theme.caps.width
+	}
+	builder.WriteString(theme.renderRule(ruleWidth))
+	builder.WriteByte('\n')
+
+	for rowIndex, row := range rows {
+		builder.WriteString(formatRuledTableRow(header, row, rowIndex, widths, theme, opts, gap))
+		builder.WriteByte('\n')
+	}
+	return builder.String()
+}
+
+func formatRuledTableHeader(header []string, widths []int, theme uiTheme, opts ruledTableOptions, gap string) string {
 	headerStyle := theme.muted
-	borderStyle := theme.rule
 	if theme.caps.colorEnabled {
 		headerStyle = headerStyle.Bold(true)
 	}
-
-	return table.New().
-		Headers(header...).
-		Rows(rows...).
-		Border(lipgloss.NormalBorder()).
-		BorderTop(false).
-		BorderBottom(false).
-		BorderLeft(false).
-		BorderRight(false).
-		BorderColumn(false).
-		BorderRow(false).
-		BorderHeader(true).
-		BorderStyle(borderStyle).
-		Wrap(false).
-		StyleFunc(func(row, column int) lipgloss.Style {
-			base := lipgloss.NewStyle().Padding(0, 1)
-			if row == table.HeaderRow {
-				return headerStyle.Padding(0, 1)
-			}
-			return styleTableCell(base, header, rows, row, column, theme)
-		})
+	var builder strings.Builder
+	for colIndex, title := range header {
+		width := widths[colIndex]
+		if width <= 0 {
+			continue
+		}
+		if colIndex > 0 {
+			builder.WriteString(gap)
+		}
+		label := truncateDisplayWidth(title, width)
+		cell := headerStyle.Render(label)
+		cell = alignTableCell(cell, width, colIndex, len(header), tableColumnRightAligned(header, colIndex, opts))
+		builder.WriteString(cell)
+	}
+	return builder.String()
 }
 
-func styleTableCell(style lipgloss.Style, header []string, rows [][]string, row, column int, theme uiTheme) lipgloss.Style {
-	if !theme.caps.colorEnabled || !tableCellInBounds(header, rows, row, column) {
-		return style
+func formatRuledTableRow(header, row []string, _ int, widths []int, theme uiTheme, opts ruledTableOptions, gap string) string {
+	var builder strings.Builder
+	for colIndex := range header {
+		width := widths[colIndex]
+		if width <= 0 {
+			continue
+		}
+		if colIndex > 0 {
+			builder.WriteString(gap)
+		}
+		raw := ""
+		if colIndex < len(row) {
+			raw = row[colIndex]
+		}
+		cell := renderRuledTableCell(header[colIndex], raw, width, theme, isPreStyledColumn(opts, colIndex, raw))
+		cell = alignTableCell(cell, width, colIndex, len(header), tableColumnRightAligned(header, colIndex, opts))
+		builder.WriteString(cell)
+	}
+	return builder.String()
+}
+
+func alignTableCell(cell string, width, colIndex, colCount int, rightAlign bool) string {
+	if rightAlign {
+		return padCellLeft(cell, width)
+	}
+	if colIndex < colCount-1 {
+		return padCellRight(cell, width)
+	}
+	return cell
+}
+
+func isPreStyledColumn(opts ruledTableOptions, colIndex int, value string) bool {
+	if colIndex < len(opts.preStyled) && opts.preStyled[colIndex] {
+		return true
+	}
+	return strings.Contains(value, "\x1b[")
+}
+
+func tableColumnRightAligned(header []string, colIndex int, opts ruledTableOptions) bool {
+	if colIndex < len(opts.rightAlign) {
+		return opts.rightAlign[colIndex]
+	}
+	if colIndex < 0 || colIndex >= len(header) {
+		return false
+	}
+	switch strings.ToLower(header[colIndex]) {
+	case "size", "stars", "commits", "commit repos", "issues", "prs", "repos", "round", "age":
+		return true
+	default:
+		return false
+	}
+}
+
+func computeTableColumnWidths(header []string, rows [][]string, maxWidth int, flexOrder []int) []int {
+	widths := measureTableColumnWidths(header, rows)
+	if maxWidth <= 0 {
+		return widths
 	}
 
-	columnName := strings.ToLower(header[column])
-	value := strings.ToLower(rows[row][column])
+	available := maxWidth - listColumnGap*max(0, len(header)-1)
+	if available <= 0 || sumInts(widths) <= available {
+		return widths
+	}
+
+	shrinkFlexibleTableColumns(widths, flexOrder, available)
+	trimWidestListColumns(widths, available)
+	return widths
+}
+
+func measureTableColumnWidths(header []string, rows [][]string) []int {
+	widths := make([]int, len(header))
+	for i, title := range header {
+		widths[i] = lipgloss.Width(title)
+	}
+	for _, row := range rows {
+		for colIndex := 0; colIndex < len(header) && colIndex < len(row); colIndex++ {
+			cell := row[colIndex]
+			if !strings.Contains(cell, "\x1b[") {
+				cell = sanitizeSingleLine(cell)
+			}
+			if w := lipgloss.Width(cell); w > widths[colIndex] {
+				widths[colIndex] = w
+			}
+		}
+	}
+	return widths
+}
+
+func shrinkFlexibleTableColumns(widths, flexOrder []int, available int) {
+	const floor = 12
+	for _, colIndex := range flexOrder {
+		excess := sumInts(widths) - available
+		if excess <= 0 {
+			return
+		}
+		if colIndex < 0 || colIndex >= len(widths) {
+			continue
+		}
+		if reducible := widths[colIndex] - floor; reducible > 0 {
+			widths[colIndex] -= min(excess, reducible)
+		}
+	}
+}
+
+func defaultFlexibleTableColumns(header []string) []int {
+	priority := map[string]int{
+		"description": 1,
+		"subject":     1,
+		"last commit": 1,
+		"error":       2,
+		"key":         2,
+		"endpoint":    2,
+		"trigger":     3,
+		"uri":         3,
+		"cid":         4,
+		"did":         4,
+		"branch":      5,
+		"knot":        5,
+		"author":      6,
+		"name":        7,
+		"title":       7,
+	}
+	var cols []int
+	for rank := 1; rank <= 7; rank++ {
+		for i, title := range header {
+			if priority[strings.ToLower(title)] == rank {
+				cols = append(cols, i)
+			}
+		}
+	}
+	return cols
+}
+
+func renderRuledTableCell(columnHeader, raw string, width int, theme uiTheme, preStyled bool) string {
+	if preStyled {
+		if lipgloss.Width(raw) <= width {
+			return raw
+		}
+		return ansi.Truncate(raw, width, "…")
+	}
+
+	plain := truncateDisplayWidth(raw, width)
+	if !theme.caps.colorEnabled {
+		return plain
+	}
+	return styleTableCellValue(columnHeader, raw, plain, theme)
+}
+
+func styleTableCellValue(columnHeader, raw, plain string, theme uiTheme) string {
+	columnName := strings.ToLower(columnHeader)
+	if styled, ok := styleSemanticTableCell(columnName, raw, plain, theme); ok {
+		return styled
+	}
+
+	switch columnName {
+	case "title", "account", "name", "filename", "workflow", "handle", "branch", "collaborator", "editor", "month":
+		return theme.bold.Render(plain)
+	case "subject", "trigger", "description":
+		return theme.title.Render(plain)
+	case "id", "rkey", "pipeline", "uri", "service", "round":
+		return theme.identifier.Render(plain)
+	case "commit", "head", "base", "stars":
+		return theme.commitHash.Render(plain)
+	case "change":
+		return theme.symlink.Render(plain)
+	case "did", "method", "knot", "author", "added by", "type", "endpoint", "key", "cid",
+		"updated", "created", "added", "date", "committed", "started", "finished", "effective", "size", "age", "last commit":
+		return styleMutedOrDash(raw, plain, theme)
+	case "commits", "commit repos", "issues", "prs", "repos":
+		if strings.TrimSpace(raw) == "0" {
+			return theme.subtle.Render(plain)
+		}
+		return theme.title.Render(plain)
+	default:
+		return plain
+	}
+}
+
+func styleSemanticTableCell(columnName, raw, plain string, theme uiTheme) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	value := strings.ToLower(trimmed)
 	switch columnName {
 	case "active":
-		if rows[row][column] == "✓" {
-			return theme.active.Padding(0, 1)
+		if trimmed == "✓" {
+			return theme.active.Render(plain), true
 		}
-	case "state":
-		if terminalColor := theme.stateColor(value); terminalColor != nil {
-			return style.Foreground(terminalColor)
+		return plain, true
+	case "state", "attestation":
+		if terminalColor := theme.stateColor(strings.TrimLeft(value, "✓✗●○⊘ ")); terminalColor != nil {
+			return lipgloss.NewStyle().Foreground(terminalColor).Render(plain), true
 		}
+		return theme.muted.Render(plain), true
 	case "status":
 		if terminalColor := theme.workflowStatusColor(value); terminalColor != nil {
-			return style.Foreground(terminalColor)
+			return lipgloss.NewStyle().Foreground(terminalColor).Render(plain), true
 		}
-	case "title", "account", "name", "filename", "workflow":
-		return theme.bold.Padding(0, 1)
-	case "id", "rkey":
-		return theme.identifier.Padding(0, 1)
-	case "did", "method", "updated", "created", "added", "commit", "started", "finished":
-		return theme.muted.Padding(0, 1)
+		return plain, true
+	case "verified":
+		if trimmed == "" || trimmed == "—" || trimmed == "-" {
+			return theme.subtle.Render(plain), true
+		}
+		return lipgloss.NewStyle().Foreground(theme.openColor).Render(plain), true
+	case "error":
+		if trimmed != "" {
+			return theme.error.Render(plain), true
+		}
+		return plain, true
+	default:
+		return "", false
 	}
-	return style
 }
 
-func tableCellInBounds(header []string, rows [][]string, row, column int) bool {
-	return row >= 0 && row < len(rows) && column >= 0 && column < len(header) && column < len(rows[row])
+func styleMutedOrDash(raw, plain string, theme uiTheme) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "—" || trimmed == "-" {
+		return theme.subtle.Render(plain)
+	}
+	return theme.muted.Render(plain)
 }
 
 func labelNames(labels []app.Label) string {

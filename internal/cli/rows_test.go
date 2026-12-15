@@ -102,6 +102,9 @@ func TestRenderTable(t *testing.T) {
 				t.Errorf("output missing %q:\n%s", want, out)
 			}
 		}
+		if !strings.HasPrefix(out, "\n") {
+			t.Errorf("tty output should have top padding before headers:\n%q", out)
+		}
 		if !strings.Contains(out, "─") {
 			t.Errorf("tty output should have a header separator:\n%s", out)
 		}

@@ -253,6 +253,7 @@ func renderRuledItemList(items []app.Item, columns []listColumn, theme uiTheme, 
 	widths := computeListColumnWidths(items, columns, theme, maxWidth)
 
 	var builder strings.Builder
+	builder.WriteByte('\n')
 	gap := strings.Repeat(" ", listColumnGap)
 
 	headerLine := formatListHeaderRow(columns, widths, theme, gap)
@@ -314,6 +315,7 @@ func formatListHeaderRow(columns []listColumn, widths []int, theme uiTheme, gap 
 // when the terminal is too narrow to fit all selected columns on one line.
 func renderNarrowExplicitItemList(items []app.Item, columns []listColumn, theme uiTheme, maxWidth int) string {
 	var builder strings.Builder
+	builder.WriteByte('\n')
 	contentWidth := max(1, maxWidth-2)
 
 	for i, item := range items {
@@ -338,6 +340,7 @@ func renderNarrowExplicitItemList(items []app.Item, columns []listColumn, theme 
 
 func renderNarrowItemList(items []app.Item, theme uiTheme, maxWidth int) string {
 	var builder strings.Builder
+	builder.WriteByte('\n')
 	contentWidth := max(1, maxWidth-2)
 
 	for i, item := range items {

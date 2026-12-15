@@ -105,75 +105,145 @@ func newRecordHistoryCommand(service *app.Service) *cobra.Command {
 }
 
 func renderRecordResult(writer io.Writer, record *app.RecordResult) {
-	fields := []detailField{
+	plainFields := []detailField{
 		{"URI", terminalCommentText(record.URI)},
 		{"Host", fmt.Sprintf("%s (%s)", terminalCommentText(record.Host), record.HostKind)},
 	}
+	var fields []detailField
 	if record.CID != "" {
-		fields = append(fields, detailField{"CID", terminalCommentText(record.CID)})
+		plainFields = append(plainFields, detailField{"CID", terminalCommentText(record.CID)})
+		fields = append(fields, detailField{"CID", sanitizeTerminalText(record.CID)})
 	}
-	renderDetail(writer, fields, "")
+	renderDetailDocument(writer, detailDocument{
+		title:       sanitizeTerminalText(record.URI),
+		state:       record.HostKind,
+		meta:        []string{sanitizeTerminalText(record.Host)},
+		fields:      fields,
+		plainFields: plainFields,
+	})
 	if len(record.Value) > 0 {
-		var pretty bytes.Buffer
-		if json.Indent(&pretty, record.Value, "", "  ") == nil {
-			_, _ = fmt.Fprintf(writer, "\n%s\n", terminalCommentText(pretty.String()))
-		} else {
-			_, _ = fmt.Fprintf(writer, "\n%s\n", terminalCommentText(string(record.Value)))
-		}
+		renderRecordJSONPayload(writer, record.Value)
 	}
 }
 
+func renderRecordJSONPayload(writer io.Writer, raw []byte) {
+	caps := detectTerminalCaps(writer)
+	var pretty bytes.Buffer
+	text := terminalCommentText(string(raw))
+	if json.Indent(&pretty, raw, "", "  ") == nil {
+		text = terminalCommentText(pretty.String())
+	}
+	if !caps.interactive {
+		_, _ = fmt.Fprintf(writer, "\n%s\n", text)
+		return
+	}
+	theme := newTheme(caps)
+	width := caps.width
+	if width <= 0 {
+		width = defaultTerminalWidth
+	}
+	_ = writeStyledWithCaps(writer, caps, "\n"+theme.renderRule(width)+"\n\n"+highlightJSON(text, theme)+"\n")
+}
+
 func renderRecordListResult(writer io.Writer, list *app.RecordListResult) {
+	caps := detectTerminalCaps(writer)
 	rows := make([][]string, 0, len(list.Items))
 	for _, item := range list.Items {
 		cidVal := item.CID
 		if cidVal == "" {
 			cidVal = "-"
+			if caps.interactive {
+				cidVal = "—"
+			}
 		}
 		rows = append(rows, []string{
 			terminalCommentText(item.URI),
 			terminalCommentText(cidVal),
 		})
 	}
-	renderTable(writer, []string{"URI", "CID"}, rows, "No records found.")
-	if list.Cursor != "" {
-		_, _ = fmt.Fprintf(writer, "\nNext cursor: %s\n", terminalCommentText(list.Cursor))
+	if !caps.interactive {
+		renderTable(writer, []string{"URI", "CID"}, rows, "No records found.")
+		if list.Cursor != "" {
+			_, _ = fmt.Fprintf(writer, "\nNext cursor: %s\n", terminalCommentText(list.Cursor))
+		}
+		return
 	}
+	if len(rows) == 0 {
+		_, _ = fmt.Fprintln(writer, "No records found.")
+		return
+	}
+	theme := newTheme(caps)
+	out := formatRuledTable([]string{"URI", "CID"}, rows, theme, ruledTableOptions{})
+	parts := []string{pluralCount(len(list.Items), "record", "records")}
+	if list.Cursor != "" {
+		parts = append(parts, "next cursor "+sanitizeTerminalText(list.Cursor))
+	}
+	out += theme.renderSummaryFooter(parts...)
+	_ = writeStyledWithCaps(writer, caps, out)
 }
 
 func renderRecordHistory(writer io.Writer, history *app.RecordHistoryResult) {
-	rows := make([][]string, 0, len(history.Versions))
-	for _, v := range history.Versions {
+	caps := detectTerminalCaps(writer)
+	rows := buildRecordHistoryRows(history.Versions, caps.interactive)
+	renderTable(writer, []string{"CHANGE", "EDITOR", "CREATED", "CID", "ATTESTATION"}, rows, "No recorded versions.")
+	renderRecordHistoryValues(writer, caps, history.Versions)
+	renderRecordHistoryWarnings(writer, caps, history.UnreadEditors)
+}
+
+func buildRecordHistoryRows(versions []app.RecordHistoryEntry, interactive bool) [][]string {
+	rows := make([][]string, 0, len(versions))
+	for _, v := range versions {
 		status := "unattested"
 		if v.Attested {
 			status = "attested"
+		}
+		if interactive {
+			status = stateLabelWithSymbol(status)
 		}
 		cidVal := v.CID
 		if v.Deleted {
 			cidVal = "(deleted)"
 		}
+		created := localTimestamp(v.CreatedAt)
+		if interactive {
+			created = shortDate(v.CreatedAt)
+		}
 		rows = append(rows, []string{
 			terminalCommentText(v.ChangeID),
 			terminalCommentText(v.Editor),
-			terminalCommentText(localTimestamp(v.CreatedAt)),
+			terminalCommentText(created),
 			terminalCommentText(cidVal),
 			status,
 		})
 	}
-	renderTable(writer, []string{"CHANGE", "EDITOR", "CREATED", "CID", "ATTESTATION"}, rows, "No recorded versions.")
-	for _, v := range history.Versions {
+	return rows
+}
+
+func renderRecordHistoryValues(writer io.Writer, caps terminalCaps, versions []app.RecordHistoryEntry) {
+	theme := newTheme(caps)
+	for _, v := range versions {
 		if len(v.Value) == 0 {
 			continue
 		}
-		_, _ = fmt.Fprintf(writer, "\nChange %s:\n", terminalCommentText(v.ChangeID))
 		var pretty bytes.Buffer
+		text := terminalCommentText(string(v.Value))
 		if json.Indent(&pretty, v.Value, "", "  ") == nil {
-			_, _ = fmt.Fprintf(writer, "%s\n", terminalCommentText(pretty.String()))
-		} else {
-			_, _ = fmt.Fprintf(writer, "%s\n", terminalCommentText(string(v.Value)))
+			text = terminalCommentText(pretty.String())
 		}
+		if caps.interactive {
+			_ = writeStyledWithCaps(writer, caps, "\n"+theme.heading.Render("Change "+sanitizeTerminalText(v.ChangeID))+"\n"+highlightJSON(text, theme)+"\n")
+			continue
+		}
+		_, _ = fmt.Fprintf(writer, "\nChange %s:\n%s\n", terminalCommentText(v.ChangeID), text)
 	}
-	for _, u := range history.UnreadEditors {
+}
+
+func renderRecordHistoryWarnings(writer io.Writer, caps terminalCaps, unread []app.RecordHistoryUnread) {
+	for _, u := range unread {
+		if caps.interactive {
+			renderWarning(writer, fmt.Sprintf("could not read attestations for %s: %s", sanitizeTerminalText(u.Editor), sanitizeTerminalText(u.Error)))
+			continue
+		}
 		_, _ = fmt.Fprintf(writer, "\nwarning: could not read attestations for %s: %s\n", terminalCommentText(u.Editor), terminalCommentText(u.Error))
 	}
 }

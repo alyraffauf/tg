@@ -88,7 +88,7 @@ func renderPatchRounds(writer io.Writer, rounds []app.PatchRound) {
 	caps := detectTerminalCaps(writer)
 	if caps.interactive {
 		theme := newTheme(caps)
-		_ = writeStyledWithCaps(writer, caps, "\n"+theme.heading.Render(fmt.Sprintf("Rounds (%d)", len(rounds)))+"\n\n")
+		_ = writeStyledWithCaps(writer, caps, "\n"+theme.heading.Render(fmt.Sprintf("Rounds (%d)", len(rounds)))+"\n")
 	} else {
 		_, _ = fmt.Fprintf(writer, "\nRounds (%d):\n", len(rounds))
 	}
@@ -114,7 +114,11 @@ func renderPullChecksSection(writer io.Writer, pipelines []app.Pipeline) {
 	caps := detectTerminalCaps(writer)
 	if caps.interactive {
 		theme := newTheme(caps)
-		_ = writeStyledWithCaps(writer, caps, "\n"+theme.heading.Render("Checks")+"\n\n")
+		suffix := "\n"
+		if len(pipelines) == 0 {
+			suffix = "\n\n"
+		}
+		_ = writeStyledWithCaps(writer, caps, "\n"+theme.heading.Render("Checks")+suffix)
 	} else {
 		_, _ = fmt.Fprintln(writer, "\nChecks:")
 	}

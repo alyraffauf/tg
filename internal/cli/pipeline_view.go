@@ -75,7 +75,9 @@ func renderPipelineWorkflows(writer io.Writer, workflows []app.PipelineWorkflow)
 			workflow.Error,
 		})
 	}
-	_, _ = fmt.Fprintln(writer)
+	if len(rows) == 0 || !detectTerminalCaps(writer).interactive {
+		_, _ = fmt.Fprintln(writer)
+	}
 	renderTable(writer, []string{"WORKFLOW", "STATUS", "STARTED", "FINISHED", "ERROR"}, rows, "No workflows found.")
 }
 

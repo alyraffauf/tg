@@ -29,25 +29,45 @@ func newIdentityCommand(service *app.Service) *cobra.Command {
 }
 
 func renderIdentity(writer io.Writer, ident *app.IdentityResult) {
-	fields := []detailField{
+	plainFields := []detailField{
 		{"DID", terminalCommentText(ident.DID)},
 		{"Kind", terminalCommentText(ident.Kind)},
 	}
+	var fields []detailField
 	if ident.Handle != "" {
-		fields = append(fields, detailField{"Handle", terminalCommentText(ident.Handle)})
+		plainFields = append(plainFields, detailField{"Handle", terminalCommentText(ident.Handle)})
 	}
 	if ident.PDS != "" {
-		fields = append(fields, detailField{"PDS", terminalCommentText(ident.PDS)})
+		plainFields = append(plainFields, detailField{"PDS", terminalCommentText(ident.PDS)})
+		fields = append(fields, detailField{"PDS", sanitizeTerminalText(ident.PDS)})
 	}
 	if ident.Knot != "" {
-		fields = append(fields, detailField{"Knot", terminalCommentText(ident.Knot)})
+		plainFields = append(plainFields, detailField{"Knot", terminalCommentText(ident.Knot)})
+		fields = append(fields, detailField{"Knot", sanitizeTerminalText(ident.Knot)})
 	}
 	if ident.Spindle != "" {
-		fields = append(fields, detailField{"Spindle", terminalCommentText(ident.Spindle)})
+		plainFields = append(plainFields, detailField{"Spindle", terminalCommentText(ident.Spindle)})
+		fields = append(fields, detailField{"Spindle", sanitizeTerminalText(ident.Spindle)})
 	}
-	renderDetail(writer, fields, "")
+
+	title := sanitizeTerminalText(ident.DID)
+	identifier := ""
+	if ident.Handle != "" {
+		title = "@" + sanitizeTerminalText(ident.Handle)
+		identifier = sanitizeTerminalText(ident.DID)
+	}
+	renderDetailDocument(writer, detailDocument{
+		title:       title,
+		identifier:  identifier,
+		state:       ident.Kind,
+		fields:      fields,
+		plainFields: plainFields,
+	})
+
 	if len(ident.Services) > 0 {
-		_, _ = fmt.Fprintln(writer)
+		if !detectTerminalCaps(writer).interactive {
+			_, _ = fmt.Fprintln(writer)
+		}
 		rows := make([][]string, 0, len(ident.Services))
 		for _, svc := range ident.Services {
 			rows = append(rows, []string{

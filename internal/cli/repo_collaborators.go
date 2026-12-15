@@ -40,18 +40,44 @@ Without a repository, tg uses the origin remote in the current directory.`,
 
 func renderCollaboratorList(writer io.Writer, items []app.Collaborator) {
 	header := []string{"COLLABORATOR", "ADDED BY", "EFFECTIVE", "VERIFIED"}
+	if len(items) == 0 {
+		renderTable(writer, header, nil, "No collaborators found.")
+		return
+	}
+	caps := detectTerminalCaps(writer)
+	if !caps.interactive {
+		rows := make([][]string, 0, len(items))
+		for _, item := range items {
+			verified := ""
+			if item.VerifiedAt != "" {
+				verified = shortDate(item.VerifiedAt)
+			}
+			rows = append(rows, []string{
+				item.Subject.Handle,
+				item.AddedBy.Handle,
+				shortDate(item.EffectiveSince),
+				verified,
+			})
+		}
+		renderPlainTable(writer, header, rows)
+		return
+	}
+
+	theme := newTheme(caps)
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
-		verified := ""
+		verified := "—"
 		if item.VerifiedAt != "" {
-			verified = shortDate(item.VerifiedAt)
+			verified = "✓ " + shortDate(item.VerifiedAt)
 		}
 		rows = append(rows, []string{
-			item.Subject.Handle,
-			item.AddedBy.Handle,
+			sanitizeTerminalText(item.Subject.Handle),
+			sanitizeTerminalText(item.AddedBy.Handle),
 			shortDate(item.EffectiveSince),
 			verified,
 		})
 	}
-	renderTable(writer, header, rows, "No collaborators found.")
+	out := formatRuledTable(header, rows, theme, ruledTableOptions{})
+	out += theme.renderSummaryFooter(pluralCount(len(items), "collaborator", "collaborators"))
+	_ = writeStyledWithCaps(writer, caps, out)
 }
