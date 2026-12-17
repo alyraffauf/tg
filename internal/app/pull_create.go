@@ -155,28 +155,30 @@ func (s *Service) submitPullPatch(ctx context.Context, repo *tangled.Repo, ticke
 	return receipt, warnings, err
 }
 
-func (s *Service) resolvePullText(ctx context.Context, in CreatePullInput, headOID string) (string, string, error) {
+func (s *Service) resolvePullText(ctx context.Context, in CreatePullInput, headOID string) (string, string, bool, error) {
 	hasTitle := in.TitleSet || in.Title != ""
 	hasBody := in.BodySet || in.Body != ""
 	if !in.Fill || (hasTitle && hasBody) {
-		return in.Title, in.Body, nil
+		return in.Title, in.Body, false, nil
 	}
 	message, err := s.git.CommitMessage(ctx, in.RepoDir, headOID)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	filledTitle, filledBody := splitCommitMessage(message)
 	title, body := in.Title, in.Body
 	if !hasTitle {
 		title = filledTitle
 	}
+	bodyFromCommit := false
 	if !hasBody {
 		body = filledBody
+		bodyFromCommit = true
 	}
 	if strings.TrimSpace(title) == "" {
-		return "", "", errors.New("last commit message is empty; provide --title")
+		return "", "", false, errors.New("last commit message is empty; provide --title")
 	}
-	return title, body, nil
+	return title, body, bodyFromCommit, nil
 }
 
 func splitCommitMessage(message string) (string, string) {
@@ -218,14 +220,16 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 	if err != nil {
 		return nil, err
 	}
-	title, body, err := s.resolvePullText(ctx, in, change.Head)
+	title, body, bodyFromCommit, err := s.resolvePullText(ctx, in, change.Head)
 	if err != nil {
 		return nil, err
 	}
 	record := ticketRecord(title, body, change.Branch)
-	record.Body, err = s.uploadMarkdownImages(ctx, repo, record.Body, in.ImageDir)
-	if err != nil {
-		return nil, err
+	if !bodyFromCommit {
+		record.Body, err = s.uploadMarkdownImages(ctx, repo, record.Body, in.ImageDir)
+		if err != nil {
+			return nil, err
+		}
 	}
 	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.createRecord", map[string]any{"collection": tangled.IssueCollection, "record": record})
 	if err != nil {

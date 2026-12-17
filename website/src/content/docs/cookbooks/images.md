@@ -21,9 +21,11 @@ tg pr create --title "Fix mobile layout" --body-file report.md
 ```
 
 Relative image paths resolve from the Markdown file's directory. When using
-`--body`, `--fill`, or writing in `$EDITOR`, they resolve from the directory
-where you invoked `tg`. Absolute paths also work. For paths containing spaces,
-use angle brackets, such as `![Layout](<screenshots/mobile layout.png>)`.
+`--body` or writing in `$EDITOR`, they resolve from the directory where you
+invoked `tg`. Absolute paths also work. For paths containing spaces, use angle
+brackets, such as `![Layout](<screenshots/mobile layout.png>)`. Pull request
+bodies populated from a commit message with `--fill` are not scanned for local
+images; pass `--body` or `--body-file` to upload local images alongside `--fill`.
 
 `tg` validates every local image before uploading. Each image must be at most
 1,000,000 bytes. Images upload to the target repository's knot, and `tg` replaces

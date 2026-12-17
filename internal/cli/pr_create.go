@@ -47,9 +47,11 @@ values.
 Without title, body, or --fill flags, tg opens $EDITOR. Write the title on the
 first line, leave the second line blank, and write the body below it.
 
-Local Markdown images are uploaded automatically (maximum 1,000,000 bytes each).
-Image paths are relative to the body file, or the current directory when using
---body, --fill, or the editor. Remote image URLs are left unchanged.`,
+Local Markdown images are uploaded automatically (maximum 1,000,000 bytes each)
+when the body is supplied via --body, --body-file, or the editor. Image paths
+are relative to the body file, or the current directory when using --body or
+the editor. Commit messages adopted via --fill are not scanned for local files,
+and remote image URLs are left unchanged.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runPRCreate(cmd, service, opts)

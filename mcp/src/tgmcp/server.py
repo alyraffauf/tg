@@ -1141,7 +1141,8 @@ async def create_pull_request(
 
     Provide title, or set fill=True to populate title and body from the last
     commit on the source branch. Explicit title or body values override the
-    filled commit message. head defaults to the current branch. For a fork,
+    filled commit message. Commit-derived bodies from fill=True are not scanned
+    for local Markdown images. head defaults to the current branch. For a fork,
     provide source_repo and base. base selects the target branch using a local
     or remote-tracking ref. Fetch the target remote first; tg uses the target's
     published tip. Use an existing checkout as working_directory. Unservable

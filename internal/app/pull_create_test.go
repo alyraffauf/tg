@@ -2,9 +2,11 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -263,5 +265,101 @@ func TestCreatePullFillUsesSelectedHeadCommit(t *testing.T) {
 	record := origin.procedureInputs[0]["record"].(map[string]any)
 	if got := record["body"].(map[string]any)["text"].(string); got != "Body from tip commit." {
 		t.Fatalf("record body = %q, want %q", got, "Body from tip commit.")
+	}
+}
+
+func TestCreatePullFillDoesNotUploadLocalImagesFromCommitBody(t *testing.T) {
+	parentDir := t.TempDir()
+	childDir := filepath.Join(parentDir, "nested")
+	if err := os.Mkdir(childDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	absImage := filepath.Join(parentDir, "secret.png")
+	if err := os.WriteFile(absImage, []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	localImage := filepath.Join(childDir, "local.png")
+	if err := os.WriteFile(localImage, []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	commitBody := fmt.Sprintf("Abs ![abs](%s)\nParent ![parent](../secret.png)\nLocal ![local](local.png)\nMissing ![missing](does-not-exist.png)", absImage)
+	commitMessage := "Untrusted commit\n\n" + commitBody + "\n"
+
+	tests := []struct {
+		name      string
+		input     CreatePullInput
+		wantTitle string
+	}{
+		{
+			name:      "fill alone",
+			input:     CreatePullInput{Target: migrationTarget(), ImageDir: childDir, Fill: true},
+			wantTitle: "Untrusted commit",
+		},
+		{
+			name:      "fill with explicit title",
+			input:     CreatePullInput{Target: migrationTarget(), ImageDir: childDir, Fill: true, Title: "Explicit title", TitleSet: true},
+			wantTitle: "Explicit title",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service, _, origin := migrationService(t)
+			git := service.git.(*testGit)
+			git.commitMessage = commitMessage
+
+			result, err := service.CreatePull(t.Context(), tt.input)
+			if err != nil {
+				t.Fatalf("CreatePull() error = %v", err)
+			}
+			if result.Title != tt.wantTitle {
+				t.Fatalf("result.Title = %q, want %q", result.Title, tt.wantTitle)
+			}
+			if origin.uploadCalls != 0 {
+				t.Fatalf("uploadCalls = %d, want 0", origin.uploadCalls)
+			}
+			record := origin.procedureInputs[0]["record"].(map[string]any)
+			body := record["body"].(map[string]any)
+			if got := body["text"].(string); got != commitBody {
+				t.Fatalf("record body = %q, want %q", got, commitBody)
+			}
+			if blobs, hasBlobs := body["blobs"]; hasBlobs {
+				t.Fatalf("unexpected uploaded blobs on commit-derived body: %v", blobs)
+			}
+		})
+	}
+}
+
+func TestCreatePullFillUploadsLocalImagesFromExplicitBody(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "screen.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	service, _, origin := migrationService(t)
+	git := service.git.(*testGit)
+	git.commitMessage = "Commit title\n\nCommit body that is overridden.\n"
+
+	result, err := service.CreatePull(t.Context(), CreatePullInput{
+		Target:   migrationTarget(),
+		ImageDir: dir,
+		Fill:     true,
+		Body:     "Explicit ![screen](screen.png)",
+		BodySet:  true,
+	})
+	if err != nil {
+		t.Fatalf("CreatePull() error = %v", err)
+	}
+	if result.Title != "Commit title" {
+		t.Fatalf("result.Title = %q, want %q", result.Title, "Commit title")
+	}
+	if origin.uploadCalls != 1 {
+		t.Fatalf("uploadCalls = %d, want 1", origin.uploadCalls)
+	}
+	record := origin.procedureInputs[0]["record"].(map[string]any)
+	bodyText := record["body"].(map[string]any)["text"].(string)
+	if !strings.Contains(bodyText, "https://tangled.org/blob/") || strings.Contains(bodyText, "(screen.png)") {
+		t.Fatalf("record body = %q, want rewritten uploaded image URL", bodyText)
 	}
 }
