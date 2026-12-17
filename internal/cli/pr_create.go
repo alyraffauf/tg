@@ -20,6 +20,7 @@ type prCreateOptions struct {
 	bodyText         string
 	bodyFile         string
 	fill             bool
+	attachments      []string
 	base             string
 	head             string
 	repository       string
@@ -47,11 +48,17 @@ values.
 Without title, body, or --fill flags, tg opens $EDITOR. Write the title on the
 first line, leave the second line blank, and write the body below it.
 
-Local Markdown images are uploaded automatically (maximum 1,000,000 bytes each)
-when the body is supplied via --body, --body-file, or the editor. Image paths
-are relative to the body file, or the current directory when using --body or
-the editor. Commit messages adopted via --fill are not scanned for local files,
-and remote image URLs are left unchanged.`,
+Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
+5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
+referenced with ![alt](file) in bodies supplied via --body, --body-file, or
+$EDITOR; unreferenced attachments and attachments paired with --fill are
+appended to the end of the body.
+
+Local Markdown images are also uploaded automatically (maximum 1,000,000 bytes
+each) when the body is supplied via --body, --body-file, or the editor. Image
+paths are relative to the body file, or the current directory when using --body
+or the editor. Commit messages adopted via --fill are not scanned for local
+files, and remote image URLs are left unchanged.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runPRCreate(cmd, service, opts)
@@ -62,6 +69,7 @@ and remote image URLs are left unchanged.`,
 	command.Flags().StringVarP(&opts.bodyFile, "body-file", "F", "", "Read pull request body from file")
 	command.MarkFlagsMutuallyExclusive("body", "body-file")
 	command.Flags().BoolVar(&opts.fill, "fill", false, "Populate title and body from the last commit")
+	command.Flags().StringArrayVarP(&opts.attachments, "attach", "a", nil, "Attach an image or MP4 video file (repeatable)")
 	command.Flags().StringVarP(&opts.base, "base", "B", "", "Local or remote-tracking ref selecting the target branch; uses its published tip (required for forks)")
 	command.Flags().StringVarP(&opts.head, "head", "H", "", "Source branch (default: current branch)")
 	command.Flags().StringVarP(&opts.repository, "repo", "R", "", "Target repository as handle/repo")
@@ -107,17 +115,18 @@ func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOpt
 	}
 
 	result, createErr := service.CreatePull(ctx, app.CreatePullInput{
-		RepoDir:  repoDir,
-		ImageDir: bodyImageDir(opts.bodyFile),
-		Title:    title,
-		TitleSet: titleChanged,
-		Body:     body,
-		BodySet:  bodyChanged,
-		Fill:     opts.fill,
-		Base:     opts.base,
-		Head:     opts.head,
-		Target:   target,
-		Source:   source,
+		RepoDir:     repoDir,
+		ImageDir:    bodyImageDir(opts.bodyFile),
+		Attachments: opts.attachments,
+		Title:       title,
+		TitleSet:    titleChanged,
+		Body:        body,
+		BodySet:     bodyChanged,
+		Fill:        opts.fill,
+		Base:        opts.base,
+		Head:        opts.head,
+		Target:      target,
+		Source:      source,
 	})
 	return finishPRCreate(cmd, result, draftPath, createErr)
 }

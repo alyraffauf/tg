@@ -12,7 +12,7 @@ import (
 	"github.com/alyraffauf/tg/tangled"
 )
 
-// CommentOptions configures optional metadata on a newly created comment.
+// CommentOptions configures optional metadata and attachments on a newly created comment.
 type CommentOptions struct {
 	// ReplyTo identifies a parent comment on the same ticket by record key or AT-URI.
 	ReplyTo string
@@ -21,10 +21,14 @@ type CommentOptions struct {
 	Revision string
 	// RepoDir is the local checkout directory used to resolve non-OID Revision values.
 	RepoDir string
+	// ImageDir is the base directory for resolving relative local Markdown images.
+	ImageDir string
+	// Attachments lists explicit local image or MP4 video files to attach.
+	Attachments []string
 }
 
-func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, item tangled.ListItem, body, replyTo, commitOID string) (*CreatedRecordResult, error) {
-	if strings.TrimSpace(body) == "" {
+func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, item tangled.ListItem, body string, options CommentOptions, commitOID string) (*CreatedRecordResult, error) {
+	if strings.TrimSpace(body) == "" && len(options.Attachments) == 0 {
 		return nil, errors.New("comment body must not be empty")
 	}
 	subject, err := commentSubjectFromListItem(item)
@@ -35,17 +39,31 @@ func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, ite
 	if extractDID(item.URI) != repoDID {
 		return nil, errors.New("comment subject belongs to a different repository")
 	}
+	var replyRef *comatproto.RepoStrongRef
+	if replyTo := strings.TrimSpace(options.ReplyTo); replyTo != "" {
+		replyRef, err = s.resolveCommentReplyRef(ctx, item.URI, replyTo)
+		if err != nil {
+			return nil, err
+		}
+	}
+	markdownBody, err := s.uploadMarkdownMedia(ctx, repo, &tangled.Markdown{
+		Type: "org.tangled.markup.markdown",
+		Text: body,
+	}, markdownMediaOptions{
+		ImageDir:    options.ImageDir,
+		Attachments: options.Attachments,
+		AutoImages:  true,
+	})
+	if err != nil {
+		return nil, err
+	}
 	record := map[string]any{
 		"$type":     tangled.FeedCommentCollection,
 		"subject":   subject,
-		"body":      tangled.Markdown{Type: "org.tangled.markup.markdown", Text: body},
+		"body":      markdownBody,
 		"createdAt": nowString(),
 	}
-	if strings.TrimSpace(replyTo) != "" {
-		replyRef, replyErr := s.resolveCommentReplyRef(ctx, item.URI, strings.TrimSpace(replyTo))
-		if replyErr != nil {
-			return nil, replyErr
-		}
+	if replyRef != nil {
 		record["replyTo"] = replyRef
 	}
 	if commitOID != "" {

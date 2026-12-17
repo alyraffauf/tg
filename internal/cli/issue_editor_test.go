@@ -196,11 +196,15 @@ type testIssueCreateService struct {
 	createError error
 	title       string
 	body        string
+	imageDir    string
+	attachments []string
 }
 
-func (service *testIssueCreateService) CreateIssue(_ context.Context, _ app.Target, title, body string, _ ...string) (*app.CreatedRecordResult, error) {
-	service.title = title
-	service.body = body
+func (service *testIssueCreateService) CreateIssueWithInput(_ context.Context, in app.CreateIssueInput) (*app.CreatedRecordResult, error) {
+	service.title = in.Title
+	service.body = in.Body
+	service.imageDir = in.ImageDir
+	service.attachments = in.Attachments
 	if service.createError != nil {
 		return nil, service.createError
 	}

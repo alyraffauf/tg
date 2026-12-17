@@ -111,9 +111,6 @@ type TicketSort = Literal["created", "relevance"]
 type RecordTitle = Annotated[
     str, Field(description="Issue or pull request title", pattern=r"\S")
 ]
-type CommentBody = Annotated[
-    str, Field(description="Comment text in Markdown", pattern=r"\S")
-]
 type LabelName = Annotated[
     str,
     Field(description="Exact label name defined on the repository", min_length=1),
@@ -131,6 +128,9 @@ type CommitSHA = Annotated[
         description="Full 40- or 64-character hex commit SHA",
         pattern=r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$",
     ),
+]
+type AbsolutePath = Annotated[
+    str, Field(description="Absolute path on the server's filesystem", pattern=r"^/")
 ]
 
 
@@ -254,14 +254,29 @@ async def view_issue(
 
 @mcp.tool(annotations=WRITE)
 async def create_issue(
-    repo: RepoTarget, title: RecordTitle, body: str = ""
+    repo: RepoTarget,
+    title: RecordTitle,
+    body: str = "",
+    attachments: list[AbsolutePath] | None = None,
 ) -> CreatedRecordResult:
     """Create an issue. The body supports Markdown.
 
+    Pass attachments with absolute paths to local images (up to 1,000,000 bytes)
+    or MP4 videos (up to 5,000,000 bytes). Attached files may be referenced in
+    the body with ![alt](path) or are appended to the end of the body.
     After a timeout, check whether the issue exists before retrying.
     """
     return await runner.run_json(
-        ["issue", "create", "--repo", repo, f"--body={body}", "--", title],
+        [
+            "issue",
+            "create",
+            "--repo",
+            repo,
+            f"--body={body}",
+            *repeated_flags("attach", attachments),
+            "--",
+            title,
+        ],
         CreatedRecordResult,
     )
 
@@ -272,21 +287,25 @@ async def edit_issue(
     rkey: RecordKey,
     title: RecordTitle | None = None,
     body: str | None = None,
+    attachments: list[AbsolutePath] | None = None,
     add_labels: list[LabelName] | None = None,
     remove_labels: list[LabelName] | None = None,
     expected_cid: str | None = None,
 ) -> UpdatedRecordResult:
     """Edit an issue in the specified repository.
 
-    Provide a title, body, or label change. Omitted or null fields stay unchanged.
-    Set body to an empty string to clear it. Label names must match a label
-    defined on the repository exactly. Adding a label that is already applied
-    and removing one that is not applied have no effect. A label cannot be
-    added and removed in the same edit.
+    Provide a title, body, attachments, or label change. Omitted or null fields
+    stay unchanged. Set body to an empty string to clear it (unless attachments
+    are provided). Pass attachments with absolute paths to local images (up to
+    1,000,000 bytes) or MP4 videos (up to 5,000,000 bytes). Label names must
+    match a label defined on the repository exactly. Adding a label that is
+    already applied and removing one that is not applied have no effect. A label
+    cannot be added and removed in the same edit.
     """
     label_flags = label_edit_flags(add_labels, remove_labels)
-    if title is None and body is None and not label_flags:
-        raise ToolError("Provide title, body, or labels to edit an issue")
+    attach_flags = repeated_flags("attach", attachments)
+    if title is None and body is None and not attach_flags and not label_flags:
+        raise ToolError("Provide title, body, attachments, or labels to edit an issue")
     arguments = ["issue", "edit", "--repo", repo]
     if expected_cid is not None:
         arguments.append(f"--expected-cid={expected_cid}")
@@ -294,6 +313,7 @@ async def edit_issue(
         arguments.append(f"--title={title}")
     if body is not None:
         arguments.append(f"--body={body}")
+    arguments.extend(attach_flags)
     arguments.extend(label_flags)
     return await runner.run_json([*arguments, "--", rkey], UpdatedRecordResult)
 
@@ -302,15 +322,25 @@ async def edit_issue(
 async def comment_on_issue(
     repo: RepoTarget,
     rkey: RecordKey,
-    body: CommentBody,
+    body: str = "",
     reply_to: Annotated[str, Field(min_length=1)] | None = None,
+    attachments: list[AbsolutePath] | None = None,
 ) -> CreatedRecordResult:
     """Comment on an issue. The body supports Markdown.
 
-    Pass reply_to with a parent comment's rkey or AT-URI to create a threaded reply.
+    Pass reply_to with a parent comment's rkey or AT-URI to create a threaded
+    reply. Pass attachments with absolute paths to local images (up to 1,000,000
+    bytes) or MP4 videos (up to 5,000,000 bytes); body may be omitted when
+    attachments are provided.
     After a timeout, check whether the comment exists before retrying.
     """
-    arguments = ["issue", "comment", "--repo", repo, f"--body={body}"]
+    attach_flags = repeated_flags("attach", attachments)
+    if not body.strip() and not attach_flags:
+        raise ToolError("Provide a non-empty body or at least one attachment")
+    arguments = ["issue", "comment", "--repo", repo]
+    if body.strip():
+        arguments.append(f"--body={body}")
+    arguments.extend(attach_flags)
     if reply_to is not None:
         arguments.append(f"--reply-to={reply_to}")
     return await runner.run_json([*arguments, "--", rkey], CreatedRecordResult)
@@ -471,21 +501,27 @@ async def edit_pull_request(
     rkey: RecordKey,
     title: RecordTitle | None = None,
     body: str | None = None,
+    attachments: list[AbsolutePath] | None = None,
     add_labels: list[LabelName] | None = None,
     remove_labels: list[LabelName] | None = None,
     expected_cid: str | None = None,
 ) -> UpdatedRecordResult:
-    """Change the title, body, or labels of a pull request in the specified repository.
+    """Change the title, body, attachments, or labels of a pull request in the specified repository.
 
-    Null leaves a field unchanged. An empty body clears it. Label names must
+    Null leaves a field unchanged. An empty body clears it (unless attachments
+    are provided). Pass attachments with absolute paths to local images (up to
+    1,000,000 bytes) or MP4 videos (up to 5,000,000 bytes). Label names must
     match a label defined on the repository exactly. Adding a label that is
     already applied and removing one that is not applied have no effect. A
     label cannot be added and removed in the same edit.
     Use update_pull_request to submit code changes.
     """
     label_flags = label_edit_flags(add_labels, remove_labels)
-    if title is None and body is None and not label_flags:
-        raise ToolError("Provide title, body, or labels to edit a pull request")
+    attach_flags = repeated_flags("attach", attachments)
+    if title is None and body is None and not attach_flags and not label_flags:
+        raise ToolError(
+            "Provide title, body, attachments, or labels to edit a pull request"
+        )
     arguments = ["pr", "edit", "--repo", repo]
     if expected_cid is not None:
         arguments.append(f"--expected-cid={expected_cid}")
@@ -493,6 +529,7 @@ async def edit_pull_request(
         arguments.append(f"--title={title}")
     if body is not None:
         arguments.append(f"--body={body}")
+    arguments.extend(attach_flags)
     arguments.extend(label_flags)
     return await runner.run_json([*arguments, "--", rkey], UpdatedRecordResult)
 
@@ -501,16 +538,26 @@ async def edit_pull_request(
 async def comment_on_pull_request(
     repo: RepoTarget,
     rkey: RecordKey,
-    body: CommentBody,
+    body: str = "",
     reply_to: Annotated[str, Field(min_length=1)] | None = None,
     commit: CommitSHA | None = None,
+    attachments: list[AbsolutePath] | None = None,
 ) -> CreatedRecordResult:
     """Add a Markdown comment to a pull request.
 
     Pass reply_to with a comment rkey or AT-URI to reply, or pass commit with a
-    full 40- or 64-character hex SHA to pin the comment to a commit.
+    full 40- or 64-character hex SHA to pin the comment to a commit. Pass
+    attachments with absolute paths to local images (up to 1,000,000 bytes) or
+    MP4 videos (up to 5,000,000 bytes); body may be omitted when attachments
+    are provided.
     """
-    arguments = ["pr", "comment", "--repo", repo, f"--body={body}"]
+    attach_flags = repeated_flags("attach", attachments)
+    if not body.strip() and not attach_flags:
+        raise ToolError("Provide a non-empty body or at least one attachment")
+    arguments = ["pr", "comment", "--repo", repo]
+    if body.strip():
+        arguments.append(f"--body={body}")
+    arguments.extend(attach_flags)
     if reply_to is not None:
         arguments.append(f"--reply-to={reply_to}")
     if commit is not None:
@@ -950,9 +997,6 @@ async def record_history(
     return await runner.run_json(arguments, RecordHistoryResult)
 
 
-type AbsolutePath = Annotated[
-    str, Field(description="Absolute path on the server's filesystem", pattern=r"^/")
-]
 type NonEmptyText = Annotated[str, Field(min_length=1)]
 type XRPCNSID = Annotated[
     str,
@@ -1182,19 +1226,23 @@ async def create_pull_request(
     base: NonEmptyText | None = None,
     head: NonEmptyText | None = None,
     source_repo: RepoTarget | None = None,
+    attachments: list[AbsolutePath] | None = None,
 ) -> PRCreateResult:
     """Create a pull request using published commits from a local checkout.
 
     Provide title, or set fill=True to populate title and body from the last
     commit on the source branch. Explicit title or body values override the
     filled commit message. Commit-derived bodies from fill=True are not scanned
-    for local Markdown images. head defaults to the current branch. For a fork,
-    provide source_repo and base. base selects the target branch using a local
-    or remote-tracking ref. Fetch the target remote first; tg uses the target's
-    published tip. Use an existing checkout as working_directory. Unservable
-    patches are rejected before the PR is created. If patch submission fails
-    after the ticket exists, the error includes the partial result;
-    patch_status reports whether the patch was rejected or may have been saved.
+    for local Markdown images; explicit attachments are appended. Pass
+    attachments with absolute paths to local images (up to 1,000,000 bytes) or
+    MP4 videos (up to 5,000,000 bytes). head defaults to the current branch.
+    For a fork, provide source_repo and base. base selects the target branch
+    using a local or remote-tracking ref. Fetch the target remote first; tg
+    uses the target's published tip. Use an existing checkout as
+    working_directory. Unservable patches are rejected before the PR is
+    created. If patch submission fails after the ticket exists, the error
+    includes the partial result; patch_status reports whether the patch was
+    rejected or may have been saved.
     """
     if not fill and title is None:
         raise ToolError(
@@ -1211,6 +1259,7 @@ async def create_pull_request(
             head=head,
             source_repo=source_repo,
         ),
+        *repeated_flags("attach", attachments),
     ]
     if fill:
         arguments.append("--fill")

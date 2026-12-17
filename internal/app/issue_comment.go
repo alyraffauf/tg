@@ -22,5 +22,5 @@ func (s *Service) CommentIssue(ctx context.Context, t Target, rkey, body string,
 	if err != nil {
 		return nil, err
 	}
-	return s.createFeedComment(ctx, repo, *issue, body, options.ReplyTo, "")
+	return s.createFeedComment(ctx, repo, *issue, body, options, "")
 }

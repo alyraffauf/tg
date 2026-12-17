@@ -17,12 +17,20 @@ type issueCommentService interface {
 
 func newIssueCommentCommand(service issueCommentService) *cobra.Command {
 	var bodyText, bodyFile, repository, replyTo string
+	var attachments []string
 
 	command := &cobra.Command{
 		Use:   "comment <record-key>",
 		Short: "Add a comment to an issue",
-		Long:  "Add a comment to an issue. Without --body or --body-file, tg opens $EDITOR.",
-		Args:  cobra.ExactArgs(1),
+		Long: `Add a comment to an issue. Without --body, --body-file, or --attach, tg opens
+$EDITOR.
+
+Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
+5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
+referenced with ![alt](file) in the Markdown body; unreferenced attachments are
+appended to the end of the body. Local Markdown images are also uploaded
+automatically.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			body, err := commandBody(bodyText, bodyFile)
@@ -30,9 +38,9 @@ func newIssueCommentCommand(service issueCommentService) *cobra.Command {
 				return err
 			}
 			draft := commentDraft{}
-			openEditor := !cmd.Flags().Changed("body") && !cmd.Flags().Changed("body-file")
-			if !openEditor && body == "" {
-				return errors.New("provide --body or --body-file")
+			openEditor := !cmd.Flags().Changed("body") && !cmd.Flags().Changed("body-file") && len(attachments) == 0
+			if !openEditor && body == "" && len(attachments) == 0 {
+				return errors.New("provide --body, --body-file, or --attach")
 			}
 			target, err := resolveTargetFlag(ctx, repository, service)
 			if err != nil {
@@ -49,7 +57,11 @@ func newIssueCommentCommand(service issueCommentService) *cobra.Command {
 				}
 				body = draft.Body
 			}
-			result, err := service.CommentIssue(ctx, target, args[0], body, app.CommentOptions{ReplyTo: replyTo})
+			result, err := service.CommentIssue(ctx, target, args[0], body, app.CommentOptions{
+				ReplyTo:     replyTo,
+				ImageDir:    bodyImageDir(bodyFile),
+				Attachments: attachments,
+			})
 			if err != nil {
 				return commentSubmissionError(err, draft)
 			}
@@ -64,6 +76,7 @@ func newIssueCommentCommand(service issueCommentService) *cobra.Command {
 	command.Flags().StringVarP(&bodyText, "body", "b", "", "Comment body")
 	command.Flags().StringVarP(&bodyFile, "body-file", "F", "", "Read comment body from file")
 	command.MarkFlagsMutuallyExclusive("body", "body-file")
+	command.Flags().StringArrayVarP(&attachments, "attach", "a", nil, "Attach an image or MP4 video file (repeatable)")
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	command.Flags().StringVar(&replyTo, "reply-to", "", "Reply to a parent comment by record key or at:// URI")
 	return command

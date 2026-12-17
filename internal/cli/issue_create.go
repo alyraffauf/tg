@@ -11,12 +11,13 @@ import (
 )
 
 type issueCreateService interface {
-	CreateIssue(context.Context, app.Target, string, string, ...string) (*app.CreatedRecordResult, error)
+	CreateIssueWithInput(context.Context, app.CreateIssueInput) (*app.CreatedRecordResult, error)
 	TargetFromCWD(context.Context) (app.Target, error)
 }
 
 func newIssueCreateCommand(service issueCreateService) *cobra.Command {
 	var bodyText, bodyFile, repository string
+	var attachments []string
 
 	command := &cobra.Command{
 		Use:   "create [title]",
@@ -26,25 +27,31 @@ func newIssueCreateCommand(service issueCreateService) *cobra.Command {
 Without a title or body flag, tg opens $EDITOR. Write the title on the first
 line, leave the second line blank, and write the body below it.
 
-Local Markdown images are uploaded automatically (maximum 1,000,000 bytes each).
-Image paths are relative to the body file, or the current directory when using
---body or the editor. Remote image URLs are left unchanged.`,
+Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
+5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
+referenced with ![alt](file) in the Markdown body; unreferenced attachments are
+appended to the end of the body.
+
+Local Markdown images are also uploaded automatically (maximum 1,000,000 bytes
+each). Image paths are relative to the body file, or the current directory when
+using --body or the editor. Remote image URLs are left unchanged.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
-				return createIssueFromEditor(cmd, service, repository)
+				return createIssueFromEditor(cmd, service, repository, attachments)
 			}
-			return createIssueFromFlags(cmd, service, repository, args[0], bodyText, bodyFile)
+			return createIssueFromFlags(cmd, service, repository, args[0], bodyText, bodyFile, attachments)
 		},
 	}
 	command.Flags().StringVarP(&bodyText, "body", "b", "", "Issue body")
 	command.Flags().StringVarP(&bodyFile, "body-file", "F", "", "Read issue body from file")
 	command.MarkFlagsMutuallyExclusive("body", "body-file")
+	command.Flags().StringArrayVarP(&attachments, "attach", "a", nil, "Attach an image or MP4 video file (repeatable)")
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	return command
 }
 
-func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repository string) error {
+func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repository string, attachments []string) error {
 	if cmd.Flags().Changed("body") || cmd.Flags().Changed("body-file") {
 		return errors.New("title is required when --body or --body-file is used")
 	}
@@ -61,7 +68,12 @@ func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repos
 	if err != nil {
 		return err
 	}
-	result, err := service.CreateIssue(ctx, target, draft.Title, draft.Body)
+	result, err := service.CreateIssueWithInput(ctx, app.CreateIssueInput{
+		Target:      target,
+		Title:       draft.Title,
+		Body:        draft.Body,
+		Attachments: attachments,
+	})
 	if err != nil {
 		return fmt.Errorf("%w; draft saved to %s", err, draft.Path)
 	}
@@ -69,7 +81,7 @@ func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repos
 	return outputCreatedIssue(cmd, result)
 }
 
-func createIssueFromFlags(cmd *cobra.Command, service issueCreateService, repository, title, bodyText, bodyFile string) error {
+func createIssueFromFlags(cmd *cobra.Command, service issueCreateService, repository, title, bodyText, bodyFile string, attachments []string) error {
 	body, err := commandBody(bodyText, bodyFile)
 	if err != nil {
 		return err
@@ -79,7 +91,13 @@ func createIssueFromFlags(cmd *cobra.Command, service issueCreateService, reposi
 	if err != nil {
 		return err
 	}
-	result, err := service.CreateIssue(ctx, target, title, body, bodyImageDir(bodyFile))
+	result, err := service.CreateIssueWithInput(ctx, app.CreateIssueInput{
+		Target:      target,
+		Title:       title,
+		Body:        body,
+		ImageDir:    bodyImageDir(bodyFile),
+		Attachments: attachments,
+	})
 	if err != nil {
 		return err
 	}

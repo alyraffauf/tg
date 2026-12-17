@@ -26,17 +26,23 @@ const (
 
 	// LabelTokenType is the only tangledLabels union member tg understands.
 	LabelTokenType = "org.tangled.label.defs#labelToken" //nolint:gosec // lexicon type identifier, not a credential
+
+	ImageEmbedType = "org.tangled.markup.embed.image"
+	VideoEmbedType = "org.tangled.markup.embed.video"
 )
 
 type Markdown struct {
 	Type  string       `json:"$type"`
 	Text  string       `json:"text"`
-	Blobs []ImageEmbed `json:"blobs,omitempty"`
+	Blobs []MediaEmbed `json:"blobs,omitempty"`
 }
 
-type ImageEmbed struct {
+// MediaEmbed is a union member in org.tangled.markup.markdown#main.blobs,
+// holding either an image or an MP4 video blob.
+type MediaEmbed struct {
 	Type  string        `json:"$type"`
-	Image *atproto.Blob `json:"image"`
+	Image *atproto.Blob `json:"image,omitempty"`
+	Video *atproto.Blob `json:"video,omitempty"`
 }
 
 type Ticket struct {

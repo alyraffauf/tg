@@ -23,5 +23,5 @@ func (s *Service) CommentPull(ctx context.Context, t Target, rkey, body string, 
 	if err != nil {
 		return nil, err
 	}
-	return s.createFeedComment(ctx, repo, *item, body, options.ReplyTo, commitOID)
+	return s.createFeedComment(ctx, repo, *item, body, options, commitOID)
 }

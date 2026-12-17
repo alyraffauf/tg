@@ -13,17 +13,18 @@ import (
 )
 
 type CreatePullInput struct {
-	ImageDir string
-	RepoDir  string
-	Title    string
-	TitleSet bool
-	Body     string
-	BodySet  bool
-	Fill     bool
-	Base     string
-	Head     string
-	Target   Target
-	Source   *Target
+	ImageDir    string
+	Attachments []string
+	RepoDir     string
+	Title       string
+	TitleSet    bool
+	Body        string
+	BodySet     bool
+	Fill        bool
+	Base        string
+	Head        string
+	Target      Target
+	Source      *Target
 }
 
 var errForkPullBaseRequired = errors.New("fork pull requests require --base; pass the target remote branch, for example --base upstream/main")
@@ -225,11 +226,14 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 		return nil, err
 	}
 	record := ticketRecord(title, body, change.Branch)
-	if !bodyFromCommit {
-		record.Body, err = s.uploadMarkdownImages(ctx, repo, record.Body, in.ImageDir)
-		if err != nil {
-			return nil, err
-		}
+	record.Body, err = s.uploadMarkdownMedia(ctx, repo, record.Body, markdownMediaOptions{
+		ImageDir:     in.ImageDir,
+		Attachments:  in.Attachments,
+		AutoImages:   !bodyFromCommit,
+		SkipBodyScan: bodyFromCommit,
+	})
+	if err != nil {
+		return nil, err
 	}
 	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.createRecord", map[string]any{"collection": tangled.IssueCollection, "record": record})
 	if err != nil {

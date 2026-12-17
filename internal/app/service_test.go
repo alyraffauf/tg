@@ -359,6 +359,8 @@ func (f *testKnotFactory) NewRestricted(host string, allowPrivate bool) knotClie
 type testKnot struct {
 	uploadCalls             int
 	uploadErr               error
+	uploadCIDs              []string
+	uploadMimes             []string
 	importStatus            *knot.ImportStatus
 	importErr               error
 	importCalls             int
@@ -1007,11 +1009,17 @@ func (k *testKnot) GetImportStatus(context.Context, string) (*knot.ImportStatus,
 }
 
 func (k *testKnot) UploadBlob(_ context.Context, data []byte, mimeType string) (*atproto.Blob, error) {
+	idx := k.uploadCalls
 	k.uploadCalls++
+	k.uploadMimes = append(k.uploadMimes, mimeType)
 	if k.uploadErr != nil {
 		return nil, k.uploadErr
 	}
-	return &atproto.Blob{Type: "blob", Ref: map[string]string{"$link": testCID}, MimeType: mimeType, Size: int64(len(data))}, nil
+	cid := testCID
+	if idx < len(k.uploadCIDs) {
+		cid = k.uploadCIDs[idx]
+	}
+	return &atproto.Blob{Type: "blob", Ref: map[string]string{"$link": cid}, MimeType: mimeType, Size: int64(len(data))}, nil
 }
 
 func (a testAppview) ListComments(context.Context, string) ([]tangled.CommentView, error) {

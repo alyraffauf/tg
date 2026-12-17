@@ -2611,3 +2611,153 @@ async def test_create_pull_request_fill(
             },
         )
     assert len(fake_tg.requests) == 3
+
+
+async def test_create_issue_and_pr_pass_repeatable_attachments(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    fake_tg.configure(stdout='{"rkey":"key","uri":"at://example/issue"}')
+    await client.call_tool(
+        "create_issue",
+        {
+            "repo": "alice.example/repo",
+            "title": "Bug",
+            "body": "See media",
+            "attachments": ["/tmp/shot,1.png", "/tmp/demo.mp4"],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "create",
+        "--repo",
+        "alice.example/repo",
+        "--body=See media",
+        "--attach=/tmp/shot,1.png",
+        "--attach=/tmp/demo.mp4",
+        "--",
+        "Bug",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "patchStatus": "submitted",
+                "uri": "at://example/pr",
+                "title": "Fix",
+                "base": "main",
+                "head": "feat",
+            }
+        )
+    )
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "title": "Fix",
+            "attachments": ["/tmp/before.png", "/tmp/clip.mp4"],
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--title=Fix",
+        "--attach=/tmp/before.png",
+        "--attach=/tmp/clip.mp4",
+    ]
+
+
+@pytest.mark.parametrize(
+    "tool, kind", [("edit_issue", "issue"), ("edit_pull_request", "pr")]
+)
+async def test_edit_supports_attachment_only_and_rejects_empty(
+    client: Client, fake_tg: FakeTG, tool: str, kind: str
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool(tool, {"repo": "alice.example/repo", "rkey": "key"})
+
+    await client.call_tool(
+        tool,
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "attachments": ["/tmp/shot.png", "/tmp/demo.mp4"],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        kind,
+        "edit",
+        "--repo",
+        "alice.example/repo",
+        "--attach=/tmp/shot.png",
+        "--attach=/tmp/demo.mp4",
+        "--",
+        "key",
+    ]
+
+
+@pytest.mark.parametrize(
+    "tool, kind", [("comment_on_issue", "issue"), ("comment_on_pull_request", "pr")]
+)
+async def test_comment_and_reply_support_attachments(
+    client: Client, fake_tg: FakeTG, tool: str, kind: str
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c2",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c2",
+            }
+        )
+    )
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            tool, {"repo": "alice.example/repo", "rkey": "key", "body": "   "}
+        )
+
+    await client.call_tool(
+        tool,
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "reply_to": "c1",
+            "attachments": ["/tmp/repro.mp4"],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        kind,
+        "comment",
+        "--repo",
+        "alice.example/repo",
+        "--attach=/tmp/repro.mp4",
+        "--reply-to=c1",
+        "--",
+        "key",
+    ]
+
+    await client.call_tool(
+        tool,
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "body": "See ![clip](/tmp/repro.mp4)",
+            "attachments": ["/tmp/shot.png", "/tmp/repro.mp4"],
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        kind,
+        "comment",
+        "--repo",
+        "alice.example/repo",
+        "--body=See ![clip](/tmp/repro.mp4)",
+        "--attach=/tmp/shot.png",
+        "--attach=/tmp/repro.mp4",
+        "--",
+        "key",
+    ]

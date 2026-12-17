@@ -8,20 +8,42 @@ import (
 	"github.com/alyraffauf/tg/tangled"
 )
 
+// CreateIssueInput configures issue creation with optional media attachments.
+type CreateIssueInput struct {
+	Target      Target
+	Title       string
+	Body        string
+	ImageDir    string
+	Attachments []string
+}
+
 func (s *Service) CreateIssue(ctx context.Context, t Target, title, body string, imageDirs ...string) (*CreatedRecordResult, error) {
-	if strings.TrimSpace(title) == "" {
-		return nil, errors.New("title must not be empty")
-	}
-	repo, err := s.resolveRepo(ctx, t)
-	if err != nil {
-		return nil, err
-	}
 	imageDir := ""
 	if len(imageDirs) > 0 {
 		imageDir = imageDirs[0]
 	}
-	record := ticketRecord(title, body, "")
-	record.Body, err = s.uploadMarkdownImages(ctx, repo, record.Body, imageDir)
+	return s.CreateIssueWithInput(ctx, CreateIssueInput{
+		Target:   t,
+		Title:    title,
+		Body:     body,
+		ImageDir: imageDir,
+	})
+}
+
+func (s *Service) CreateIssueWithInput(ctx context.Context, in CreateIssueInput) (*CreatedRecordResult, error) {
+	if strings.TrimSpace(in.Title) == "" {
+		return nil, errors.New("title must not be empty")
+	}
+	repo, err := s.resolveRepo(ctx, in.Target)
+	if err != nil {
+		return nil, err
+	}
+	record := ticketRecord(in.Title, in.Body, "")
+	record.Body, err = s.uploadMarkdownMedia(ctx, repo, record.Body, markdownMediaOptions{
+		ImageDir:    in.ImageDir,
+		Attachments: in.Attachments,
+		AutoImages:  true,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -160,13 +161,15 @@ type ticketEditInput struct {
 	Rkey        string
 	Title       *string
 	Body        *string
+	ImageDir    string
+	Attachments []string
 	State       string
 	Labels      LabelEditInput
 	Pull        bool
 }
 
 func (input ticketEditInput) hasFieldEdits() bool {
-	return input.Title != nil || input.Body != nil || input.State != ""
+	return input.Title != nil || input.Body != nil || len(input.Attachments) > 0 || input.State != ""
 }
 
 func (s *Service) editTicket(ctx context.Context, input ticketEditInput) (*UpdatedRecordResult, error) {
@@ -194,6 +197,9 @@ func (s *Service) editTicket(ctx context.Context, input ticketEditInput) (*Updat
 	if unchanged {
 		uri := "at://" + stringValue(repo.Value.RepoDid) + "/" + tangled.IssueCollection + "/" + input.Rkey
 		return &UpdatedRecordResult{Rkey: input.Rkey, URI: uri, CID: swapCID, Warnings: labelWarnings}, nil
+	}
+	if err = s.applyTicketBodyEdit(ctx, repo, record, input); err != nil {
+		return nil, err
 	}
 	normalizeTicketLabelTokens(record)
 	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.putRecord", map[string]any{"collection": tangled.IssueCollection, "rkey": input.Rkey, "swapRecord": swapCID, "record": record})
@@ -291,22 +297,52 @@ func applyTicketFieldEdits(record map[string]any, input ticketEditInput) error {
 		}
 		record["title"] = tangled.Markdown{Type: "org.tangled.markup.markdown#inline", Text: *input.Title}
 	}
-	if input.Body != nil {
-		if strings.TrimSpace(*input.Body) == "" {
-			delete(record, "body")
-		} else {
-			old, _ := record["body"].(map[string]any)
-			if old == nil {
-				old = map[string]any{}
-			}
-			old["$type"] = "org.tangled.markup.markdown"
-			old["text"] = *input.Body
-			record["body"] = old
-		}
-	}
 	if input.State != "" {
 		record["state"] = input.State
 	}
+	return nil
+}
+
+func (s *Service) applyTicketBodyEdit(ctx context.Context, repo *tangled.Repo, record map[string]any, input ticketEditInput) error {
+	if input.Body == nil && len(input.Attachments) == 0 {
+		return nil
+	}
+	oldBody, _ := record["body"].(map[string]any)
+	baseText := ""
+	autoImages := false
+	if input.Body != nil {
+		baseText = *input.Body
+		autoImages = true
+	} else if oldBody != nil {
+		baseText, _ = oldBody["text"].(string)
+	}
+	if strings.TrimSpace(baseText) == "" && len(input.Attachments) == 0 {
+		delete(record, "body")
+		return nil
+	}
+	processed, err := s.uploadMarkdownMedia(ctx, repo, &tangled.Markdown{
+		Type: "org.tangled.markup.markdown",
+		Text: baseText,
+	}, markdownMediaOptions{
+		ImageDir:    input.ImageDir,
+		Attachments: input.Attachments,
+		AutoImages:  autoImages,
+	})
+	if err != nil {
+		return err
+	}
+	updatedBody := map[string]any{}
+	if isMarkdownBodyMap(oldBody) {
+		maps.Copy(updatedBody, oldBody)
+	}
+	updatedBody["$type"] = "org.tangled.markup.markdown"
+	updatedBody["text"] = processed.Text
+	if blobs := mergeMarkdownBlobs(oldBody, processed.Text, processed.Blobs); len(blobs) > 0 {
+		updatedBody["blobs"] = blobs
+	} else {
+		delete(updatedBody, "blobs")
+	}
+	record["body"] = updatedBody
 	return nil
 }
 
