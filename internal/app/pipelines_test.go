@@ -180,7 +180,7 @@ func TestPipelineLogsRejectsForeignPipelineBeforeSubscription(t *testing.T) {
 	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo")}}}
 	service.spindle = testSpindleFactory{client: client}
 
-	err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "pipeline", nil, func(PipelineLogEvent) error { return nil })
+	_, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "pipeline", nil, func(PipelineLogEvent) error { return nil })
 	if err == nil || client.subscribeCalls != 0 {
 		t.Fatalf("PipelineLogs() error=%v subscribe=%d", err, client.subscribeCalls)
 	}
@@ -498,6 +498,9 @@ type testPipelineClient struct {
 	err            error
 	cancelInput    spindle.CancelPipelineInput
 	pipeline       *spindle.Pipeline
+	pipelines      []*spindle.Pipeline
+	getErrs        []error
+	getCalls       int
 	pipelineID     string
 	triggerInput   spindle.TriggerPipelineInput
 	triggerOutput  *spindle.TriggerPipelineOutput
@@ -505,6 +508,7 @@ type testPipelineClient struct {
 	retryInput     spindle.RetryPipelineInput
 	retryOutput    *spindle.RetryPipelineOutput
 	logEvents      []spindle.PipelineLogEvent
+	subscribeErr   error
 	subscribeOpts  []spindle.SubscribeLogsOptions
 	description    *spindle.Description
 	describeErr    error
@@ -527,6 +531,19 @@ func (c *testPipelineClient) QueryLatestPipeline(_ context.Context, _ string) (*
 
 func (c *testPipelineClient) GetPipeline(_ context.Context, pipelineID string, _ ...string) (*spindle.Pipeline, error) {
 	c.pipelineID = pipelineID
+	c.getCalls++
+	if len(c.getErrs) > 0 {
+		err := c.getErrs[0]
+		c.getErrs = c.getErrs[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(c.pipelines) > 0 {
+		pipeline := c.pipelines[0]
+		c.pipelines = c.pipelines[1:]
+		return pipeline, c.err
+	}
 	return c.pipeline, c.err
 }
 
@@ -591,7 +608,7 @@ func (c *testPipelineClient) SubscribePipelineLogs(_ context.Context, _ string, 
 			return err
 		}
 	}
-	return nil
+	return c.subscribeErr
 }
 
 func (c *testPipelineClient) SubscribePipelineLogsWithOptions(ctx context.Context, _ string, opts spindle.SubscribeLogsOptions, onEvent func(spindle.PipelineLogEvent) error) error {
@@ -671,7 +688,7 @@ func TestPipelineLogsPreserveStepOutcome(t *testing.T) {
 	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo")}}}
 	service.spindle = testSpindleFactory{client: client}
 	var events []PipelineLogEvent
-	err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "pipeline", nil, func(event PipelineLogEvent) error { events = append(events, event); return nil })
+	_, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "pipeline", nil, func(event PipelineLogEvent) error { events = append(events, event); return nil })
 	if err != nil || len(events) != 1 || events[0].Control.Outcome != "failed" {
 		t.Fatalf("events=%+v err=%v", events, err)
 	}
@@ -768,7 +785,7 @@ func TestPipelineLogsSetsLiveFlagFromWorkflowStates(t *testing.T) {
 			service := testService(&testPDS{}, &testGit{}, &testKnot{})
 			service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo")}}}
 			service.spindle = testSpindleFactory{client: client}
-			if err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", nil, func(PipelineLogEvent) error { return nil }); err != nil {
+			if _, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", nil, func(PipelineLogEvent) error { return nil }); err != nil {
 				t.Fatal(err)
 			}
 			if len(client.subscribeOpts) != 1 || client.subscribeOpts[0].Live != tc.wantLive {
@@ -899,4 +916,334 @@ func TestSpindleInfoPublicOnlyBlocksLoopbackAndAllowsApproved(t *testing.T) {
 	if !info.Healthy || info.DID != "did:web:spindle.local" {
 		t.Fatalf("info = %+v", info)
 	}
+}
+
+func TestPipelineSucceeded(t *testing.T) {
+	tests := []struct {
+		name      string
+		workflows []PipelineWorkflow
+		want      bool
+	}{
+		{name: "empty", workflows: nil, want: false},
+		{name: "single success", workflows: []PipelineWorkflow{{ID: "build.yml", Status: "success"}}, want: true},
+		{name: "multiple success", workflows: []PipelineWorkflow{{ID: "build.yml", Status: "success"}, {ID: "test.yml", Status: "success"}}, want: true},
+		{name: "running", workflows: []PipelineWorkflow{{ID: "build.yml", Status: "running"}}, want: false},
+		{name: "pending", workflows: []PipelineWorkflow{{ID: "build.yml", Status: "pending"}}, want: false},
+		{name: "blocked", workflows: []PipelineWorkflow{{ID: "build.yml", Status: "blocked"}}, want: false},
+		{name: "cancelled", workflows: []PipelineWorkflow{{ID: "build.yml", Status: "cancelled"}}, want: false},
+		{name: "failed", workflows: []PipelineWorkflow{{ID: "build.yml", Status: "failed"}}, want: false},
+		{name: "timeout", workflows: []PipelineWorkflow{{ID: "build.yml", Status: "timeout"}}, want: false},
+		{name: "mixed success and cancelled", workflows: []PipelineWorkflow{{ID: "build.yml", Status: "success"}, {ID: "test.yml", Status: "cancelled"}}, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := pipelineSucceeded(test.workflows); got != test.want {
+				t.Fatalf("pipelineSucceeded() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestPipelineWorkflowsSucceeded(t *testing.T) {
+	workflows := []PipelineWorkflow{
+		{ID: "build.yml", Name: "Build", Status: "success"},
+		{ID: "lint.yml", Name: "build.yml", Status: "failed"},
+		{ID: "id-only.yml", Name: "", Status: "success"},
+		{ID: "cancel.yml", Name: "cancel.yml", Status: "cancelled"},
+	}
+	tests := []struct {
+		name     string
+		selected []string
+		want     bool
+	}{
+		{name: "all workflows with failure", selected: nil, want: false},
+		{name: "selected by Name matches Spindle subscription semantics over ID collision", selected: []string{"build.yml"}, want: false},
+		{name: "selected by Name succeeds", selected: []string{"Build"}, want: true},
+		{name: "selected by ID fallback when Name empty", selected: []string{"id-only.yml"}, want: true},
+		{name: "selected failed workflow by ID", selected: []string{"lint.yml"}, want: false},
+		{name: "selected cancelled workflow", selected: []string{"cancel.yml"}, want: false},
+		{name: "mixed selected workflows", selected: []string{"Build", "cancel.yml"}, want: false},
+		{name: "unknown workflow", selected: []string{"missing.yml"}, want: false},
+		{name: "empty selector", selected: []string{""}, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := pipelineWorkflowsSucceeded(workflows, test.selected); got != test.want {
+				t.Fatalf("pipelineWorkflowsSucceeded(%v) = %t, want %t", test.selected, got, test.want)
+			}
+		})
+	}
+}
+
+func TestPipelineStatusSetsSucceededForNonSuccessStates(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		status          string
+		wantSucceeded   bool
+		wantHasFailures bool
+	}{
+		{name: "success", status: "success", wantSucceeded: true, wantHasFailures: false},
+		{name: "running", status: "running", wantSucceeded: false, wantHasFailures: false},
+		{name: "pending", status: "pending", wantSucceeded: false, wantHasFailures: false},
+		{name: "blocked", status: "blocked", wantSucceeded: false, wantHasFailures: false},
+		{name: "cancelled", status: "cancelled", wantSucceeded: false, wantHasFailures: false},
+		{name: "failed", status: "failed", wantSucceeded: false, wantHasFailures: true},
+		{name: "timeout", status: "timeout", wantSucceeded: false, wantHasFailures: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{
+				Pipelines: []spindle.Pipeline{{
+					ID: "latest", Commit: "abc", Workflows: []spindle.Workflow{{ID: "ci.yml", Status: tc.status}},
+				}},
+			}}}
+			service := testService(&testPDS{}, &testGit{}, &testKnot{defaultBranch: &knot.DefaultBranch{Name: "main", Hash: "abc"}})
+			service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+				Knot: "knot.example", Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+			}}}
+			service.spindle = testSpindleFactory{client: client}
+
+			status, err := service.PipelineStatus(context.Background(), Target{Handle: "owner.test", Repo: "example"})
+			if err != nil {
+				t.Fatalf("PipelineStatus() error = %v", err)
+			}
+			if status.Succeeded != tc.wantSucceeded || status.HasFailures != tc.wantHasFailures {
+				t.Fatalf("status = %+v, want Succeeded=%t HasFailures=%t", status, tc.wantSucceeded, tc.wantHasFailures)
+			}
+		})
+	}
+}
+
+func TestPipelineStatusesSucceededRequiresEveryRequestedCommitToSucceed(t *testing.T) {
+	commitA := strings.Repeat("a", 40)
+	commitB := strings.Repeat("b", 40)
+
+	tests := []struct {
+		name          string
+		commits       []string
+		pipelines     []spindle.Pipeline
+		wantSucceeded bool
+	}{
+		{
+			name:    "all commits succeeded",
+			commits: []string{commitA, commitB},
+			pipelines: []spindle.Pipeline{
+				{ID: "p1", Commit: commitA, Workflows: []spindle.Workflow{{ID: "ci.yml", Status: "success"}}},
+				{ID: "p2", Commit: commitB, Workflows: []spindle.Workflow{{ID: "ci.yml", Status: "success"}}},
+			},
+			wantSucceeded: true,
+		},
+		{
+			name:    "missing pipeline for requested commit",
+			commits: []string{commitA, commitB},
+			pipelines: []spindle.Pipeline{
+				{ID: "p1", Commit: commitA, Workflows: []spindle.Workflow{{ID: "ci.yml", Status: "success"}}},
+			},
+			wantSucceeded: false,
+		},
+		{
+			name:    "one commit still running",
+			commits: []string{commitA, commitB},
+			pipelines: []spindle.Pipeline{
+				{ID: "p1", Commit: commitA, Workflows: []spindle.Workflow{{ID: "ci.yml", Status: "success"}}},
+				{ID: "p2", Commit: commitB, Workflows: []spindle.Workflow{{ID: "ci.yml", Status: "running"}}},
+			},
+			wantSucceeded: false,
+		},
+		{
+			name:          "no pipelines at all",
+			commits:       []string{commitA},
+			pipelines:     nil,
+			wantSucceeded: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{Pipelines: test.pipelines}}}
+			service := testService(&testPDS{}, &testGit{}, &testKnot{})
+			service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+				Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+			}}}
+			service.spindle = testSpindleFactory{client: client}
+
+			result, err := service.PipelineStatuses(context.Background(), Target{Handle: "owner.test", Repo: "example"}, test.commits)
+			if err != nil {
+				t.Fatalf("PipelineStatuses() error = %v", err)
+			}
+			if result.Succeeded != test.wantSucceeded {
+				t.Fatalf("Succeeded = %t, want %t (result=%+v)", result.Succeeded, test.wantSucceeded, result)
+			}
+		})
+	}
+}
+
+func TestPipelineLogsCheckStatusRefreshesFinalStateAndRespectsWorkflowFilter(t *testing.T) {
+	t.Run("skips refresh when CheckStatus is false", func(t *testing.T) {
+		client := &testPipelineClient{
+			pipeline: &spindle.Pipeline{Repo: "did:plc:repo", Workflows: []spindle.Workflow{{ID: "build.yml", Status: "failed"}}},
+		}
+		service := testService(&testPDS{}, &testGit{}, &testKnot{})
+		service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo")}}}
+		service.spindle = testSpindleFactory{client: client}
+
+		result, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", nil, func(PipelineLogEvent) error { return nil })
+		if err != nil {
+			t.Fatalf("PipelineLogs() error = %v", err)
+		}
+		if client.getCalls != 1 || result.Pipeline != nil || result.Succeeded {
+			t.Fatalf("getCalls=%d result=%+v", client.getCalls, result)
+		}
+	})
+
+	t.Run("refreshes live pipeline from running to success", func(t *testing.T) {
+		client := &testPipelineClient{
+			pipelines: []*spindle.Pipeline{
+				{ID: "p1", Repo: "did:plc:repo", Workflows: []spindle.Workflow{{ID: "build.yml", Status: "running"}}},
+				{ID: "p1", Repo: "did:plc:repo", Workflows: []spindle.Workflow{{ID: "build.yml", Status: "success"}}},
+			},
+		}
+		service := testService(&testPDS{}, &testGit{}, &testKnot{})
+		service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo")}}}
+		service.spindle = testSpindleFactory{client: client}
+
+		result, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", nil, func(PipelineLogEvent) error { return nil }, PipelineLogsOptions{CheckStatus: true})
+		if err != nil {
+			t.Fatalf("PipelineLogs() error = %v", err)
+		}
+		if client.getCalls != 2 || !result.Succeeded || result.Pipeline == nil {
+			t.Fatalf("getCalls=%d result=%+v", client.getCalls, result)
+		}
+	})
+
+	t.Run("evaluates only selected workflows", func(t *testing.T) {
+		final := &spindle.Pipeline{
+			ID:   "p1",
+			Repo: "did:plc:repo",
+			Workflows: []spindle.Workflow{
+				{ID: "build.yml", Name: "build.yml", Status: "success"},
+				{ID: "lint.yml", Name: "lint.yml", Status: "cancelled"},
+			},
+		}
+		for _, tc := range []struct {
+			name          string
+			workflows     []string
+			wantSucceeded bool
+		}{
+			{name: "selected succeeded workflow", workflows: []string{"build.yml"}, wantSucceeded: true},
+			{name: "selected cancelled workflow", workflows: []string{"lint.yml"}, wantSucceeded: false},
+			{name: "all workflows includes cancelled", workflows: nil, wantSucceeded: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				client := &testPipelineClient{pipeline: final}
+				service := testService(&testPDS{}, &testGit{}, &testKnot{})
+				service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo")}}}
+				service.spindle = testSpindleFactory{client: client}
+
+				result, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", tc.workflows, func(PipelineLogEvent) error { return nil }, PipelineLogsOptions{CheckStatus: true})
+				if err != nil {
+					t.Fatalf("PipelineLogs() error = %v", err)
+				}
+				if result.Succeeded != tc.wantSucceeded {
+					t.Fatalf("Succeeded = %t, want %t", result.Succeeded, tc.wantSucceeded)
+				}
+			})
+		}
+	})
+
+	t.Run("propagates stream and post-stream refresh errors", func(t *testing.T) {
+		streamErr := errors.New("stream broke")
+		client := &testPipelineClient{
+			pipeline:     &spindle.Pipeline{ID: "p1", Repo: "did:plc:repo", Workflows: []spindle.Workflow{{ID: "build.yml", Status: "success"}}},
+			subscribeErr: streamErr,
+		}
+		service := testService(&testPDS{}, &testGit{}, &testKnot{})
+		service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo")}}}
+		service.spindle = testSpindleFactory{client: client}
+
+		if _, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", nil, func(PipelineLogEvent) error { return nil }, PipelineLogsOptions{CheckStatus: true}); !errors.Is(err, streamErr) {
+			t.Fatalf("stream err = %v, want %v", err, streamErr)
+		}
+		if client.getCalls != 1 {
+			t.Fatalf("getCalls = %d after stream error, want 1", client.getCalls)
+		}
+
+		refreshErr := errors.New("spindle unreachable")
+		client = &testPipelineClient{
+			pipeline: &spindle.Pipeline{ID: "p1", Repo: "did:plc:repo", Workflows: []spindle.Workflow{{ID: "build.yml", Status: "running"}}},
+			getErrs:  []error{nil, refreshErr},
+		}
+		service.spindle = testSpindleFactory{client: client}
+		if _, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", nil, func(PipelineLogEvent) error { return nil }, PipelineLogsOptions{CheckStatus: true}); !errors.Is(err, refreshErr) {
+			t.Fatalf("refresh err = %v, want %v", err, refreshErr)
+		}
+	})
+
+	t.Run("mints fresh getPipeline token for private repo after streaming", func(t *testing.T) {
+		pds := &testPDS{}
+		knotClient := &testKnot{capabilities: []string{knot.CapabilitySocialWrites, knot.CapabilityPrivateRepos, knot.CapabilityRepoTokenMint}}
+		client := &testPipelineClient{
+			pipelines: []*spindle.Pipeline{
+				{ID: "p1", Repo: "did:plc:repo", Workflows: []spindle.Workflow{{ID: "build.yml", Status: "running"}}},
+				{ID: "p1", Repo: "did:plc:repo", Workflows: []spindle.Workflow{{ID: "build.yml", Status: "success"}}},
+			},
+		}
+		repo := privateTestRepo()
+		repo.Value.Spindle = optionalString("spindle.example")
+		service := testService(pds, &testGit{}, knotClient)
+		service.appview = testAppview{repo: repo}
+		service.spindle = testSpindleFactory{client: client}
+
+		result, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "secret"}, "p1", nil, func(PipelineLogEvent) error { return nil }, PipelineLogsOptions{CheckStatus: true})
+		if err != nil {
+			t.Fatalf("PipelineLogs() error = %v", err)
+		}
+		if !result.Succeeded {
+			t.Fatalf("result = %+v, want Succeeded=true", result)
+		}
+		getPipelineMints := 0
+		for _, input := range knotClient.procedureInputs {
+			if input["lxm"] == "org.tangled.ci.getPipeline" {
+				getPipelineMints++
+			}
+		}
+		if getPipelineMints != 2 {
+			t.Fatalf("getPipeline token mints = %d, want 2 (pre- and post-stream)", getPipelineMints)
+		}
+	})
+
+	t.Run("resolves workflow selectors consistently for subscription and status check", func(t *testing.T) {
+		pipeline := &spindle.Pipeline{
+			ID:   "p1",
+			Repo: "did:plc:repo",
+			Workflows: []spindle.Workflow{
+				{ID: "build-id", Name: "Build", Status: "success"},
+				{ID: "lint-id", Name: "build-id", Status: "failed"},
+				{ID: "only-id", Name: "Only Name", Status: "failed"},
+			},
+		}
+
+		// Name match wins over another workflow's ID, matching Spindle's PrepareLogs.
+		client := &testPipelineClient{pipeline: pipeline}
+		service := testService(&testPDS{}, &testGit{}, &testKnot{})
+		service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo")}}}
+		service.spindle = testSpindleFactory{client: client}
+		result, err := service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", []string{"build-id"}, func(PipelineLogEvent) error { return nil }, PipelineLogsOptions{CheckStatus: true})
+		if err != nil {
+			t.Fatalf("PipelineLogs(name collision) error = %v", err)
+		}
+		if !slices.Equal(client.subscribeOpts[0].Workflows, []string{"build-id"}) || result.Succeeded {
+			t.Fatalf("subscribe=%v result=%+v, want workflows=[build-id] Succeeded=false", client.subscribeOpts[0].Workflows, result)
+		}
+
+		// ID alias with no Name collision translates to the workflow's Name for both subscribe and status.
+		client = &testPipelineClient{pipeline: pipeline}
+		service.spindle = testSpindleFactory{client: client}
+		result, err = service.PipelineLogs(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "p1", []string{"only-id"}, func(PipelineLogEvent) error { return nil }, PipelineLogsOptions{CheckStatus: true})
+		if err != nil {
+			t.Fatalf("PipelineLogs(id alias) error = %v", err)
+		}
+		if !slices.Equal(client.subscribeOpts[0].Workflows, []string{"Only Name"}) || result.Succeeded {
+			t.Fatalf("subscribe=%v result=%+v, want workflows=[Only Name] Succeeded=false", client.subscribeOpts[0].Workflows, result)
+		}
+	})
 }

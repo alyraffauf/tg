@@ -11,11 +11,15 @@ import (
 )
 
 type recordingPipelineLogsService struct {
-	target    app.Target
-	pipeline  string
-	workflows []string
-	events    []app.PipelineLogEvent
-	err       error
+	target       app.Target
+	pipeline     string
+	workflows    []string
+	checkStatus  bool
+	statusResult *app.PipelineStatusResult
+	statusErr    error
+	events       []app.PipelineLogEvent
+	logsResult   app.PipelineLogsResult
+	err          error
 }
 
 func (service *recordingPipelineLogsService) TargetFromCWD(context.Context) (app.Target, error) {
@@ -23,19 +27,25 @@ func (service *recordingPipelineLogsService) TargetFromCWD(context.Context) (app
 }
 
 func (service *recordingPipelineLogsService) PipelineStatus(context.Context, app.Target) (*app.PipelineStatusResult, error) {
+	if service.statusResult != nil || service.statusErr != nil {
+		return service.statusResult, service.statusErr
+	}
 	return nil, errors.New("unexpected pipeline status lookup")
 }
 
-func (service *recordingPipelineLogsService) PipelineLogs(_ context.Context, target app.Target, pipeline string, workflows []string, callback func(app.PipelineLogEvent) error) error {
+func (service *recordingPipelineLogsService) PipelineLogs(_ context.Context, target app.Target, pipeline string, workflows []string, callback func(app.PipelineLogEvent) error, opts ...app.PipelineLogsOptions) (app.PipelineLogsResult, error) {
 	service.target = target
 	service.pipeline = pipeline
 	service.workflows = append([]string(nil), workflows...)
+	if len(opts) > 0 {
+		service.checkStatus = opts[0].CheckStatus
+	}
 	for _, event := range service.events {
 		if err := callback(event); err != nil {
-			return err
+			return app.PipelineLogsResult{}, err
 		}
 	}
-	return service.err
+	return service.logsResult, service.err
 }
 
 func TestPipelineLogsJSONStreamsNDJSONToStdout(t *testing.T) {
@@ -105,5 +115,82 @@ func TestPipelineLogEventStreamColorPolicyIndependent(t *testing.T) {
 	}
 	if strings.Contains(stderr.String(), "\x1b[") {
 		t.Fatalf("redirected stderr should not contain ANSI escapes: %q", stderr.String())
+	}
+}
+
+func TestPipelineLogsExitStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		args            []string
+		logsResult      app.PipelineLogsResult
+		streamErr       error
+		wantCheckStatus bool
+		wantPipeline    string
+		wantErr         error
+	}{
+		{
+			name:            "without flag exits zero even when logsResult is not succeeded",
+			args:            []string{"pipeline-1", "--repo", "owner.test/example", "--json"},
+			logsResult:      app.PipelineLogsResult{Succeeded: false},
+			wantCheckStatus: false,
+			wantPipeline:    "pipeline-1",
+			wantErr:         nil,
+		},
+		{
+			name:            "with flag exits zero when succeeded",
+			args:            []string{"pipeline-1", "--repo", "owner.test/example", "--exit-status", "--json"},
+			logsResult:      app.PipelineLogsResult{Succeeded: true},
+			wantCheckStatus: true,
+			wantPipeline:    "pipeline-1",
+			wantErr:         nil,
+		},
+		{
+			name:            "with flag returns errPipelineFailed after streaming logs when unsuccessful",
+			args:            []string{"pipeline-1", "--repo", "owner.test/example", "--workflow", "lint.yml", "--exit-status", "--json"},
+			logsResult:      app.PipelineLogsResult{Succeeded: false},
+			wantCheckStatus: true,
+			wantPipeline:    "pipeline-1",
+			wantErr:         errPipelineFailed,
+		},
+		{
+			name:            "with flag and omitted pipeline ID checks latest pipeline",
+			args:            []string{"--repo", "owner.test/example", "--exit-status"},
+			logsResult:      app.PipelineLogsResult{Succeeded: false},
+			wantCheckStatus: true,
+			wantPipeline:    "latest-1",
+			wantErr:         errPipelineFailed,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := &recordingPipelineLogsService{
+				statusResult: &app.PipelineStatusResult{Pipeline: &app.Pipeline{ID: "latest-1"}},
+				events:       []app.PipelineLogEvent{{Type: "data", Data: &app.PipelineLogData{Stream: "stdout", Content: "log line\n", Workflow: "lint.yml"}}},
+				logsResult:   tc.logsResult,
+				err:          tc.streamErr,
+			}
+			command := newPipelineLogsCommand(service)
+			command.SilenceErrors = true
+			command.SilenceUsage = true
+			command.Flags().Bool("json", false, "")
+			command.Flags().Bool("markdown", false, "")
+			command.SetArgs(tc.args)
+			var stdout, stderr bytes.Buffer
+			command.SetOut(&stdout)
+			command.SetErr(&stderr)
+
+			err := command.Execute()
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Execute() error = %v, want %v", err, tc.wantErr)
+			}
+			if service.checkStatus != tc.wantCheckStatus || service.pipeline != tc.wantPipeline {
+				t.Fatalf("checkStatus=%t pipeline=%q, want checkStatus=%t pipeline=%q", service.checkStatus, service.pipeline, tc.wantCheckStatus, tc.wantPipeline)
+			}
+			if !strings.Contains(stdout.String(), "log line") {
+				t.Fatalf("stdout missing streamed logs: %q", stdout.String())
+			}
+			if stderr.Len() != 0 {
+				t.Fatalf("unexpected stderr = %q", stderr.String())
+			}
+		})
 	}
 }

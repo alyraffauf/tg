@@ -80,7 +80,7 @@ func verifyUpstreamPipeline(t *testing.T, service *Service, ctx context.Context,
 	defer cancel()
 	var logs strings.Builder
 	sawOutcome := false
-	err = service.PipelineLogs(logContext, target, pipeline.ID, nil, func(event PipelineLogEvent) error {
+	_, err = service.PipelineLogs(logContext, target, pipeline.ID, nil, func(event PipelineLogEvent) error {
 		if event.Control != nil && event.Control.Status == "end" && event.Control.Outcome == "success" {
 			sawOutcome = true
 		}

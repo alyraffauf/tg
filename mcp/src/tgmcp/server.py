@@ -780,7 +780,8 @@ async def view_pipeline(
 @mcp.tool(annotations=READ_ONLY)
 async def pipeline_status(repo: RepoTarget) -> Pipeline:
     """Get the default branch's latest pipeline. Failed workflows are included."""
-    # tg emits valid JSON and silently exits 1 when workflows failed.
+    # Accept silent exit 1 for compatibility with older tg binaries that exited
+    # non-zero on failed workflows without --exit-status.
     return await runner.run_json(
         ["pipeline", "status", "--", repo],
         Pipeline,

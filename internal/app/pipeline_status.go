@@ -40,7 +40,12 @@ func (s *Service) PipelineStatus(ctx context.Context, target Target) (*PipelineS
 	if err != nil {
 		return nil, err
 	}
-	return &PipelineStatusResult{Commit: pipeline.Commit, Pipeline: pipeline, HasFailures: pipelineHasFailures(*pipeline)}, nil
+	return &PipelineStatusResult{
+		Commit:      pipeline.Commit,
+		Pipeline:    pipeline,
+		HasFailures: pipelineHasFailures(*pipeline),
+		Succeeded:   pipelineSucceeded(pipeline.Workflows),
+	}, nil
 }
 
 // PipelineStatuses returns the latest pipeline status for each requested commit
@@ -71,14 +76,19 @@ func (s *Service) PipelineStatuses(ctx context.Context, target Target, commits [
 	}
 	items := make([]PipelineCommitStatus, 0, len(latestByCommit))
 	hasFailures := false
+	allSucceeded := len(normalized) > 0
 	for _, commit := range normalized {
 		pipeline, found := latestByCommit[commit]
 		if !found {
+			allSucceeded = false
 			continue
 		}
 		copyPipeline := pipeline
 		if pipelineHasFailures(copyPipeline) {
 			hasFailures = true
+		}
+		if !pipelineSucceeded(copyPipeline.Workflows) {
+			allSucceeded = false
 		}
 		items = append(items, PipelineCommitStatus{
 			Commit:   commit,
@@ -86,7 +96,7 @@ func (s *Service) PipelineStatuses(ctx context.Context, target Target, commits [
 			Pipeline: &copyPipeline,
 		})
 	}
-	return &PipelineStatusesResult{Items: items, HasFailures: hasFailures}, nil
+	return &PipelineStatusesResult{Items: items, HasFailures: hasFailures, Succeeded: allSucceeded}, nil
 }
 
 func findDefaultBranchPipeline(ctx context.Context, client pipelineClient, repoDID, branchName, branchHash string) (*Pipeline, error) {
@@ -150,6 +160,63 @@ func pipelineHasFailures(pipeline Pipeline) bool {
 		}
 	}
 	return false
+}
+
+// pipelineSucceeded reports whether a pipeline has at least one workflow and
+// every workflow ended with status "success".
+func pipelineSucceeded(workflows []PipelineWorkflow) bool {
+	if len(workflows) == 0 {
+		return false
+	}
+	for _, workflow := range workflows {
+		if workflow.Status != "success" {
+			return false
+		}
+	}
+	return true
+}
+
+// pipelineWorkflowsSucceeded reports whether all workflows (or every selected
+// workflow when selected is non-empty) ended with status "success".
+func pipelineWorkflowsSucceeded(workflows []PipelineWorkflow, selected []string) bool {
+	if len(selected) == 0 {
+		return pipelineSucceeded(workflows)
+	}
+	for _, selector := range selected {
+		if !workflowSelectorSucceeded(workflows, selector) {
+			return false
+		}
+	}
+	return true
+}
+
+func workflowSelectorSucceeded(workflows []PipelineWorkflow, selector string) bool {
+	if selector == "" {
+		return false
+	}
+	if matched, ok := workflowStatusByField(workflows, selector, false); matched {
+		return ok
+	}
+	matched, ok := workflowStatusByField(workflows, selector, true)
+	return matched && ok
+}
+
+func workflowStatusByField(workflows []PipelineWorkflow, selector string, byID bool) (matched, succeeded bool) {
+	succeeded = true
+	for _, workflow := range workflows {
+		value := workflow.Name
+		if byID {
+			value = workflow.ID
+		}
+		if value != selector {
+			continue
+		}
+		matched = true
+		if workflow.Status != "success" {
+			succeeded = false
+		}
+	}
+	return matched, succeeded
 }
 
 // pipelineAggregateState derives a single pipeline state from its workflows,
