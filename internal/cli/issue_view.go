@@ -83,6 +83,11 @@ func renderIssueView(out io.Writer, view *app.ViewResult, avatars *avatarSet, sh
 		{"Author", view.Author.Handle},
 		{"Created", localTimestamp(view.CreatedAt)},
 	}
+	var fields []detailField
+	if assignees := assigneeNames(view.Assignees); assignees != "" {
+		plainFields = append(plainFields, detailField{"Assignees", assignees})
+		fields = append(fields, detailField{"Assignees", assignees})
+	}
 	if labels := labelNames(view.Labels); labels != "" {
 		plainFields = append(plainFields, detailField{"Labels", labels})
 	}
@@ -95,6 +100,7 @@ func renderIssueView(out io.Writer, view *app.ViewResult, avatars *avatarSet, sh
 		identifier:  "#" + view.Rkey,
 		state:       view.State,
 		meta:        []string{authorMeta, localTimestamp(view.CreatedAt)},
+		fields:      fields,
 		labels:      view.Labels,
 		body:        view.Body,
 		plainFields: plainFields,

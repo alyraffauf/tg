@@ -26,10 +26,12 @@ type prCreateOptions struct {
 	labels           []string
 	repository       string
 	sourceRepository string
+	assignees        []string
 }
 
 func newPRCreateCommand(service pullCreateService) *cobra.Command {
 	var opts prCreateOptions
+	searcher, _ := service.(handleSearcher)
 
 	command := &cobra.Command{
 		Use:   "create",
@@ -54,6 +56,9 @@ first line, leave the second line blank, and write the body below it.
 
 Pass --label (repeatable) to apply repository labels by exact name, key, or
 definition AT-URI.
+
+Use --assign with a handle, DID, or "me" (repeatable) to assign accounts at
+creation time. Only the repository owner and collaborators can set assignees.
 
 Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
 5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
@@ -82,6 +87,8 @@ files, and remote image URLs are left unchanged.`,
 	command.Flags().StringArrayVar(&opts.labels, "label", nil, "Label name or key to apply (repeatable)")
 	command.Flags().StringVarP(&opts.repository, "repo", "R", "", "Target repository as handle/repo")
 	command.Flags().StringVar(&opts.sourceRepository, "source-repo", "", "Source repository as handle/repo")
+	command.Flags().StringArrayVar(&opts.assignees, "assign", nil, "Assign account by handle, DID, or me (repeatable)")
+	_ = command.RegisterFlagCompletionFunc("assign", completeAssigneeFlagWith(searcher))
 	return command
 }
 
@@ -133,6 +140,7 @@ func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOpt
 		Labels:      opts.labels,
 		Target:      target,
 		Source:      source,
+		Assignees:   opts.assignees,
 	})
 	setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "created"})
 	return finishPRCreate(cmd, result, draftPath, createErr)

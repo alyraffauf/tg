@@ -24,7 +24,7 @@ func TestParseListColumns(t *testing.T) {
 		{name: "empty uses defaults", raw: "", want: nil},
 		{name: "valid list", raw: "rkey,title,state,labels", want: []listColumn{columnRkey, columnTitle, columnState, columnLabels}},
 		{name: "id alias and whitespace", raw: " ID , Title , Updated ", want: []listColumn{columnRkey, columnTitle, columnUpdated}},
-		{name: "all columns", raw: "rkey,title,state,author,updated,created,labels,comments,branch", want: validListColumns},
+		{name: "all columns", raw: "rkey,title,state,author,assignees,updated,created,labels,comments,branch", want: validListColumns},
 		{name: "unknown column", raw: "rkey,bogus", wantErr: true},
 		{name: "empty segment", raw: "rkey,,title", wantErr: true},
 		{name: "duplicate column", raw: "rkey,id", wantErr: true},

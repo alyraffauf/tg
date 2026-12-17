@@ -89,6 +89,7 @@ class Item(TGOutput):
     head: str = ""
     round_count: int = 0
     labels: list[Label] = Field(default_factory=list)
+    assignees: list[Author] = Field(default_factory=list)
 
 
 class PipelineWorkflow(TGOutput):
@@ -266,6 +267,7 @@ class ViewResult(TGOutput):
     round_count: int = 0
     rounds: list[PatchRound] = Field(default_factory=list)
     labels: list[Label] = Field(default_factory=list)
+    assignees: list[Author] = Field(default_factory=list)
     comments: list[Comment] | None = None
     pipelines: list[Pipeline] | None = None
     warnings: list[str] = Field(default_factory=list)
@@ -327,6 +329,14 @@ class StateResult(TGOutput):
     warnings: list[str] = Field(default_factory=list)
     rkey: str
     state: str
+
+
+class AssignResult(TGOutput):
+    cid: str = ""
+    uri: str = ""
+    warnings: list[str] = Field(default_factory=list)
+    rkey: str
+    assignees: list[Author] = Field(default_factory=list)
 
 
 class MergePullResult(TGOutput):

@@ -131,6 +131,14 @@ func renderPRView(out io.Writer, view *app.ViewResult, avatars *avatarSet, showC
 		{"Branch", branch},
 		{"Round", round},
 	}
+	fields := []detailField{
+		{"Branch", branch},
+		{"Round", round},
+	}
+	if assignees := assigneeNames(view.Assignees); assignees != "" {
+		plainFields = append(plainFields, detailField{"Assignees", assignees})
+		fields = append(fields, detailField{"Assignees", assignees})
+	}
 	if labels := labelNames(view.Labels); labels != "" {
 		plainFields = append(plainFields, detailField{"Labels", labels})
 	}
@@ -139,14 +147,11 @@ func renderPRView(out io.Writer, view *app.ViewResult, avatars *avatarSet, showC
 		authorMeta = avatars.prefix(view.Author.DID, theme.muted.Render(sanitizeTerminalText(view.Author.Handle)))
 	}
 	renderDetailDocument(out, detailDocument{
-		title:      view.Title,
-		identifier: "#" + view.Rkey,
-		state:      view.State,
-		meta:       []string{authorMeta, localTimestamp(view.CreatedAt)},
-		fields: []detailField{
-			{"Branch", branch},
-			{"Round", round},
-		},
+		title:       view.Title,
+		identifier:  "#" + view.Rkey,
+		state:       view.State,
+		meta:        []string{authorMeta, localTimestamp(view.CreatedAt)},
+		fields:      fields,
 		labels:      view.Labels,
 		body:        view.Body,
 		plainFields: plainFields,

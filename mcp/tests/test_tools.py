@@ -1155,7 +1155,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 81
+    assert len(tools) == 83
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -1168,6 +1168,11 @@ async def test_discovery_schemas_and_annotations(client: Client) -> None:
     assert remove_collab.read_only_hint is False
     assert remove_collab.destructive_hint is True
     assert remove_collab.idempotent_hint is True
+    for assign_name in ("assign_issue", "assign_pull_request"):
+        assign_annotations = tools[assign_name].annotations
+        assert assign_annotations is not None
+        assert assign_annotations.read_only_hint is False
+        assert assign_annotations.idempotent_hint is True
     read = tools["view_repo"].annotations
     write = tools["create_issue"].annotations
     delete = tools["delete_repo"].annotations
@@ -3842,3 +3847,221 @@ async def test_list_pipelines_passes_revisions_and_working_directory(
         "alice.example/repo",
     ]
     assert fake_tg.requests[0]["cwd"] == str(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "tool, kind", [("assign_issue", "issue"), ("assign_pull_request", "pr")]
+)
+async def test_assign_ticket_add_remove_clear(
+    client: Client, fake_tg: FakeTG, tool: str, kind: str
+) -> None:
+    payload = {
+        "rkey": "42",
+        "uri": "at://did:plc:repo/org.tangled.track.ticket/42",
+        "cid": "bafynew",
+        "assignees": [{"did": "did:plc:alice", "handle": "alice.example"}],
+        "warnings": [],
+    }
+    fake_tg.configure(stdout=json.dumps(payload))
+
+    added = await client.call_tool(
+        tool,
+        {
+            "repo": "alice.example/repo",
+            "rkey": "42",
+            "add": ["me", "bob.example"],
+            "remove": ["carol.example"],
+            "expected_cid": "bafyold",
+        },
+    )
+    assert added.structured_content == payload
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        kind,
+        "assign",
+        "--repo",
+        "alice.example/repo",
+        "--expected-cid=bafyold",
+        "--remove=carol.example",
+        "--",
+        "42",
+        "me",
+        "bob.example",
+    ]
+
+    cleared = await client.call_tool(
+        tool,
+        {
+            "repo": "alice.example/repo",
+            "rkey": "42",
+            "clear": True,
+            "add": ["alice.example"],
+        },
+    )
+    assert cleared.structured_content == payload
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        kind,
+        "assign",
+        "--repo",
+        "alice.example/repo",
+        "--clear",
+        "--",
+        "42",
+        "alice.example",
+    ]
+
+    with pytest.raises(ToolError, match="Cannot combine clear with remove"):
+        await client.call_tool(
+            tool,
+            {
+                "repo": "alice.example/repo",
+                "rkey": "42",
+                "clear": True,
+                "remove": ["me"],
+            },
+        )
+
+    with pytest.raises(ToolError, match="Provide add, remove, or clear"):
+        await client.call_tool(tool, {"repo": "alice.example/repo", "rkey": "42"})
+    assert len(fake_tg.requests) == 2
+
+
+async def test_create_issue_and_pr_forward_assignees(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    fake_tg.configure(stdout='{"rkey":"key","uri":"at://example"}')
+    await client.call_tool(
+        "create_issue",
+        {
+            "repo": "alice.example/repo",
+            "title": "Triage bug",
+            "body": "Details",
+            "assignees": ["me", "bob.example"],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "create",
+        "--repo",
+        "alice.example/repo",
+        "--body=Details",
+        "--assign=me",
+        "--assign=bob.example",
+        "--",
+        "Triage bug",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "patchStatus": "submitted",
+                "uri": "at://example/1",
+                "title": "Fix bug",
+                "base": "main",
+                "head": "fix",
+            }
+        )
+    )
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "title": "Fix bug",
+            "assignees": ["me", "did:plc:bob"],
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--title=Fix bug",
+        "--assign=me",
+        "--assign=did:plc:bob",
+    ]
+
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+            "assignees": ["me"],
+        },
+    )
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--assign=me",
+        "--fill",
+    ]
+
+
+@pytest.mark.parametrize(
+    "tool, kind", [("view_issue", "issue"), ("view_pull_request", "pr")]
+)
+async def test_view_item_returns_assignees(
+    client: Client, fake_tg: FakeTG, tool: str, kind: str
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "key",
+                "title": "Title",
+                "state": "open",
+                "author": {"did": "did:plc:alice", "handle": "alice.example"},
+                "createdAt": "2026-01-01T00:00:00Z",
+                "labels": [],
+                "assignees": [{"did": "did:plc:bob", "handle": "bob.example"}],
+            }
+        )
+    )
+    result = await client.call_tool(tool, {"repo": "alice.example/repo", "rkey": "key"})
+    assert result.structured_content is not None
+    assert result.structured_content["assignees"] == [
+        {"did": "did:plc:bob", "handle": "bob.example"}
+    ]
+    assert fake_tg.requests[0]["arguments"][:3] == ["--json", kind, "view"]
+
+
+@pytest.mark.parametrize(
+    "tool, kind, ref",
+    [
+        ("assign_issue", "issue", "https://tangled.org/aly.gg/tg/issues/122"),
+        ("assign_pull_request", "pr", "https://tangled.org/aly.gg/tg/pulls/153/latest"),
+        ("assign_issue", "issue", "at://did:plc:repo/org.tangled.track.ticket/122"),
+        ("assign_pull_request", "pr", "at://did:plc:repo/org.tangled.track.ticket/153"),
+    ],
+)
+async def test_assign_accepts_ticket_url_and_at_uri_without_repo(
+    client: Client, fake_tg: FakeTG, tool: str, kind: str, ref: str
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "153",
+                "uri": "at://did:plc:repo/org.tangled.track.ticket/153",
+                "cid": "bafynew",
+                "assignees": [{"did": "did:plc:alice", "handle": "alice.example"}],
+                "warnings": [],
+            }
+        )
+    )
+    await client.call_tool(tool, {"rkey": ref, "add": ["me"]})
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        kind,
+        "assign",
+        "--",
+        ref,
+        "me",
+    ]
+
+    with pytest.raises(ToolError, match="Provide repo"):
+        await client.call_tool(tool, {"rkey": "153", "add": ["me"]})
+    assert len(fake_tg.requests) == 1

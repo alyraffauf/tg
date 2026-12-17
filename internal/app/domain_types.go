@@ -64,6 +64,8 @@ type Item struct {
 	RoundCount   int    `json:"roundCount,omitempty"`
 	// Labels is always present in JSON; an unlabeled item has [].
 	Labels []Label `json:"labels"`
+	// Assignees is always present in JSON; an unassigned item has [].
+	Assignees []Author `json:"assignees"`
 }
 
 // RepoSource identifies the upstream repository a Tangled repo was forked or
@@ -377,7 +379,9 @@ type ViewResult struct {
 	RoundCount   int          `json:"roundCount,omitempty"`
 	Rounds       []PatchRound `json:"rounds,omitempty"`
 	// Labels is always present in JSON; an unlabeled ticket has [].
-	Labels    []Label    `json:"labels"`
+	Labels []Label `json:"labels"`
+	// Assignees is always present in JSON; an unassigned ticket has [].
+	Assignees []Author   `json:"assignees"`
 	Comments  []Comment  `json:"comments,omitzero"`
 	Pipelines []Pipeline `json:"pipelines,omitzero"`
 	Warnings  []string   `json:"warnings,omitempty"`
@@ -426,6 +430,15 @@ type StateResult struct {
 	Warnings []string `json:"warnings,omitempty"`
 	Rkey     string   `json:"rkey"`
 	State    string   `json:"state"`
+}
+
+// AssignResult is returned by issue/PR assignee changes.
+type AssignResult struct {
+	CID       string   `json:"cid,omitempty"`
+	URI       string   `json:"uri,omitempty"`
+	Warnings  []string `json:"warnings,omitempty"`
+	Rkey      string   `json:"rkey"`
+	Assignees []Author `json:"assignees"`
 }
 
 // MergePullResult reports the two durable effects of merging a pull request.
@@ -663,6 +676,8 @@ func (r *UpdatedRecordResult) MutationWarnings() []string { return r.Warnings }
 func (r *PRUpdateResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *StateResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *AssignResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *MergePullResult) MutationWarnings() []string { return r.Warnings }
 

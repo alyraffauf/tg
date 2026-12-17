@@ -81,6 +81,7 @@ func (s *Service) buildItem(ctx context.Context, listItem tangled.ListItem, pull
 		RoundCount:   roundCount,
 		TargetBranch: ticket.TargetBranch,
 		Labels:       labels,
+		Assignees:    s.resolveAuthors(ctx, ticket.Assignees),
 	}, warnings, true
 }
 

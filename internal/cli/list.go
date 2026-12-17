@@ -15,15 +15,16 @@ import (
 type listColumn string
 
 const (
-	columnRkey     listColumn = "rkey"
-	columnState    listColumn = "state"
-	columnTitle    listColumn = "title"
-	columnAuthor   listColumn = "author"
-	columnUpdated  listColumn = "updated"
-	columnCreated  listColumn = "created"
-	columnLabels   listColumn = "labels"
-	columnComments listColumn = "comments"
-	columnBranch   listColumn = "branch"
+	columnRkey      listColumn = "rkey"
+	columnState     listColumn = "state"
+	columnTitle     listColumn = "title"
+	columnAuthor    listColumn = "author"
+	columnAssignees listColumn = "assignees"
+	columnUpdated   listColumn = "updated"
+	columnCreated   listColumn = "created"
+	columnLabels    listColumn = "labels"
+	columnComments  listColumn = "comments"
+	columnBranch    listColumn = "branch"
 )
 
 const (
@@ -41,6 +42,7 @@ var validListColumns = []listColumn{
 	columnTitle,
 	columnState,
 	columnAuthor,
+	columnAssignees,
 	columnUpdated,
 	columnCreated,
 	columnLabels,
@@ -53,6 +55,7 @@ var defaultPipedListColumns = []listColumn{
 	columnTitle,
 	columnState,
 	columnAuthor,
+	columnAssignees,
 	columnUpdated,
 	columnLabels,
 }
@@ -137,6 +140,8 @@ func (column listColumn) plainValue(item app.Item) string {
 		return sanitizeSingleLine(item.Title)
 	case columnAuthor:
 		return sanitizeSingleLine(item.Author.Handle)
+	case columnAssignees:
+		return sanitizeSingleLine(assigneeNames(item.Assignees))
 	case columnUpdated:
 		return shortDate(item.UpdatedAt)
 	case columnCreated:
@@ -496,7 +501,7 @@ func capListColumnWidths(columns []listColumn, widths []int) {
 			if widths[colIndex] > maxBranchColumnWidth {
 				widths[colIndex] = maxBranchColumnWidth
 			}
-		case columnRkey, columnState, columnTitle, columnUpdated, columnCreated, columnLabels, columnComments:
+		case columnRkey, columnState, columnTitle, columnAssignees, columnUpdated, columnCreated, columnLabels, columnComments:
 		}
 	}
 }
@@ -533,7 +538,7 @@ func trimTitleColumnWidth(columns []listColumn, widths []int, available int) {
 
 // shrinkFlexibleListColumns shrinks flexible columns in priority order while protecting rkey and state.
 func shrinkFlexibleListColumns(columns []listColumn, widths []int, available int) {
-	for _, candidate := range []listColumn{columnLabels, columnBranch, columnAuthor, columnTitle} {
+	for _, candidate := range []listColumn{columnLabels, columnAssignees, columnBranch, columnAuthor, columnTitle} {
 		excess := sumInts(widths) - available
 		if excess <= 0 {
 			break
@@ -580,7 +585,7 @@ func naturalCellWidth(item app.Item, column listColumn, theme uiTheme, avatars *
 			width += 3
 		}
 		return width
-	case columnRkey, columnTitle, columnUpdated, columnCreated, columnComments, columnBranch:
+	case columnRkey, columnTitle, columnAssignees, columnUpdated, columnCreated, columnComments, columnBranch:
 		return lipgloss.Width(column.plainValue(item))
 	default:
 		return lipgloss.Width(column.plainValue(item))
@@ -610,7 +615,7 @@ func renderListCell(item app.Item, column listColumn, theme uiTheme, avatars *av
 			return ph + " " + theme.muted.Render(truncateDisplayWidth(plain, width-3))
 		}
 		return theme.muted.Render(truncateDisplayWidth(plain, width))
-	case columnUpdated, columnCreated, columnComments, columnBranch:
+	case columnAssignees, columnUpdated, columnCreated, columnComments, columnBranch:
 		return theme.muted.Render(truncateDisplayWidth(column.plainValue(item), width))
 	default:
 		return truncateDisplayWidth(column.plainValue(item), width)
