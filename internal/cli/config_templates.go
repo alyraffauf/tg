@@ -14,14 +14,6 @@ import (
 
 const templateOperatorsSummary = "++ (concatenate), || && ! (logic), == != < <= > >=, + - * / %"
 
-func newConfigCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "config",
-		Short: "Inspect configuration and output templates",
-		Long:  `Inspect tg configuration, custom output templates, aliases, and template types.`,
-	}
-}
-
 func newConfigTemplatesCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "templates",

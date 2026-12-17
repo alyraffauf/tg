@@ -497,3 +497,62 @@ func TestFreshCredentialsPreservePermissionErrors(t *testing.T) {
 		t.Fatalf("protected file replaced: %q err=%v", contents, err)
 	}
 }
+
+func TestCredentialsDir(t *testing.T) {
+	xdg := t.TempDir()
+	home := t.TempDir()
+
+	t.Run("xdg data home", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", xdg)
+		t.Setenv("HOME", home)
+		got, err := CredentialsDir()
+		if err != nil {
+			t.Fatalf("CredentialsDir() error = %v", err)
+		}
+		want := filepath.Join(xdg, "tg")
+		if got != want {
+			t.Fatalf("CredentialsDir() = %q, want %q", got, want)
+		}
+		if _, statErr := os.Stat(want); !os.IsNotExist(statErr) {
+			t.Fatalf("CredentialsDir() created directory unexpectedly: stat err = %v", statErr)
+		}
+	})
+
+	t.Run("home fallback", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", "")
+		t.Setenv("HOME", home)
+		got, err := CredentialsDir()
+		if err != nil {
+			t.Fatalf("CredentialsDir() error = %v", err)
+		}
+		want := filepath.Join(home, ".local", "share", "tg")
+		if got != want {
+			t.Fatalf("CredentialsDir() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("NewAuthManagerWithClient does not create credentials dir", func(t *testing.T) {
+		fresh := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", fresh)
+		manager := NewAuthManagerWithClient(http.DefaultClient)
+		if manager.insecureStore == nil {
+			t.Fatal("insecureStore is nil")
+		}
+		dir := filepath.Join(fresh, "tg")
+		if _, statErr := os.Stat(dir); !os.IsNotExist(statErr) {
+			t.Fatalf("NewAuthManagerWithClient created %q unexpectedly: %v", dir, statErr)
+		}
+		// Writing lazily creates the directory with 0700 permissions.
+		did := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+		if err := manager.insecureStore.SavePasswordSession("alice.example", samplePasswordSession(did, "https://pds.example")); err != nil {
+			t.Fatalf("SavePasswordSession() error = %v", err)
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatalf("stat credentials dir after save: %v", err)
+		}
+		if info.Mode().Perm() != 0o700 {
+			t.Fatalf("dir mode = %o, want 0700", info.Mode().Perm())
+		}
+	})
+}

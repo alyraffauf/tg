@@ -66,6 +66,7 @@ If the account is uncertain, check `tg auth status --json`. If login is needed, 
 - Select an existing login per command with `--account <handle-or-did>`.
 - Act on behalf of an organization persistently with `tg auth act-as <handle-or-did>` and `tg auth exit-org` (requires a keyring-backed controller), or per command with `--act-as <handle-or-did>`.
 - Control Bobbin read authentication with `--read-auth viewer|proxied|signed|none` or `--anonymous` (shorthand for `--read-auth none`).
+- Inspect effective settings and paths with `tg config list --include-defaults --show-origin --json`, `tg config get <key> --json`, `tg config path --json`, and `tg auth dir --json`.
 
 ## Read, search, and file issues
 

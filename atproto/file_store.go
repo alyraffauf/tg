@@ -20,7 +20,7 @@ var errCredentialsCorrupt = errors.New("corrupt credentials")
 const (
 	credentialsDirectoryMode = 0o700
 	credentialsFileMode      = 0o600
-	credentialsFileName      = "credentials.json"
+	CredentialsFileName      = "credentials.json"
 )
 
 // insecureFileStore persists a single OAuth or app-password session to a plaintext file for
@@ -50,17 +50,40 @@ type credentialRecord struct {
 // 0700 permissions. Returns an error if the home directory cannot be located or
 // the directory cannot be created.
 func newInsecureFileStore() (*insecureFileStore, error) {
+	store, err := openInsecureFileStore()
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureCredentialsDir(filepath.Dir(store.path)); err != nil {
+		return nil, err
+	}
+	return store, nil
+}
+
+// openInsecureFileStore returns a handle to $XDG_DATA_HOME/tg/credentials.json
+// without creating or modifying the directory on disk until a write occurs.
+func openInsecureFileStore() (*insecureFileStore, error) {
 	dir, err := insecureCredentialsDir()
 	if err != nil {
 		return nil, err
 	}
+	return &insecureFileStore{path: filepath.Join(dir, CredentialsFileName)}, nil
+}
+
+func ensureCredentialsDir(dir string) error {
 	if err := os.MkdirAll(dir, credentialsDirectoryMode); err != nil {
-		return nil, fmt.Errorf("create credentials directory: %w", err)
+		return fmt.Errorf("create credentials directory: %w", err)
 	}
 	if err := os.Chmod(dir, credentialsDirectoryMode); err != nil {
-		return nil, fmt.Errorf("secure credentials directory: %w", err)
+		return fmt.Errorf("secure credentials directory: %w", err)
 	}
-	return &insecureFileStore{path: filepath.Join(dir, credentialsFileName)}, nil
+	return nil
+}
+
+// CredentialsDir returns the directory where file-backed credentials
+// (--insecure) are stored: $XDG_DATA_HOME/tg or ~/.local/share/tg.
+func CredentialsDir() (string, error) {
+	return insecureCredentialsDir()
 }
 
 func insecureCredentialsDir() (string, error) {
@@ -108,6 +131,9 @@ func (s *insecureFileStore) saveLocked(record credentialRecord) error {
 		return fmt.Errorf("marshal credentials: %w", err)
 	}
 	directory := filepath.Dir(s.path)
+	if err = ensureCredentialsDir(directory); err != nil {
+		return err
+	}
 	temporary, err := os.CreateTemp(directory, ".credentials-*")
 	if err != nil {
 		return fmt.Errorf("create temporary credentials file: %w", err)

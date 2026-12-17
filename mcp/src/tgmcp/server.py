@@ -21,11 +21,15 @@ from tgmcp.models import (
     AttestationListResult,
     AttestationRetryResult,
     AuthAccountListResult,
+    AuthDirResult,
     AuthStatusResult,
     CollaboratorChangeResult,
     CollaboratorListResult,
     CommentDeleteResult,
     CommentViewResult,
+    ConfigListResult,
+    ConfigPathResult,
+    ConfigSetting,
     CreatedRecordResult,
     DeletedRecordResult,
     GitBlobResult,
@@ -1076,6 +1080,40 @@ async def auth_status() -> AuthStatusResult:
 async def list_accounts() -> AuthAccountListResult:
     """List accounts saved in tg."""
     return await runner.run_json(["auth", "list"], AuthAccountListResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def auth_dir() -> AuthDirResult:
+    """Inspect the directory where tg stores file-backed (--insecure) credentials."""
+    return await runner.run_json(["auth", "dir"], AuthDirResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_config(
+    key: Annotated[str, Field(min_length=1)] | None = None,
+    include_defaults: bool = False,
+) -> ConfigListResult:
+    """List effective tg configuration settings and their origins."""
+    arguments = ["config", "list"]
+    if include_defaults:
+        arguments.append("--include-defaults")
+    if key is not None:
+        arguments.extend(["--", key])
+    return await runner.run_json(arguments, ConfigListResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def get_config(
+    key: Annotated[str, Field(min_length=1)],
+) -> ConfigSetting:
+    """Get the effective value and origin of one tg configuration setting."""
+    return await runner.run_json(["config", "get", "--", key], ConfigSetting)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def config_path() -> ConfigPathResult:
+    """Inspect the resolved path to tg's configuration file."""
+    return await runner.run_json(["config", "path"], ConfigPathResult)
 
 
 @mcp.tool(annotations=READ_ONLY)

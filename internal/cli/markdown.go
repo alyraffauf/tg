@@ -53,6 +53,7 @@ func renderMarkdownValue(writer io.Writer, data any) error {
 	for _, render := range []func(io.Writer, any) (bool, error){ //nolint:forbidigo // dispatches domain values to grouped Markdown renderers
 		renderViewMarkdownValue,
 		renderAuthMarkdownValue,
+		renderConfigMarkdownValue,
 		renderRecordMarkdownValue,
 		renderReactionMarkdownValue,
 		renderRepoMarkdownValue,
@@ -113,6 +114,9 @@ func renderAuthMarkdownValue(writer io.Writer, data any) (bool, error) {
 	case app.AccessTokenResult:
 		_, err := io.WriteString(writer, markdownCode(v.Token)+"\n")
 		return true, err
+	case *app.AuthDirResult:
+		_, err := io.WriteString(writer, markdownCode(v.Path)+"\n")
+		return true, err
 	case *app.AttestationListResult:
 		return true, renderAttestationListMarkdown(writer, v)
 	case *app.AttestationRetryResult:
@@ -123,6 +127,42 @@ func renderAuthMarkdownValue(writer io.Writer, data any) (bool, error) {
 	default:
 		return false, nil
 	}
+}
+
+//nolint:forbidigo // type-switched Markdown renderer for configuration inspection results
+func renderConfigMarkdownValue(writer io.Writer, data any) (bool, error) {
+	switch v := data.(type) {
+	case app.ConfigSetting:
+		_, err := io.WriteString(writer, markdownCode(v.Value)+"\n")
+		return true, err
+	case *app.ConfigListResult:
+		return true, renderConfigListMarkdown(writer, v.Items, false)
+	case *app.ConfigPathResult:
+		_, err := io.WriteString(writer, markdownCode(v.Path)+"\n")
+		return true, err
+	default:
+		return false, nil
+	}
+}
+
+func renderConfigListMarkdown(writer io.Writer, items []app.ConfigSetting, showOrigin bool) error {
+	if len(items) == 0 {
+		_, err := io.WriteString(writer, "_No configured settings._\n")
+		return err
+	}
+	header := []string{"Key", "Value"}
+	if showOrigin {
+		header = append(header, "Origin")
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		row := []string{markdownCodeTableCell(item.Key), markdownCodeTableCell(item.Value)}
+		if showOrigin {
+			row = append(row, markdownCodeTableCell(formatConfigOrigin(item)))
+		}
+		rows = append(rows, row)
+	}
+	return renderMarkdownRawTable(writer, header, rows)
 }
 
 //nolint:forbidigo // type-switched Markdown renderer for record mutation results
