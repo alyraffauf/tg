@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
@@ -15,14 +15,21 @@ import (
 	"github.com/alyraffauf/tg/tangled"
 )
 
+const (
+	maxRepoTopics = 50
+	maxTopicBytes = 50
+)
+
 // EditRepoInput configures repository edits. Pointer fields are nil when the
-// corresponding flag was not set.
+// corresponding flag was not set. Set Topics to a non-nil empty slice to clear
+// all repository topics, or a non-empty slice to replace them.
 type EditRepoInput struct {
 	ContributionPolicy *string
 	Description        *string
 	Website            *string
 	Spindle            *string
 	Visibility         *string
+	Topics             *[]string
 	AddLabels          []string
 	RemoveLabels       []string
 }
@@ -113,6 +120,27 @@ func validateAndNormalizeEditRepoInput(in *EditRepoInput) error {
 			return err
 		}
 		in.Spindle = &value
+	}
+	return validateAndNormalizeEditRepoTopics(in)
+}
+
+func validateAndNormalizeEditRepoTopics(in *EditRepoInput) error {
+	if in.Topics != nil && (len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0) {
+		return errors.New("cannot combine replacing or clearing topics with adding or removing individual topics")
+	}
+	if in.Topics != nil {
+		topics, err := normalizeReplacementTopics(*in.Topics)
+		if err != nil {
+			return err
+		}
+		in.Topics = &topics
+	}
+	if len(in.AddLabels) > 0 {
+		added, err := validateAddedTopics(in.AddLabels)
+		if err != nil {
+			return err
+		}
+		in.AddLabels = added
 	}
 	return nil
 }
@@ -207,17 +235,16 @@ func (s *Service) applyRepoManifestEdits(
 	normalizedSpindle *string,
 	publishing bool,
 ) ([]string, error) {
-	hasMetadataEdits := in.Description != nil || in.Website != nil || normalizedSpindle != nil || in.ContributionPolicy != nil || len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0
+	hasMetadataEdits := in.Description != nil || in.Website != nil || normalizedSpindle != nil || in.ContributionPolicy != nil || in.Topics != nil || len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0
 	if !hasMetadataEdits && (!publishing || !repo.IsPrivate()) {
 		return nil, nil
 	}
 	return s.editManifest(ctx, repo, func(record map[string]any) error {
-		applyRepoManifestFields(record, in, normalizedSpindle, publishing && repo.IsPrivate())
-		return nil
+		return applyRepoManifestFields(record, in, normalizedSpindle, publishing && repo.IsPrivate())
 	})
 }
 
-func applyRepoManifestFields(record map[string]any, in EditRepoInput, normalizedSpindle *string, publishPrivate bool) {
+func applyRepoManifestFields(record map[string]any, in EditRepoInput, normalizedSpindle *string, publishPrivate bool) error {
 	if in.Description != nil {
 		setOrDelete(record, "description", *in.Description)
 	}
@@ -236,17 +263,71 @@ func applyRepoManifestFields(record map[string]any, in EditRepoInput, normalized
 			record["contributionPolicy"] = "anyone"
 		}
 	}
-	if len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0 {
-		topics := labelsFromRecord(record["topics"])
-		for _, topic := range in.AddLabels {
-			topics[topic] = true
-		}
-		for _, topic := range in.RemoveLabels {
-			delete(topics, topic)
-		}
-		record["topics"] = labelNames(topics)
+	if err := applyRepoManifestTopics(record, in); err != nil {
+		return err
 	}
 	delete(record, "defaultBranch")
+	return nil
+}
+
+func applyRepoManifestTopics(record map[string]any, in EditRepoInput) error {
+	switch {
+	case in.Topics != nil:
+		setOrDeleteTopics(record, *in.Topics)
+		return nil
+	case len(in.AddLabels) > 0 || len(in.RemoveLabels) > 0:
+		topics, err := mergeRepoTopics(topicsFromRecord(record["topics"]), in.AddLabels, in.RemoveLabels)
+		if err != nil {
+			return err
+		}
+		setOrDeleteTopics(record, topics)
+		return nil
+	default:
+		return nil
+	}
+}
+
+func setOrDeleteTopics(record map[string]any, topics []string) {
+	if len(topics) == 0 {
+		delete(record, "topics")
+		return
+	}
+	record["topics"] = append([]string(nil), topics...)
+}
+
+func mergeRepoTopics(existing, added, removed []string) ([]string, error) {
+	topics := append([]string(nil), existing...)
+	seen := make(map[string]bool, len(topics)+len(added))
+	for _, topic := range topics {
+		seen[topic] = true
+	}
+	for _, topic := range added {
+		if !seen[topic] {
+			seen[topic] = true
+			topics = append(topics, topic)
+		}
+	}
+	if len(removed) > 0 {
+		topics = filterOutTopics(topics, removed)
+	}
+	if len(topics) > maxRepoTopics {
+		return nil, fmt.Errorf("repository cannot have more than %d topics", maxRepoTopics)
+	}
+	return topics, nil
+}
+
+func filterOutTopics(topics, removed []string) []string {
+	gone := make(map[string]bool, len(removed))
+	for _, topic := range removed {
+		gone[topic] = true
+	}
+	filtered := topics[:0]
+	for _, topic := range topics {
+		if !gone[topic] {
+			filtered = append(filtered, topic)
+		}
+	}
+	return filtered
 }
 
 func (s *Service) finalizeRepoEdit(
@@ -397,25 +478,65 @@ func repoRecordMap(value any) (map[string]any, error) {
 	return record, nil
 }
 
-func labelsFromRecord(value any) map[string]bool {
-	labels := make(map[string]bool)
-	values, ok := value.([]any)
-	if !ok {
-		return labels
+func validateTopicValue(topic string) error {
+	if strings.TrimSpace(topic) == "" {
+		return errors.New("topic cannot be empty")
 	}
-	for _, value := range values {
-		if label, ok := value.(string); ok {
-			labels[label] = true
-		}
+	if !utf8.ValidString(topic) {
+		return errors.New("topic must be valid UTF-8")
 	}
-	return labels
+	if len(topic) > maxTopicBytes {
+		return fmt.Errorf("topic %q exceeds %d bytes", topic, maxTopicBytes)
+	}
+	return nil
 }
 
-func labelNames(labels map[string]bool) []string {
-	names := make([]string, 0, len(labels))
-	for label := range labels {
-		names = append(names, label)
+func normalizeReplacementTopics(values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	seen := make(map[string]bool, len(values))
+	for _, raw := range values {
+		topic := strings.TrimSpace(raw)
+		if err := validateTopicValue(topic); err != nil {
+			return nil, err
+		}
+		if seen[topic] {
+			continue
+		}
+		seen[topic] = true
+		out = append(out, topic)
 	}
-	sort.Strings(names)
-	return names
+	if len(out) > maxRepoTopics {
+		return nil, fmt.Errorf("repository cannot have more than %d topics", maxRepoTopics)
+	}
+	return out, nil
+}
+
+func validateAddedTopics(values []string) ([]string, error) {
+	out := make([]string, 0, len(values))
+	seen := make(map[string]bool, len(values))
+	for _, topic := range values {
+		if err := validateTopicValue(topic); err != nil {
+			return nil, err
+		}
+		if seen[topic] {
+			continue
+		}
+		seen[topic] = true
+		out = append(out, topic)
+	}
+	return out, nil
+}
+
+func topicsFromRecord(value any) []string {
+	values, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	topics := make([]string, 0, len(values))
+	for _, item := range values {
+		if topic, ok := item.(string); ok {
+			topics = append(topics, topic)
+		}
+	}
+	return topics
 }

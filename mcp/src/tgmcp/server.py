@@ -107,6 +107,13 @@ type LabelName = Annotated[
     str,
     Field(description="Exact label name defined on the repository", min_length=1),
 ]
+type TopicName = Annotated[
+    str,
+    Field(
+        description="Repository topic name (1-50 UTF-8 bytes)",
+        pattern=r"^[^\x00]*\S[^\x00]*$",
+    ),
+]
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -890,6 +897,9 @@ async def edit_repo(
     website: str | None = None,
     spindle: str | None = None,
     visibility: Literal["public", "private"] | None = None,
+    topics: list[TopicName] | None = None,
+    add_topics: list[TopicName] | None = None,
+    remove_topics: list[TopicName] | None = None,
     add_labels: list[NonEmptyText] | None = None,
     remove_labels: list[NonEmptyText] | None = None,
     contribution_policy: Literal["anyone", "members", "collaborators"] | None = None,
@@ -898,14 +908,27 @@ async def edit_repo(
 
     Omit or pass null to leave a field unchanged. Pass an empty string to clear
     description, website, or spindle.
+    Pass topics to replace all repository topics, or pass an empty list ([]) to
+    clear all topics. Cannot combine topics with add_topics, remove_topics,
+    add_labels, or remove_labels.
     Omit visibility to keep the current visibility. Set it to public to publish
     a private repository. Use private only for a repository that is already
     private. Publishing a private repository is permanent. By default,
     publishing lets anyone contribute. Set contribution_policy to choose a
     different policy.
-    Here add_labels and remove_labels change repository topics. They do not
+    Use add_topics and remove_topics (or legacy aliases add_labels and
+    remove_labels) to add or remove individual repository topics. They do not
     change the labels applied to issues or pull requests.
     """
+    has_incremental_topics = bool(
+        add_topics or remove_topics or add_labels or remove_labels
+    )
+    if topics is not None and has_incremental_topics:
+        raise ToolError(
+            "Cannot combine topics with add_topics, remove_topics, add_labels, or remove_labels"
+        )
+    if any("\x00" in value for value in (add_labels or []) + (remove_labels or [])):
+        raise ToolError("Topic values cannot contain NUL characters")
     flags = optional_flags(
         description=description,
         website=website,
@@ -913,11 +936,19 @@ async def edit_repo(
         visibility=visibility,
         contribution_policy=contribution_policy,
     )
+    if topics is not None:
+        if topics:
+            flags += repeated_flags("topic", topics)
+        else:
+            flags.append("--no-topics")
+    flags += repeated_flags("add-topic", add_topics) + repeated_flags(
+        "remove-topic", remove_topics
+    )
     flags += list_flag("add-label", add_labels) + list_flag(
         "remove-label", remove_labels
     )
     if not flags:
-        raise ToolError("Provide a repository field or label to update")
+        raise ToolError("Provide a repository field or topic to update")
     return await runner.run_json(["repo", "edit", *flags, "--", repo], RepoEditResult)
 
 

@@ -36,6 +36,8 @@ Pass `--via knot` with a bare repository DID (`did:plc:...`) to read manifests, 
 
 When creating a repository, configure CI or default branch at creation time with `--spindle <host|did>` and `--default-branch <name>`.
 
+When editing a repository with `tg repo edit`, use `--topic` (repeatable) to replace all topics, `--no-topics` to remove all topics, or `--add-topic`/`--remove-topic` to update topics incrementally.
+
 Run the repository-scoped recipes below inside a checkout (tg detects the repository from Git remotes, checking `origin` first), or supply the target explicitly:
 
 - List/status/spindle commands take a positional target: `tg issue list alice.example.com/project --state open --json`, `tg pr list alice.example.com/project --json`, `tg pipeline status alice.example.com/project --json`.

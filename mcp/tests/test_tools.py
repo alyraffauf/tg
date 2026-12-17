@@ -1575,3 +1575,90 @@ async def test_remote_git_read_tools(client: Client, fake_tg: FakeTG) -> None:
     branches = await client.call_tool("repo_branches", {"repo": "alice.example/repo"})
     assert branches.structured_content is not None
     assert branches.structured_content["defaultBranch"] == "main"
+
+
+async def test_edit_repo_topics_replace_clear_and_incremental(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    payload = json.dumps(
+        {
+            "uri": "at://did:plc:repo/org.tangled.repo.manifest/self",
+            "description": "",
+        }
+    )
+
+    fake_tg.configure(stdout=payload)
+    await client.call_tool(
+        "edit_repo",
+        {
+            "repo": "alice.example/repo",
+            "topics": ["go", "one,two", 'say "hi"'],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "repo",
+        "edit",
+        "--topic=go",
+        "--topic=one,two",
+        '--topic=say "hi"',
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(stdout=payload)
+    await client.call_tool("edit_repo", {"repo": "alice.example/repo", "topics": []})
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "repo",
+        "edit",
+        "--no-topics",
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(stdout=payload)
+    await client.call_tool(
+        "edit_repo",
+        {
+            "repo": "alice.example/repo",
+            "add_topics": ["go", "one,two"],
+            "remove_topics": ["old"],
+        },
+    )
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "repo",
+        "edit",
+        "--add-topic=go",
+        "--add-topic=one,two",
+        "--remove-topic=old",
+        "--",
+        "alice.example/repo",
+    ]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"repo": "alice.example/repo"},
+        {"repo": "alice.example/repo", "topics": ["go"], "add_topics": ["cli"]},
+        {"repo": "alice.example/repo", "topics": ["go"], "remove_topics": ["cli"]},
+        {"repo": "alice.example/repo", "topics": ["go"], "add_labels": ["cli"]},
+        {"repo": "alice.example/repo", "topics": ["go"], "remove_labels": ["cli"]},
+        {"repo": "alice.example/repo", "topics": [], "add_topics": ["cli"]},
+        {"repo": "alice.example/repo", "topics": [], "remove_labels": ["cli"]},
+        {"repo": "alice.example/repo", "topics": ["   "]},
+        {"repo": "alice.example/repo", "topics": ["go\x00bad"]},
+        {"repo": "alice.example/repo", "add_topics": ["go\x00bad"]},
+        {"repo": "alice.example/repo", "remove_topics": ["go\x00bad"]},
+        {"repo": "alice.example/repo", "add_labels": ["go\x00bad"]},
+        {"repo": "alice.example/repo", "remove_labels": ["go\x00bad"]},
+    ],
+)
+async def test_edit_repo_topics_validation_errors(
+    client: Client, fake_tg: FakeTG, arguments: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool("edit_repo", arguments)
+    assert fake_tg.requests == []
