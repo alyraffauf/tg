@@ -54,6 +54,8 @@ from tgmcp.models import (
     PRUpdateResult,
     PullDiffResult,
     PullWatchResult,
+    ReactionCreateResult,
+    ReactionDeleteResult,
     RecordHistoryResult,
     RecordListResult,
     RecordResult,
@@ -2222,3 +2224,93 @@ async def delete_artifact(
         artifact,
     ]
     return await runner.run_json(arguments, ArtifactDeleteResult)
+
+
+def _reaction_target_implies_repo(value: str) -> bool:
+    lower = value.strip().lower()
+    return lower.startswith(("at://", "https://", "http://"))
+
+
+@mcp.tool(annotations={**WRITE, "idempotentHint": True})
+async def create_reaction(
+    reaction: Annotated[
+        str,
+        Field(
+            description=(
+                "Emoji or reaction name: 👍/thumbs_up, 👎/thumbs_down, 😆/laugh, "
+                "🎉/hooray, 🫤/confused, ❤️/heart, 🚀/rocket, 👀/eyes"
+            ),
+            min_length=1,
+        ),
+    ],
+    repo: RepoTarget | None = None,
+    ticket: NonEmptyText | None = None,
+    comment: NonEmptyText | None = None,
+) -> ReactionCreateResult:
+    """Add an emoji reaction to a ticket (issue or pull request) or comment.
+
+    Pass exactly one of ticket or comment (a record key, AT-URI, or Tangled URL).
+    Omit repo only when ticket or comment is an AT-URI or Tangled URL.
+    """
+    if not reaction.strip():
+        raise ToolError("reaction must not be blank.")
+    if (ticket is None) == (comment is None):
+        raise ToolError("Pass exactly one of ticket or comment.")
+    subject = ticket if ticket is not None else comment
+    assert subject is not None
+    if not subject.strip():
+        raise ToolError("ticket or comment must not be blank.")
+    if repo is None and not _reaction_target_implies_repo(subject):
+        raise ToolError("Pass repo when ticket or comment is a bare record key.")
+    arguments = [
+        "reaction",
+        "create",
+        *optional_flags(repo=repo, on=ticket, on_comment=comment),
+        "--",
+        reaction,
+    ]
+    return await runner.run_json(arguments, ReactionCreateResult)
+
+
+@mcp.tool(annotations={**WRITE, "destructiveHint": True})
+async def delete_reaction(
+    reaction: Annotated[
+        str,
+        Field(
+            description=(
+                "Reaction record key or AT-URI when deleting directly, or emoji/name "
+                "when paired with ticket or comment"
+            ),
+            min_length=1,
+        ),
+    ],
+    repo: RepoTarget | None = None,
+    ticket: NonEmptyText | None = None,
+    comment: NonEmptyText | None = None,
+) -> ReactionDeleteResult:
+    """Remove an emoji reaction from a ticket or comment.
+
+    Pass a reaction record key or AT-URI directly, or pass an emoji/name together
+    with ticket or comment to remove the active account's matching reaction.
+    """
+    if not reaction.strip():
+        raise ToolError("reaction must not be blank.")
+    if ticket is not None and not ticket.strip():
+        raise ToolError("ticket must not be blank.")
+    if comment is not None and not comment.strip():
+        raise ToolError("comment must not be blank.")
+    if ticket is not None and comment is not None:
+        raise ToolError("Pass at most one of ticket or comment.")
+    implied = (
+        ticket if ticket is not None else (comment if comment is not None else reaction)
+    )
+    if repo is None and not _reaction_target_implies_repo(implied):
+        raise ToolError("Pass repo unless deleting by AT-URI or Tangled URL.")
+    arguments = [
+        "reaction",
+        "delete",
+        *optional_flags(repo=repo, on=ticket, on_comment=comment),
+        "--",
+        reaction,
+    ]
+    return await runner.run_json(arguments, ReactionDeleteResult)

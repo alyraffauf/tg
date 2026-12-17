@@ -29,6 +29,7 @@ type identityResolver interface {
 type appviewClient interface {
 	ListCommentsPage(context.Context, string, string) (*tangled.CommentPage, error)
 	ListComments(context.Context, string) ([]tangled.CommentView, error)
+	ListReactions(context.Context, string) ([]tangled.ReactionView, error)
 	GetTicket(context.Context, string) (*tangled.ListItem, error)
 	AwaitRecord(context.Context, string, string) error
 	ListPatches(context.Context, string) ([]tangled.Patch, error)

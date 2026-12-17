@@ -322,6 +322,21 @@ class TicketDeleteResult(TGOutput):
     warnings: list[str] = Field(default_factory=list)
 
 
+class ReactionCreateResult(TGOutput):
+    rkey: str = Field(description="Reaction record key")
+    uri: str = Field(description="ATProto reaction record URI")
+    cid: str = ""
+    subject: str = Field(description="AT-URI of the reacted ticket or comment")
+    reaction: str = Field(description="Canonical emoji reaction")
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ReactionDeleteResult(TGOutput):
+    rkey: str = Field(description="Deleted reaction record key")
+    uri: str = Field(description="Deleted reaction record URI")
+    warnings: list[str] = Field(default_factory=list)
+
+
 class UpdatedRecordResult(TGOutput):
     cid: str = ""
     uri: str = ""

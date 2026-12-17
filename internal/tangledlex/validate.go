@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -182,6 +183,11 @@ func validateString(schema map[string]any, value any) error {
 	for key, actual := range map[string]float64{"minLength": length, "maxLength": length, "minGraphemes": graphemes, "maxGraphemes": graphemes} {
 		if bound, ok := schema[key].(float64); ok && ((strings.HasPrefix(key, "min") && actual < bound) || (strings.HasPrefix(key, "max") && actual > bound)) {
 			return fmt.Errorf("does not satisfy %s %g", key, bound)
+		}
+	}
+	if enum, ok := schema["enum"].([]any); ok {
+		if !slices.Contains(enum, any(text)) {
+			return fmt.Errorf("value %q is not in allowed enum", text)
 		}
 	}
 	format, _ := schema["format"].(string)
