@@ -171,6 +171,24 @@ func (t *Tangled) GetRef(ctx context.Context, repo, ref string) (string, error) 
 	return out.OID, nil
 }
 
+func (t *Tangled) GetMergeBase(ctx context.Context, repos []string, base, head string) (string, error) {
+	var out struct {
+		Commit string `json:"commit"`
+	}
+	err := t.Client.Get(ctx, syntax.NSID("org.tangled.temp.git.getMergeBase"), map[string]any{
+		"repos": repos,
+		"base":  base,
+		"head":  head,
+	}, &out)
+	if err != nil {
+		return "", err
+	}
+	if out.Commit == "" {
+		return "", errors.New("merge base response has no commit")
+	}
+	return out.Commit, nil
+}
+
 func (t *Tangled) Merge(ctx context.Context, token string, input any) error {
 	client := *t.Client
 	client.Auth = serviceBearer(token)

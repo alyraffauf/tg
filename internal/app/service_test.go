@@ -552,8 +552,11 @@ func (k *testKnot) Procedure(_ context.Context, method string, input, out any) e
 type testAppview struct {
 	awaitErr         error
 	formatHook       func(string, string, string)
+	formatBody       []byte
+	formatBodySet    bool
 	formatErr        error
 	patches          []tangled.Patch
+	listPatchesHook  func(string) ([]tangled.Patch, error)
 	viewerToken      *tangled.ViewerToken
 	viewerTokenErr   error
 	pocket           map[string]json.RawMessage
@@ -565,6 +568,9 @@ type testAppview struct {
 	ref              string
 	refs             map[string]map[string]string
 	refErr           error
+	mergeBase        string
+	mergeBaseErr     error
+	mergeBaseHook    func([]string, string, string)
 	mergeErr         error
 	mergeHook        func(string, any)
 	ticket           *tangled.ListItem
@@ -818,7 +824,10 @@ func (g *testGit) MergeBase(context.Context, string, string, string) (string, er
 	return strings.Repeat("b", 40), nil
 }
 func (a testAppview) AwaitRecord(context.Context, string, string) error { return a.awaitErr }
-func (a testAppview) ListPatches(context.Context, string) ([]tangled.Patch, error) {
+func (a testAppview) ListPatches(_ context.Context, ticket string) ([]tangled.Patch, error) {
+	if a.listPatchesHook != nil {
+		return a.listPatchesHook(ticket)
+	}
 	if a.patches != nil {
 		return a.patches, nil
 	}
@@ -834,6 +843,9 @@ func (a testAppview) FormatPatch(_ context.Context, repo, base, head string) ([]
 	}
 	if a.formatErr != nil {
 		return nil, a.formatErr
+	}
+	if a.formatBodySet {
+		return a.formatBody, nil
 	}
 	return []byte("diff --git a/file b/file\n"), nil
 }
@@ -855,6 +867,19 @@ func (a testAppview) GetRef(_ context.Context, repo, ref string) (string, error)
 		return strings.Repeat("b", 40), nil
 	}
 	return strings.Repeat("a", 40), nil
+}
+
+func (a testAppview) GetMergeBase(_ context.Context, repos []string, base, head string) (string, error) {
+	if a.mergeBaseHook != nil {
+		a.mergeBaseHook(repos, base, head)
+	}
+	if a.mergeBaseErr != nil {
+		return "", a.mergeBaseErr
+	}
+	if a.mergeBase != "" {
+		return a.mergeBase, nil
+	}
+	return base, nil
 }
 
 func (a testAppview) Merge(_ context.Context, token string, input any) error {

@@ -165,3 +165,44 @@ func TestIssueLimitSkipsPullBeforeCounting(t *testing.T) {
 		t.Fatalf("unexpected listing: %+v", result)
 	}
 }
+
+func TestGetMergeBaseEncodesReposAndValidatesResponse(t *testing.T) {
+	t.Run("cross-repo merge base", func(t *testing.T) {
+		var gotRepos []string
+		var gotBase, gotHead string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/xrpc/org.tangled.temp.git.getMergeBase" {
+				t.Errorf("path=%s", r.URL.Path)
+			}
+			gotRepos = r.URL.Query()["repos"]
+			gotBase = r.URL.Query().Get("base")
+			gotHead = r.URL.Query().Get("head")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"commit":"0123456789abcdef0123456789abcdef01234567"}`)
+		}))
+		defer server.Close()
+		client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
+		commit, err := client.GetMergeBase(t.Context(), []string{"did:plc:fork", "did:plc:repo"}, "base-sha", "head-sha")
+		if err != nil {
+			t.Fatalf("GetMergeBase() error = %v", err)
+		}
+		if commit != "0123456789abcdef0123456789abcdef01234567" {
+			t.Fatalf("commit = %q", commit)
+		}
+		if len(gotRepos) != 2 || gotRepos[0] != "did:plc:fork" || gotRepos[1] != "did:plc:repo" || gotBase != "base-sha" || gotHead != "head-sha" {
+			t.Fatalf("query repos=%v base=%q head=%q", gotRepos, gotBase, gotHead)
+		}
+	})
+
+	t.Run("empty commit rejected", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{}`)
+		}))
+		defer server.Close()
+		client := Tangled{Client: &atclient.APIClient{Host: server.URL, Client: server.Client()}}
+		if _, err := client.GetMergeBase(t.Context(), []string{"did:plc:repo"}, "base", "head"); err == nil {
+			t.Fatal("expected error for empty commit")
+		}
+	})
+}

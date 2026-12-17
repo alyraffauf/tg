@@ -118,6 +118,10 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 		return true, renderUpdatedRecordMarkdown(writer, *v)
 	case app.UpdatedRecordResult:
 		return true, renderUpdatedRecordMarkdown(writer, v)
+	case *app.PRUpdateResult:
+		return true, renderPRUpdateMarkdown(writer, *v)
+	case app.PRUpdateResult:
+		return true, renderPRUpdateMarkdown(writer, v)
 	case *app.DeletedRecordResult:
 		return true, renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.Rkey)}})
 	case *app.TicketDeleteResult:
@@ -416,6 +420,20 @@ func renderPRCreateMarkdown(writer io.Writer, created *app.PRCreateResult) error
 
 func renderUpdatedRecordMarkdown(writer io.Writer, result app.UpdatedRecordResult) error {
 	fields := []detailField{{"Rkey", markdownCode(result.Rkey)}}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	if result.CID != "" {
+		fields = append(fields, detailField{"CID", markdownCode(result.CID)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderPRUpdateMarkdown(writer io.Writer, result app.PRUpdateResult) error {
+	fields := []detailField{
+		{"Rkey", markdownCode(result.Rkey)},
+		{"Version", strconv.Itoa(result.Version)},
+	}
 	if result.URI != "" {
 		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
 	}

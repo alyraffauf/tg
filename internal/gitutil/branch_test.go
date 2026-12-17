@@ -103,6 +103,28 @@ func TestDefaultPullBaseUsesOriginHead(t *testing.T) {
 	}
 }
 
+func TestResolveCommitHandlesRevisionsAndRejectsOptions(t *testing.T) {
+	repoDir := newPullBaseTestRepo(t)
+	rootCommit := gitOutputForTest(t, repoDir, "rev-parse", "HEAD")
+	commitTestFile(t, repoDir, "second.txt", "second\n", "second")
+	secondCommit := gitOutputForTest(t, repoDir, "rev-parse", "HEAD")
+
+	client := NewClient(nil, nil)
+	gotHead, err := client.ResolveCommit(t.Context(), repoDir, "HEAD")
+	if err != nil || gotHead != secondCommit {
+		t.Fatalf("ResolveCommit(HEAD) = (%q, %v), want %q", gotHead, err, secondCommit)
+	}
+	gotParent, err := client.ResolveCommit(t.Context(), repoDir, "HEAD~1")
+	if err != nil || gotParent != rootCommit {
+		t.Fatalf("ResolveCommit(HEAD~1) = (%q, %v), want %q", gotParent, err, rootCommit)
+	}
+	for _, bad := range []string{"", "   ", "--all", "-q"} {
+		if _, err := client.ResolveCommit(t.Context(), repoDir, bad); err == nil {
+			t.Fatalf("ResolveCommit(%q) succeeded, want error", bad)
+		}
+	}
+}
+
 func newPullBaseTestRepo(t *testing.T) string {
 	t.Helper()
 	tempDir := t.TempDir()

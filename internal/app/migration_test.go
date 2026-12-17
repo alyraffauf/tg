@@ -210,7 +210,7 @@ func TestCreateAndUpdatePullUsePublishedCommitRanges(t *testing.T) {
 	view.ticket = &ticketList(true).Items[0]
 	origin.records = map[string]*atproto.GetRecordOutput{tangled.IssueCollection + "/3m2zq4c6pmk2a": {URI: view.ticket.URI, CID: cidPointer(), Value: ticketRecord("PR", "", "main")}}
 	service.appview = view
-	if _, err := service.UpdatePullRound(context.Background(), UpdatePullRoundInput{Target: migrationTarget(), Rkey: "3m2zq4c6pmk2a"}); err != nil {
+	if _, err := service.UpdatePullRound(context.Background(), UpdatePullRoundInput{Target: migrationTarget(), Rkey: "3m2zq4c6pmk2a", SourceBranch: "feature"}); err != nil {
 		t.Fatal(err)
 	}
 }

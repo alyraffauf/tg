@@ -96,7 +96,7 @@ tg pr create --title 'Fix clone failure' --body-file body.md --json
 
 tg submits a published commit range. For forks, set `--repo` to the target and `--source-repo` to the fork. Fetch the target branch, then pass that remote-tracking branch as `--base`.
 
-To submit revised commits, run `tg pr update <key>`. It appends a patch round from the PR's recorded source branch. For forks, pass `--base` again.
+To submit revised commits, push first and run `tg pr update <key>`. By default it submits the published tip of the PR's recorded source branch against the merge base with the target branch (including for forks). Override revisions with `--head <rev>` and `--base <rev>` (full commit hashes or local Git revisions), change the branch with `--source-branch <branch>`, and add a client-side pre-submit snapshot check with `--after <version>` (0-based latest observed patch version).
 
 Issue edits, PR edits, and PR updates accept `--repo` or detect the repository from the checkout. For edits, use `--title` or `--body`.
 

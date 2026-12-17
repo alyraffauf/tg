@@ -310,6 +310,15 @@ type UpdatedRecordResult struct {
 	Rkey     string   `json:"rkey"`
 }
 
+// PRUpdateResult is returned by submitting a new patch round for a pull request.
+type PRUpdateResult struct {
+	CID      string   `json:"cid,omitempty"`
+	URI      string   `json:"uri,omitempty"`
+	Version  int      `json:"version"`
+	Warnings []string `json:"warnings,omitempty"`
+	Rkey     string   `json:"rkey"`
+}
+
 // StateResult is returned by issue/PR state changes.
 type StateResult struct {
 	CID      string   `json:"cid,omitempty"`
@@ -509,6 +518,8 @@ func (r *CreatedRecordResult) MutationWarnings() []string { return r.Warnings }
 func (r *TicketDeleteResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *UpdatedRecordResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *PRUpdateResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *StateResult) MutationWarnings() []string { return r.Warnings }
 

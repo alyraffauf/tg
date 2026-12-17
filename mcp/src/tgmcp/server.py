@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import Field
+from pydantic import Field, StrictInt
 
 from tgmcp.models import (
     ActorActivityResult,
@@ -36,6 +36,7 @@ from tgmcp.models import (
     PipelineTriggerResult,
     PRCheckoutResult,
     PRCreateResult,
+    PRUpdateResult,
     PullDiffResult,
     PullWatchResult,
     RecordHistoryResult,
@@ -96,6 +97,14 @@ type RecordKey = Annotated[
 ]
 type Account = Annotated[str, Field(description="Account handle or DID", min_length=1)]
 type ResultLimit = Annotated[int, Field(gt=0, le=2**63 - 1)]
+type PatchVersion = Annotated[
+    StrictInt,
+    Field(
+        description="0-based patch version index (0 is the initial patch)",
+        ge=0,
+        le=2**63 - 1,
+    ),
+]
 type SortOrder = Literal["asc", "desc"]
 type TicketSort = Literal["created", "relevance"]
 type RecordTitle = Annotated[
@@ -1061,26 +1070,52 @@ async def create_pull_request(
 async def update_pull_request(
     repo: RepoTarget,
     rkey: RecordKey,
-    working_directory: AbsolutePath,
+    working_directory: AbsolutePath | None = None,
     base: NonEmptyText | None = None,
     head: NonEmptyText | None = None,
     source_repo: RepoTarget | None = None,
-) -> UpdatedRecordResult:
+    source_branch: NonEmptyText | None = None,
+    after: PatchVersion | None = None,
+) -> PRUpdateResult:
     """Submit published commits as a new patch round for a PR.
 
-    Use the source checkout as working_directory.
-    Fetch the target remote first; base selects a branch, and tg uses its published tip.
-    Use edit_pull_request for title or body changes.
+    base and head accept full 40- or 64-character commit SHAs or local Git
+    revisions (local revisions require working_directory). Omit head to use
+    the published tip of source_branch (defaulting to the latest round's
+    source branch). Omit base to compute the merge base with the PR's target
+    branch. Set after to perform a client-side pre-submit snapshot check
+    against the expected 0-based latest patch version. Use edit_pull_request
+    for title or body changes.
     """
+    if working_directory is None:
+        for name, revision in (("base", base), ("head", head)):
+            if (
+                revision is not None
+                and re.fullmatch(
+                    r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", revision.strip()
+                )
+                is None
+            ):
+                raise ToolError(
+                    f"Provide an absolute working_directory containing a checkout to "
+                    f"resolve {name}, or pass a full 40- or 64-character commit SHA"
+                )
     arguments = [
         "pr",
         "update",
-        *optional_flags(repo=repo, base=base, head=head, source_repo=source_repo),
+        *optional_flags(
+            repo=repo,
+            base=base,
+            head=head,
+            source_repo=source_repo,
+            source_branch=source_branch,
+            after=after,
+        ),
         "--",
         rkey,
     ]
     return await runner.run_json(
-        arguments, UpdatedRecordResult, working_directory=working_directory
+        arguments, PRUpdateResult, working_directory=working_directory
     )
 
 

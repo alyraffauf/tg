@@ -329,6 +329,7 @@ async def test_string_uses_utf8_stdin(client: Client, fake_tg: FakeTG) -> None:
 async def test_git_tool_uses_cwd(
     client: Client, fake_tg: FakeTG, tmp_path: Path
 ) -> None:
+    fake_tg.configure(stdout='{"rkey":"key","uri":"at://example/p1","version":1}')
     await client.call_tool(
         "update_pull_request",
         {
@@ -348,6 +349,109 @@ async def test_git_tool_uses_cwd(
         "--",
         "key",
     ]
+
+
+async def test_update_pull_request_supports_after_source_branch_and_full_shas(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout='{"rkey":"key","uri":"at://example/p1","cid":"bafy","version":1}'
+    )
+    base_sha = "a" * 40
+    head_sha = "b" * 64
+    result = await client.call_tool(
+        "update_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "base": base_sha,
+            "head": head_sha,
+            "source_repo": "bob.example/fork",
+            "source_branch": "fix-crash",
+            "after": 0,
+        },
+    )
+    assert result.structured_content is not None
+    assert result.structured_content["version"] == 1
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "update",
+        "--repo=alice.example/repo",
+        f"--base={base_sha}",
+        f"--head={head_sha}",
+        "--source-repo=bob.example/fork",
+        "--source-branch=fix-crash",
+        "--after=0",
+        "--",
+        "key",
+    ]
+
+
+async def test_update_pull_request_without_working_directory_allows_published_tip(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(stdout='{"rkey":"key","uri":"at://example/p1","version":2}')
+    await client.call_tool(
+        "update_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "source_branch": "fix-crash",
+            "after": 1,
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "update",
+        "--repo=alice.example/repo",
+        "--source-branch=fix-crash",
+        "--after=1",
+        "--",
+        "key",
+    ]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"head": "HEAD"},
+        {"base": "HEAD~1"},
+    ],
+)
+async def test_update_pull_request_requires_working_directory_for_local_revisions(
+    client: Client, fake_tg: FakeTG, extra: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError, match="working_directory"):
+        await client.call_tool(
+            "update_pull_request",
+            {"repo": "alice.example/repo", "rkey": "key", **extra},
+        )
+    assert fake_tg.requests == []
+
+
+@pytest.mark.parametrize("bad_after", [-1, False, True, "0"])
+async def test_update_pull_request_rejects_invalid_after(
+    client: Client, fake_tg: FakeTG, bad_after: Any
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "update_pull_request",
+            {"repo": "alice.example/repo", "rkey": "key", "after": bad_after},
+        )
+    assert fake_tg.requests == []
+
+
+async def test_update_pull_request_requires_version_in_cli_output(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(stdout='{"rkey":"key","uri":"at://example/p1"}')
+    with pytest.raises(ToolError, match="did not match PRUpdateResult"):
+        await client.call_tool(
+            "update_pull_request",
+            {"repo": "alice.example/repo", "rkey": "key"},
+        )
 
 
 @pytest.mark.parametrize(

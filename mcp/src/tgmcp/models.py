@@ -254,10 +254,22 @@ class UpdatedRecordResult(TGOutput):
     cid: str = ""
     uri: str = ""
     warnings: list[str] = Field(default_factory=list)
-    """Record key returned after an edit or pull request update."""
+    """Record key returned after an edit."""
 
     rkey: str = Field(
         description="Updated record key. Use a view tool to read the result."
+    )
+
+
+class PRUpdateResult(TGOutput):
+    cid: str = ""
+    uri: str = ""
+    version: int
+    warnings: list[str] = Field(default_factory=list)
+    """Record key and 0-based patch version returned after updating a pull request."""
+
+    rkey: str = Field(
+        description="Updated pull request record key. Use view_pull_request to read the result."
     )
 
 
