@@ -27,6 +27,7 @@ type Service struct {
 	readVia              string
 	jetstreamURL         string
 	attestationDirectory string
+	skillDirectory       string
 	appviewHost          string
 	readAuthMode         tangled.ReadAuthMode
 	viewerMu             sync.Mutex

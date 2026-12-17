@@ -861,3 +861,17 @@ type StreamEvent struct {
 	Status     string          `json:"status,omitempty"`
 	Record     json.RawMessage `json:"record,omitempty"`
 }
+
+// SkillShowResult holds the bundled agent skill content for this version of tg.
+type SkillShowResult struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Content string `json:"content"`
+}
+
+// SkillPathResult holds the on-disk path of the materialized agent skill.
+type SkillPathResult struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Path    string `json:"path"`
+}

@@ -1284,6 +1284,12 @@ func renderInspectMarkdownValue(writer io.Writer, data any) (bool, error) {
 		return true, renderGitBranchesMarkdown(writer, v)
 	case *app.GitArchiveResult:
 		return true, renderGitArchiveMarkdown(writer, v)
+	case *app.SkillShowResult:
+		_, err := io.WriteString(writer, v.Content)
+		return true, err
+	case *app.SkillPathResult:
+		_, err := io.WriteString(writer, markdownCode(v.Path)+"\n")
+		return true, err
 	default:
 		return false, nil
 	}

@@ -73,7 +73,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 
 	stringsCmd := newStringCommand(service)
 	stringsCmd.AddCommand(newStringCreateCommand(service), newStringListCommand(service), newStringViewCommand(service), newStringDeleteCommand(service))
-	rootCmd.AddCommand(stringsCmd, newActorCommand(service), newKnotCommand(service), newIdentityCommand(service), newRecordCommand(service), newStreamCommand(service), newBrowseCommand(service), newCompletionCommand(service), newManCommand(service))
+	rootCmd.AddCommand(stringsCmd, newActorCommand(service), newKnotCommand(service), newIdentityCommand(service), newRecordCommand(service), newStreamCommand(service), newBrowseCommand(service), newSkillCommand(service), newCompletionCommand(service), newManCommand(service))
 	return rootCmd
 }
 
