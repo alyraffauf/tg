@@ -76,6 +76,29 @@ tg record list aly.gg org.tangled.repo.declaration --limit 25
 tg record history at://did:plc:g5uweck3xar3m745g43giuhr/org.tangled.track.ticket/114 --values
 ```
 
+## Generic appview XRPC calls (`tg api`)
+
+Call Bobbin XRPC GET queries and unauthenticated POST procedures directly with `tg api` (alias `tg xrpc`):
+
+```bash
+# Unparameterized GET
+tg api org.tangled.bobbin.getCoverage
+
+# GET with repeatable query fields (repeat a key for array parameters)
+tg api org.tangled.repo.listIssues -f subject=did:plc:g5uweck3xar3m745g43giuhr -f state=open -f limit=10
+tg api org.tangled.repo.getReposByRepoDids -f dids=did:plc:g5uweck3xar3m745g43giuhr -f dids=did:plc:j5hmlfdrwkvtxm7cjmu7j2is
+
+# Unauthenticated POST with JSON body fields (valid JSON values stay typed; other values become strings)
+tg api -X post org.tangled.query.enrichResponse \
+  -f xrpc=org.tangled.bobbin.getCoverage \
+  -f enrich='[]'
+
+# Wrap the response with HTTP status and content type metadata
+tg api org.tangled.bobbin.getCoverage --json
+```
+
+GET requests honor `--read-auth` and `--anonymous`. POST requests are sent without viewer or service auth, so authenticated procedures (such as viewer-scoped enrichment or Pocket writes) require a dedicated command or authenticated client.
+
 ## Live Jetstream streaming
 
 `tg stream` connects to Tangled's Jetstream firehose

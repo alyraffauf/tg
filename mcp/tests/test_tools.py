@@ -893,7 +893,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 70
+    assert len(tools) == 71
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -2418,6 +2418,117 @@ async def test_auth_status_and_list_accounts_pinned(
         "credential.https://tangled.org.useHttpPath",
     ]
     assert parsed.warnings == ['remote "origin" pushes over SSH']
+
+
+async def test_appview_xrpc_get_post_and_validation(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "nsid": "org.tangled.repo.getReposByRepoDids",
+                "method": "GET",
+                "status": 200,
+                "contentType": "application/json",
+                "data": {"repos": [{"name": "tg"}]},
+            }
+        )
+    )
+    get_res = await client.call_tool(
+        "appview_xrpc",
+        {
+            "nsid": "org.tangled.repo.getReposByRepoDids",
+            "fields": ["dids=did:plc:aaa", "dids=did:plc:bbb"],
+        },
+    )
+    assert get_res.structured_content is not None
+    assert get_res.structured_content["status"] == 200
+    assert get_res.structured_content["data"] == {"repos": [{"name": "tg"}]}
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "api",
+        "--method=get",
+        "--field=dids=did:plc:aaa",
+        "--field=dids=did:plc:bbb",
+        "--",
+        "org.tangled.repo.getReposByRepoDids",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "nsid": "org.tangled.query.enrichResponse",
+                "method": "POST",
+                "status": 200,
+                "contentType": "application/json",
+                "data": {"data": {}, "output": {"ready": True}},
+            }
+        )
+    )
+    post_res = await client.call_tool(
+        "appview_xrpc",
+        {
+            "nsid": "org.tangled.query.enrichResponse",
+            "method": "post",
+            "fields": [
+                "xrpc=org.tangled.bobbin.getCoverage",
+                'enrich=[{"type":"org.tangled.query.enrichResponse#count","source":"org.tangled.feed.star:subject"}]',
+            ],
+        },
+    )
+    assert post_res.structured_content is not None
+    assert post_res.structured_content["method"] == "POST"
+    assert post_res.structured_content["data"] == {
+        "data": {},
+        "output": {"ready": True},
+    }
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "api",
+        "--method=post",
+        "--field=xrpc=org.tangled.bobbin.getCoverage",
+        '--field=enrich=[{"type":"org.tangled.query.enrichResponse#count","source":"org.tangled.feed.star:subject"}]',
+        "--",
+        "org.tangled.query.enrichResponse",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "nsid": "org.tangled.temp.git.formatPatch",
+                "method": "GET",
+                "status": 200,
+                "contentType": "text/plain",
+                "encoding": "utf-8",
+                "body": "diff --git a/a b/a\n",
+            }
+        )
+    )
+    text_res = await client.call_tool(
+        "appview_xrpc",
+        {"nsid": "org.tangled.temp.git.formatPatch"},
+    )
+    assert text_res.structured_content is not None
+    assert text_res.structured_content["encoding"] == "utf-8"
+    assert text_res.structured_content["body"] == "diff --git a/a b/a\n"
+
+    with pytest.raises(ToolError):
+        await client.call_tool("appview_xrpc", {"nsid": "../_ready"})
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "appview_xrpc",
+            {"nsid": ".".join(["a" * 60] * 5 + ["b" * 20])},
+        )
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "appview_xrpc",
+            {"nsid": "org.tangled.bobbin.getCoverage", "method": "delete"},
+        )
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "appview_xrpc",
+            {"nsid": "org.tangled.bobbin.getCoverage", "fields": ["missing-equals"]},
+        )
 
 
 async def test_create_pull_request_fill(

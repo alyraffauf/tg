@@ -946,3 +946,15 @@ type SkillPathResult struct {
 	Version string `json:"version"`
 	Path    string `json:"path"`
 }
+
+// APIResult is returned by CallAPI for a generic appview XRPC request.
+type APIResult struct {
+	NSID        string          `json:"nsid"`
+	Method      string          `json:"method"`
+	Status      int             `json:"status"`
+	ContentType string          `json:"contentType,omitempty"`
+	Data        json.RawMessage `json:"data,omitempty"`
+	Encoding    string          `json:"encoding,omitempty"`
+	Body        string          `json:"body,omitempty"`
+	Raw         []byte          `json:"-"`
+}

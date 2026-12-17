@@ -134,8 +134,13 @@ func (a ViewerAuth) DoWithAuth(c *http.Client, req *http.Request, endpoint synta
 	}
 }
 
+func isProxyableAppviewNSID(endpoint syntax.NSID) bool {
+	nsid := string(endpoint)
+	return strings.HasPrefix(nsid, "org.tangled.") || strings.HasPrefix(nsid, "sh.tangled.")
+}
+
 func (a ViewerAuth) doProxied(c *http.Client, req *http.Request, endpoint syntax.NSID) (*http.Response, error) {
-	if string(endpoint) == miniDocNSID {
+	if string(endpoint) == miniDocNSID || !isProxyableAppviewNSID(endpoint) {
 		return c.Do(req) //nolint:gosec // appview host URL is configured by the caller
 	}
 	if string(endpoint) == archiveNSID || a.Proxy == nil {

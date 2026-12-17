@@ -147,9 +147,15 @@ tg record get at://did:plc:example/org.tangled.repo.manifest/self --json
 tg record list alice.example.com org.tangled.repo.declaration --limit 50 --json
 tg record history at://did:plc:example/org.tangled.track.ticket/1 --values --json
 
+tg api org.tangled.bobbin.getCoverage
+tg api org.tangled.repo.listIssues -f subject=did:plc:example -f state=open -f limit=10
+tg api -X post org.tangled.query.enrichResponse -f xrpc=org.tangled.bobbin.getCoverage -f enrich='[]'
+
 tg stream --repo alice.example.com/project --pr <key> --since 2026-12-01T00:00:00Z --limit 20 --json
 tg stream --repo alice.example.com/project --collection refs,ticket,comment --timeout 30s --no-reconnect --pretty
 ```
+
+`tg api` prints the raw JSON response by default (or a structured metadata envelope with `--json`). Repeatable `-f key=value` sends query parameters on GET and builds a JSON object on POST (parsing JSON literals like numbers, booleans, arrays, and objects, and encoding other values as strings). GET follows `--read-auth` / `--anonymous`; POST is unauthenticated (procedures requiring viewer or service auth need a dedicated command).
 
 `tg stream --collection` accepts shorthands (`refs`, `ticket`, `comment`, `reaction`, `artifact`, `patch`), full NSIDs, or `prefix.*` patterns (repeatable or comma-separated). `--timeout` exits with status 8 if the stream does not finish in time; `--no-reconnect` exits when the connection closes; `--pretty` prints indented JSON (and implies `--json`).
 

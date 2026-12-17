@@ -58,6 +58,7 @@ type appviewClient interface {
 	GetPocketRecord(context.Context, string, string, string) (*tangled.PocketRecord, error)
 	PutPocketRecord(context.Context, string, string, string, any) error
 	DeletePocketRecord(context.Context, string, string, string) error
+	DoXRPC(context.Context, tangled.XRPCRequest) (*tangled.XRPCResponse, error)
 }
 
 type pdsClient interface {
