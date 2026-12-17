@@ -34,6 +34,7 @@ func TestRenderTicketViewMarkdownIncludesRoundsChecksAndComments(t *testing.T) {
 			Rkey:      "c2",
 			Author:    app.Author{Handle: "bob.test"},
 			ReplyTo:   "at://did:plc:repo/org.tangled.feed.comment/c1",
+			Commit:    &app.CommentCommit{Repo: "did:plc:repo", OID: "abcdef1234567890abcdef1234567890abcdef12"},
 			Body:      "Looks good!",
 			CreatedAt: "2026-10-02T00:05:00Z",
 		}},
@@ -44,7 +45,7 @@ func TestRenderTicketViewMarkdownIncludesRoundsChecksAndComments(t *testing.T) {
 		t.Fatalf("renderTicketViewMarkdown() error = %v", err)
 	}
 	out := md.String()
-	for _, want := range []string{"## Rounds", "`2222222`", "## Checks", "`pipe1`", "## Comments", "### bob.test", "> Replying to `c1`", "Looks good!"} {
+	for _, want := range []string{"## Rounds", "`2222222`", "## Checks", "`pipe1`", "## Comments", "### bob.test", "> Replying to `c1`", "> Pinned to commit `abcdef1`", "Looks good!"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("markdown missing %q:\n%s", want, out)
 		}
@@ -52,7 +53,7 @@ func TestRenderTicketViewMarkdownIncludesRoundsChecksAndComments(t *testing.T) {
 
 	var commentsBuf bytes.Buffer
 	renderTicketComments(&commentsBuf, view.Comments)
-	for _, want := range []string{"Comments (1):", "bob.test", "reply to c1", "Looks good!"} {
+	for _, want := range []string{"Comments (1):", "bob.test", "reply to c1", "pinned to abcdef1", "Looks good!"} {
 		if !strings.Contains(commentsBuf.String(), want) {
 			t.Errorf("comments output missing %q:\n%s", want, commentsBuf.String())
 		}
@@ -65,6 +66,7 @@ func TestRenderTicketCommentsStripsTerminalControlChars(t *testing.T) {
 		Rkey:      "c1\x1b]0;title\x07",
 		Author:    app.Author{Handle: "evil\x1b[31m.test"},
 		ReplyTo:   "at://did:plc:repo/org.tangled.feed.comment/p1\x1b[2J",
+		Commit:    &app.CommentCommit{OID: "abc\x1b[31mdef"},
 		Body:      "hello \x1b[31mred\x1b[0m\n\tindented\x07",
 		CreatedAt: "2026-10-02T00:05:00Z",
 	}})

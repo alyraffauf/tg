@@ -85,6 +85,9 @@ tg pr list --state open --json
 tg pr view <key> --comments --checks --json
 tg pr checks <key> --json
 tg pr diff <key>
+tg pr comment <key> --body 'Check this commit.' --revision HEAD --json
+tg pr comment-pin <comment-key> --revision <sha-or-rev> --json
+tg pr comment-pin <comment-key> --unpin --json
 tg pr watch <key> --batch --timeout 20s --json
 ```
 

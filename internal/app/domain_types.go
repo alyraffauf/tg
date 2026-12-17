@@ -248,15 +248,23 @@ type StringViewResult struct {
 	CreatedAt   string `json:"createdAt"`
 }
 
+// CommentCommit describes the Git commit a pull request comment is pinned to.
+type CommentCommit struct {
+	Repo   string `json:"repo,omitempty"`
+	OID    string `json:"oid"`
+	Change string `json:"change,omitempty"`
+}
+
 // Comment is a single discussion comment on an issue or pull request.
 type Comment struct {
-	Rkey      string `json:"rkey"`
-	URI       string `json:"uri"`
-	CID       string `json:"cid,omitempty"`
-	Author    Author `json:"author"`
-	Body      string `json:"body"`
-	ReplyTo   string `json:"replyTo,omitempty"`
-	CreatedAt string `json:"createdAt"`
+	Rkey      string         `json:"rkey"`
+	URI       string         `json:"uri"`
+	CID       string         `json:"cid,omitempty"`
+	Author    Author         `json:"author"`
+	Body      string         `json:"body"`
+	ReplyTo   string         `json:"replyTo,omitempty"`
+	Commit    *CommentCommit `json:"commit,omitempty"`
+	CreatedAt string         `json:"createdAt"`
 }
 
 // PatchRound is one submitted patch revision of a pull request.

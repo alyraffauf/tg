@@ -637,6 +637,9 @@ func appendTicketCommentsMarkdown(out *strings.Builder, comments []app.Comment) 
 		if comment.ReplyTo != "" {
 			fmt.Fprintf(out, "> Replying to %s\n\n", markdownCode(shortRecordKey(comment.ReplyTo)))
 		}
+		if comment.Commit != nil && comment.Commit.OID != "" {
+			fmt.Fprintf(out, "> Pinned to commit %s\n\n", markdownCode(shortCommit(comment.Commit.OID)))
+		}
 		out.WriteString(comment.Body)
 		if !strings.HasSuffix(comment.Body, "\n") {
 			out.WriteByte('\n')

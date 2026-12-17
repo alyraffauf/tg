@@ -177,6 +177,12 @@ class SSHKeyListResult(TGOutput):
     warnings: list[RecordWarning] = Field(default_factory=list)
 
 
+class CommentCommit(TGOutput):
+    repo: str = ""
+    oid: str
+    change: str = ""
+
+
 class Comment(TGOutput):
     rkey: str
     uri: str
@@ -184,6 +190,7 @@ class Comment(TGOutput):
     author: Author
     body: str
     reply_to: str = ""
+    commit: CommentCommit | None = None
     created_at: str
 
 

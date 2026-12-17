@@ -16,9 +16,14 @@ import (
 type CommentOptions struct {
 	// ReplyTo identifies a parent comment on the same ticket by record key or AT-URI.
 	ReplyTo string
+	// Revision pins a pull request comment to a commit (a full 40- or 64-char hex
+	// SHA, or a local Git revision resolved in RepoDir).
+	Revision string
+	// RepoDir is the local checkout directory used to resolve non-OID Revision values.
+	RepoDir string
 }
 
-func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, item tangled.ListItem, body, replyTo string) (*CreatedRecordResult, error) {
+func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, item tangled.ListItem, body, replyTo, commitOID string) (*CreatedRecordResult, error) {
 	if strings.TrimSpace(body) == "" {
 		return nil, errors.New("comment body must not be empty")
 	}
@@ -26,7 +31,8 @@ func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, ite
 	if err != nil {
 		return nil, err
 	}
-	if extractDID(item.URI) != stringValue(repo.Value.RepoDid) {
+	repoDID := stringValue(repo.Value.RepoDid)
+	if extractDID(item.URI) != repoDID {
 		return nil, errors.New("comment subject belongs to a different repository")
 	}
 	record := map[string]any{
@@ -41,6 +47,9 @@ func (s *Service) createFeedComment(ctx context.Context, repo *tangled.Repo, ite
 			return nil, replyErr
 		}
 		record["replyTo"] = replyRef
+	}
+	if commitOID != "" {
+		record["embed"] = commitPinEmbed(repoDID, commitOID)
 	}
 	receipt, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.createRecord", map[string]any{"collection": tangled.FeedCommentCollection, "record": record})
 	if err != nil {

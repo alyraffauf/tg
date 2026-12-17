@@ -124,6 +124,13 @@ type TopicName = Annotated[
         pattern=r"^[^\x00]*\S[^\x00]*$",
     ),
 ]
+type CommitSHA = Annotated[
+    str,
+    Field(
+        description="Full 40- or 64-character hex commit SHA",
+        pattern=r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$",
+    ),
+]
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -495,12 +502,47 @@ async def comment_on_pull_request(
     rkey: RecordKey,
     body: CommentBody,
     reply_to: Annotated[str, Field(min_length=1)] | None = None,
+    commit: CommitSHA | None = None,
 ) -> CreatedRecordResult:
-    """Add a Markdown comment to a pull request. Pass reply_to with a comment rkey or AT-URI to reply."""
+    """Add a Markdown comment to a pull request.
+
+    Pass reply_to with a comment rkey or AT-URI to reply, or pass commit with a
+    full 40- or 64-character hex SHA to pin the comment to a commit.
+    """
     arguments = ["pr", "comment", "--repo", repo, f"--body={body}"]
     if reply_to is not None:
         arguments.append(f"--reply-to={reply_to}")
+    if commit is not None:
+        arguments.append(f"--revision={commit}")
     return await runner.run_json([*arguments, "--", rkey], CreatedRecordResult)
+
+
+@mcp.tool(annotations={**WRITE, "idempotentHint": True})
+async def pin_pull_request_comment(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    commit: CommitSHA | None = None,
+    unpin: bool = False,
+    expected_cid: str | None = None,
+) -> UpdatedRecordResult:
+    """Pin a pull request comment to a commit, move its pin, or remove its pin.
+
+    Provide either commit (a full 40- or 64-character hex SHA) or unpin=true,
+    not both. Pass the comment's record key (rkey), e.g. from view_pull_request
+    with comments=true.
+    """
+    if commit is not None and unpin:
+        raise ToolError("Provide either commit or unpin=true, not both")
+    if commit is None and not unpin:
+        raise ToolError("Provide commit or unpin=true")
+    arguments = ["pr", "comment-pin", "--repo", repo]
+    if expected_cid is not None:
+        arguments.append(f"--expected-cid={expected_cid}")
+    if unpin:
+        arguments.append("--unpin")
+    elif commit is not None:
+        arguments.append(f"--revision={commit}")
+    return await runner.run_json([*arguments, "--", rkey], UpdatedRecordResult)
 
 
 @mcp.tool(annotations=WRITE)
@@ -618,13 +660,6 @@ type PipelineTriggerKind = Literal[
     "org.tangled.event.pullRequest",
     "org.tangled.ci.trigger.manual",
     "org.tangled.ci.trigger.schedule",
-]
-type CommitSHA = Annotated[
-    str,
-    Field(
-        description="Full 40- or 64-character hex commit SHA",
-        pattern=r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$",
-    ),
 ]
 
 

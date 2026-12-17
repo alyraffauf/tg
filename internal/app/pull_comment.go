@@ -7,6 +7,14 @@ func (s *Service) CommentPull(ctx context.Context, t Target, rkey, body string, 
 	if len(opts) > 0 {
 		options = opts[0]
 	}
+	var commitOID string
+	if options.Revision != "" {
+		resolved, err := s.resolveCommitRevision(ctx, options.RepoDir, options.Revision)
+		if err != nil {
+			return nil, err
+		}
+		commitOID = resolved
+	}
 	repo, err := s.resolveRepo(ctx, t)
 	if err != nil {
 		return nil, err
@@ -15,5 +23,5 @@ func (s *Service) CommentPull(ctx context.Context, t Target, rkey, body string, 
 	if err != nil {
 		return nil, err
 	}
-	return s.createFeedComment(ctx, repo, *item, body, options.ReplyTo)
+	return s.createFeedComment(ctx, repo, *item, body, options.ReplyTo, commitOID)
 }

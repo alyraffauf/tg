@@ -672,7 +672,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 68
+    assert len(tools) == 69
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -1407,6 +1407,142 @@ async def test_ticket_search_comments_checks_and_replies(
         "--",
         "7",
     ]
+
+
+async def test_pr_comment_pin_tools(client: Client, fake_tg: FakeTG) -> None:
+    sha1 = "a" * 40
+    sha2 = "b" * 40
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "7",
+                "title": "Pinned PR",
+                "state": "open",
+                "author": {"did": "did:plc:alice", "handle": "alice.example"},
+                "createdAt": "2026-01-01T00:00:00Z",
+                "comments": [
+                    {
+                        "rkey": "c1",
+                        "uri": "at://did:plc:repo/org.tangled.feed.comment/c1",
+                        "author": {"did": "did:plc:bob", "handle": "bob.example"},
+                        "body": "Pinned note",
+                        "commit": {
+                            "repo": "did:plc:repo",
+                            "oid": sha1,
+                            "change": "qpvuntsmwlqt",
+                        },
+                        "createdAt": "2026-01-02T00:00:00Z",
+                    }
+                ],
+            }
+        )
+    )
+    viewed = await client.call_tool(
+        "view_pull_request",
+        {"repo": "alice.example/repo", "rkey": "7", "comments": True},
+    )
+    assert viewed.structured_content is not None
+    assert viewed.structured_content["comments"][0]["commit"] == {
+        "repo": "did:plc:repo",
+        "oid": sha1,
+        "change": "qpvuntsmwlqt",
+    }
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c2",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c2",
+            }
+        )
+    )
+    await client.call_tool(
+        "comment_on_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "7",
+            "body": "Pinned comment",
+            "commit": sha1,
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "comment",
+        "--repo",
+        "alice.example/repo",
+        "--body=Pinned comment",
+        f"--revision={sha1}",
+        "--",
+        "7",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c2",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c2",
+                "cid": "bafynew",
+            }
+        )
+    )
+    pinned = await client.call_tool(
+        "pin_pull_request_comment",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "c2",
+            "commit": sha2,
+            "expected_cid": "bafyold",
+        },
+    )
+    assert pinned.structured_content == {
+        "rkey": "c2",
+        "uri": "at://did:plc:repo/org.tangled.feed.comment/c2",
+        "cid": "bafynew",
+        "warnings": [],
+    }
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "pr",
+        "comment-pin",
+        "--repo",
+        "alice.example/repo",
+        "--expected-cid=bafyold",
+        f"--revision={sha2}",
+        "--",
+        "c2",
+    ]
+
+    await client.call_tool(
+        "pin_pull_request_comment",
+        {"repo": "alice.example/repo", "rkey": "c2", "unpin": True},
+    )
+    assert fake_tg.requests[3]["arguments"] == [
+        "--json",
+        "pr",
+        "comment-pin",
+        "--repo",
+        "alice.example/repo",
+        "--unpin",
+        "--",
+        "c2",
+    ]
+
+    with pytest.raises(ToolError, match="commit or unpin"):
+        await client.call_tool(
+            "pin_pull_request_comment",
+            {"repo": "alice.example/repo", "rkey": "c2"},
+        )
+    with pytest.raises(ToolError, match="not both"):
+        await client.call_tool(
+            "pin_pull_request_comment",
+            {
+                "repo": "alice.example/repo",
+                "rkey": "c2",
+                "commit": sha1,
+                "unpin": True,
+            },
+        )
 
 
 async def test_collaborators_permissions_bare_did_and_create_options(

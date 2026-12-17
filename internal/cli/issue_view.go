@@ -84,6 +84,9 @@ func renderTicketComments(writer io.Writer, comments []app.Comment) {
 		if comment.ReplyTo != "" {
 			header += " (reply to " + terminalCommentText(shortRecordKey(comment.ReplyTo)) + ")"
 		}
+		if comment.Commit != nil && comment.Commit.OID != "" {
+			header += " (pinned to " + terminalCommentText(shortCommit(comment.Commit.OID)) + ")"
+		}
 		if caps.interactive {
 			_ = writeStyledWithCaps(writer, caps, "\n"+theme.renderRule(width)+"\n"+theme.muted.Render(header)+"\n\n")
 		} else {
