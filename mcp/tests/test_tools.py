@@ -1787,6 +1787,42 @@ async def test_collaborators_permissions_bare_did_and_create_options(
         "demo",
     ]
 
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repoDid": "did:plc:meta",
+                "declared": True,
+                "handle": "alice.example",
+                "name": "meta",
+                "uri": "at://did:plc:meta/org.tangled.repo.manifest/self",
+                "knot": "knot1.tangled.sh",
+                "cloned": False,
+                "pushed": False,
+            }
+        )
+    )
+    await client.call_tool(
+        "create_repo",
+        {
+            "name": "meta",
+            "website": "https://example.com/meta",
+            "topics": ["go", "atproto", "a,b"],
+        },
+    )
+    assert fake_tg.requests[3]["arguments"] == [
+        "--json",
+        "repo",
+        "create",
+        "--description=",
+        "--website=https://example.com/meta",
+        "--remote=origin",
+        "--topic=go",
+        "--topic=atproto",
+        "--topic=a,b",
+        "--",
+        "meta",
+    ]
+
 
 async def test_actor_profile_activity_search_and_latest_commit(
     client: Client, fake_tg: FakeTG

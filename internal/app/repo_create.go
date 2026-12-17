@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
@@ -21,6 +24,8 @@ type provisionRepoInput struct {
 	KnotHost           string
 	Name               string
 	Description        string
+	Website            string
+	Topics             []string
 	DefaultBranch      string
 	Spindle            string
 	Private            bool
@@ -43,6 +48,8 @@ type CreateRepoInput struct {
 	SSHPort            int
 	Name               string
 	Description        string
+	Website            string
+	Topics             []string
 	DefaultBranch      string
 	Spindle            string
 	Private            bool
@@ -59,7 +66,7 @@ func (s *Service) CreateRepo(ctx context.Context, in CreateRepoInput) (*RepoCrea
 		return nil, err
 	}
 	provisioned, err := s.provisionRepo(ctx, provisionRepoInput{
-		KnotHost: in.KnotHost, Name: in.Name, Description: in.Description, DefaultBranch: in.DefaultBranch, Spindle: in.Spindle, ContributionPolicy: in.ContributionPolicy, Private: in.Private,
+		KnotHost: in.KnotHost, Name: in.Name, Description: in.Description, Website: in.Website, Topics: in.Topics, DefaultBranch: in.DefaultBranch, Spindle: in.Spindle, ContributionPolicy: in.ContributionPolicy, Private: in.Private,
 	})
 	if provisioned == nil {
 		return nil, err
@@ -99,7 +106,63 @@ func normalizeCreateRepoInput(in *CreateRepoInput) (bool, error) {
 	if err := normalizeCreateRepoEndpoints(in); err != nil {
 		return false, err
 	}
+	if err := normalizeCreateRepoMetadata(in); err != nil {
+		return false, err
+	}
 	return directKnot, nil
+}
+
+func normalizeCreateRepoMetadata(in *CreateRepoInput) error {
+	website, err := normalizeRepoWebsite(in.Website)
+	if err != nil {
+		return err
+	}
+	in.Website = website
+
+	if len(in.Topics) == 0 {
+		in.Topics = nil
+		return nil
+	}
+	topics, err := normalizeReplacementTopics(in.Topics)
+	if err != nil {
+		return err
+	}
+	in.Topics = topics
+	return nil
+}
+
+func normalizeRepoWebsite(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	if !utf8.ValidString(raw) {
+		return "", errors.New("website URI must be valid UTF-8")
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("invalid website URI %q: must not be blank", raw)
+	}
+	scheme, rest, hasColon := strings.Cut(trimmed, ":")
+	if !hasColon || scheme == "" {
+		return "", fmt.Errorf("invalid website URI %q: must include a scheme", raw)
+	}
+	normalized := strings.ToLower(scheme) + ":" + rest
+	if _, err := syntax.ParseURI(normalized); err != nil {
+		return "", fmt.Errorf("invalid website URI %q: %w", raw, err)
+	}
+	parsed, err := url.Parse(normalized)
+	if err != nil || parsed.Scheme == "" {
+		return "", fmt.Errorf("invalid website URI %q: must include a scheme", raw)
+	}
+	if (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() == "" {
+		return "", fmt.Errorf("invalid website URI %q: missing host", raw)
+	}
+	if port := parsed.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return "", fmt.Errorf("invalid website URI %q: invalid port %q", raw, port)
+		}
+	}
+	return normalized, nil
 }
 
 func normalizeCreateRepoEndpoints(in *CreateRepoInput) error {
@@ -186,6 +249,8 @@ func (s *Service) provisionRepo(ctx context.Context, in provisionRepoInput) (*pr
 	did, err := s.knot.New(host, token).CreateRepo(ctx, knot.CreateRepoInput{
 		Name:           in.Name,
 		Description:    in.Description,
+		Website:        in.Website,
+		Topics:         in.Topics,
 		DefaultBranch:  in.DefaultBranch,
 		Spindle:        in.Spindle,
 		Source:         in.Source,

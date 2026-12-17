@@ -972,6 +972,8 @@ async def clone_repo(repo: RepoTarget, destination: AbsolutePath) -> RepoCloneRe
 async def create_repo(
     name: RecordKey,
     description: str = "",
+    website: NonEmptyText | None = None,
+    topics: list[NonEmptyText] | None = None,
     knot: NonEmptyText | None = None,
     spindle: NonEmptyText | None = None,
     default_branch: NonEmptyText | None = None,
@@ -985,6 +987,8 @@ async def create_repo(
 ) -> RepoCreateResult:
     """Create a repository under the tg account.
 
+    website sets the repository website URI.
+    topics sets up to 50 repository topics (each up to 50 bytes).
     private creates a private repository on a Knot that supports private repositories.
     clone creates a checkout inside working_directory.
     push_path uploads an existing local repository.
@@ -999,6 +1003,7 @@ async def create_repo(
         "create",
         *optional_flags(
             description=description,
+            website=website,
             knot=knot,
             spindle=spindle,
             default_branch=default_branch,
@@ -1007,6 +1012,7 @@ async def create_repo(
             ssh_port=ssh_port,
             contribution_policy=contribution_policy,
         ),
+        *repeated_flags("topic", topics),
     ]
     if private:
         arguments.append("--private")

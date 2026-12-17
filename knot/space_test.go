@@ -43,6 +43,45 @@ func TestCreateRepoPrivateAndExternalSource(t *testing.T) {
 	if src["$type"] != "org.tangled.repo.defs#sourceExternal" || src["uri"] != "https://knot.a.example/did:plc:src" {
 		t.Fatalf("source = %#v", src)
 	}
+	if _, ok := gotBody["website"]; ok {
+		t.Fatalf("unexpected website in body: %#v", gotBody["website"])
+	}
+	if _, ok := gotBody["topics"]; ok {
+		t.Fatalf("unexpected topics in body: %#v", gotBody["topics"])
+	}
+}
+
+func TestCreateRepoWebsiteAndTopics(t *testing.T) {
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xrpc/org.tangled.repo.createRepo" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"did":"did:plc:metarepo"}`)
+	}))
+	defer server.Close()
+
+	client := NewWithClient("ignored", "token", server.Client())
+	client.Host = server.URL
+	did, err := client.CreateRepo(context.Background(), CreateRepoInput{
+		Name:    "Meta",
+		Website: "https://example.com/meta",
+		Topics:  []string{"go", "atproto"},
+	})
+	if err != nil || did != "did:plc:metarepo" {
+		t.Fatalf("CreateRepo() = %q, %v", did, err)
+	}
+	if gotBody["website"] != "https://example.com/meta" {
+		t.Fatalf("website = %#v", gotBody["website"])
+	}
+	topics, _ := gotBody["topics"].([]any)
+	if len(topics) != 2 || topics[0] != "go" || topics[1] != "atproto" {
+		t.Fatalf("topics = %#v", gotBody["topics"])
+	}
 }
 
 func TestSpaceLeaseListAndMintLink(t *testing.T) {

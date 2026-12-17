@@ -34,7 +34,7 @@ tg repo archive alice.example.com/project --ref main --format tar.gz --output /t
 
 Pass `--via knot` with a bare repository DID (`did:plc:...`) to read manifests, trees, commits, branches, archives, collaborators, issues, and PRs directly from the Knot without Bobbin (`repo blob` requires Bobbin).
 
-When creating a repository, configure CI or default branch at creation time with `--spindle <host|did>` and `--default-branch <name>`.
+When creating a repository, set metadata, CI, or the default branch at creation time with `--website <url>`, repeatable `--topic <topic>`, `--spindle <host|did>`, and `--default-branch <name>`.
 
 When editing a repository with `tg repo edit`, use `--topic` (repeatable) to replace all topics, `--no-topics` to remove all topics, or `--add-topic`/`--remove-topic` to update topics incrementally.
 
