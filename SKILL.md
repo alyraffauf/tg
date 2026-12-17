@@ -87,11 +87,14 @@ tg issue assign <key> me alice.example.com --json
 tg issue assign <key> --remove alice.example.com --json
 tg issue assign <key> --clear --json
 tg issue comment <key> --body 'Reproduced on Linux.' --reply-to <parent-key> --json
+tg comment view <comment-key-uri-or-url> --json
+tg comment edit <comment-key-uri-or-url> --body 'Updated note.' --attach shot.png --json
+tg comment delete <comment-key-uri-or-url> --json
 ```
 
 Labels accept exact names, definition keys, or definition AT-URIs across `create`, `edit`, `label`, and `list`.
 
-For multiline create or comment bodies, use `--body-file <path>`. Pass a real file path. `--body-file -` reads a file named `-`.
+For multiline create or comment bodies, use `--body-file <path>`. Pass a real file path. `--body-file -` reads a file named `-`. `tg comment edit` also supports `--revision <rev>` and `--unpin` for pull request comment commit pins.
 
 To permanently delete an issue (owner or collaborator only; prefer `tg issue close` unless permanent removal is intended), pass `--yes` and optionally `--expected-cid <cid>`:
 

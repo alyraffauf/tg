@@ -10,8 +10,8 @@ and automatic upload of local Markdown images.
 ## Explicit attachments (`--attach` / `-a`)
 
 Repeat `-a` / `--attach` on `issue create`, `issue edit`, `issue comment`,
-`pr create`, `pr edit`, or `pr comment` (including threaded replies with
-`--reply-to`) to attach local images or MP4 videos:
+`pr create`, `pr edit`, `pr comment` (including threaded replies with
+`--reply-to`), or `comment edit` to attach local images or MP4 videos:
 
 ```bash
 tg issue create "Mobile layout breaks" -b "Repro recording below:" -a screenshots/mobile.png -a repro.mp4
@@ -19,6 +19,7 @@ tg issue edit 3m2zq4c6pmk2a -a after-fix.png
 tg pr create --title "Fix mobile layout" -a before.png -a after.png
 tg pr edit 3m2zq4c6pmk2a -a demo.mp4
 tg issue comment 3m2zq4c6pmk2a --reply-to 3m2zq4c6pmk2b -a verified.mp4
+tg comment edit 3m2zq4c6pmk2c -a demo.mp4
 ```
 
 You can place attached files at an exact position in your Markdown body with
@@ -56,6 +57,7 @@ The desktop layout still works.
 tg issue create "Mobile layout breaks" --body-file report.md
 tg pr create --title "Fix mobile layout" --body-file report.md
 tg issue comment 3m2zq4c6pmk2a --body-file comment.md
+tg comment edit 3m2zq4c6pmk2c --body-file comment.md
 ```
 
 Relative image paths resolve from the Markdown file's directory when using
@@ -78,5 +80,5 @@ records:
 - MP4 videos (`video/mp4`): at most 5,000,000 bytes each.
 
 Repeated references or duplicate attachments pointing to the same file upload
-once. Source files are never modified, and if creation or commenting fails in
-the `$EDITOR` workflow, `tg` retains the draft and prints its path.
+once. Source files are never modified, and if creation, editing, or commenting
+fails in the `$EDITOR` workflow, `tg` retains the draft and prints its path.

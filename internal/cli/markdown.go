@@ -73,6 +73,8 @@ func renderViewMarkdownValue(writer io.Writer, data any) (bool, error) {
 	switch v := data.(type) {
 	case *app.ViewResult:
 		return true, renderTicketViewMarkdown(writer, v)
+	case *app.CommentViewResult:
+		return true, renderCommentViewMarkdown(writer, v)
 	case *app.StringViewResult:
 		return true, renderStringViewMarkdown(writer, v)
 	case *app.PullWatchResult:
@@ -124,6 +126,9 @@ func renderAuthMarkdownValue(writer io.Writer, data any) (bool, error) {
 
 //nolint:forbidigo // type-switched Markdown renderer for record mutation results
 func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
+	if handled, err := renderDeleteMarkdownValue(writer, data); handled {
+		return true, err
+	}
 	switch v := data.(type) {
 	case *app.CreatedRecordResult:
 		return true, renderCreatedRecordMarkdown(writer, v)
@@ -135,10 +140,6 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 		return true, renderPRUpdateMarkdown(writer, *v)
 	case app.PRUpdateResult:
 		return true, renderPRUpdateMarkdown(writer, v)
-	case *app.DeletedRecordResult:
-		return true, renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.Rkey)}})
-	case *app.TicketDeleteResult:
-		return true, renderTicketDeleteMarkdown(writer, v)
 	case *app.StateResult:
 		return true, renderStateResultMarkdown(writer, v)
 	case *app.AssignResult:
@@ -152,6 +153,20 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 		})
 	case *app.LabelMutationResult:
 		return true, renderLabelMutationMarkdown(writer, v)
+	default:
+		return false, nil
+	}
+}
+
+//nolint:forbidigo // type-switched Markdown renderer for delete mutation results
+func renderDeleteMarkdownValue(writer io.Writer, data any) (bool, error) {
+	switch v := data.(type) {
+	case *app.DeletedRecordResult:
+		return true, renderDeletedRecordMarkdown(writer, v.Rkey, "")
+	case *app.CommentDeleteResult:
+		return true, renderDeletedRecordMarkdown(writer, v.Rkey, v.URI)
+	case *app.TicketDeleteResult:
+		return true, renderDeletedRecordMarkdown(writer, v.Rkey, v.URI)
 	case *app.LabelDeleteResult:
 		return true, renderLabelDeleteMarkdown(writer, v)
 	default:
@@ -159,10 +174,10 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 	}
 }
 
-func renderTicketDeleteMarkdown(writer io.Writer, result *app.TicketDeleteResult) error {
-	fields := []detailField{{"Deleted", markdownCode(result.Rkey)}}
-	if result.URI != "" {
-		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+func renderDeletedRecordMarkdown(writer io.Writer, rkey, uri string) error {
+	fields := []detailField{{"Deleted", markdownCode(rkey)}}
+	if uri != "" {
+		fields = append(fields, detailField{"URI", markdownCode(uri)})
 	}
 	return renderMarkdownFields(writer, "", fields)
 }
@@ -721,6 +736,52 @@ func renderTicketViewMarkdown(writer io.Writer, view *app.ViewResult) error {
 		return err
 	}
 	appendTicketCommentsMarkdown(&out, view.Comments)
+	_, err := io.WriteString(writer, out.String())
+	return err
+}
+
+func renderCommentViewMarkdown(writer io.Writer, view *app.CommentViewResult) error {
+	var out strings.Builder
+	fmt.Fprintf(&out, "# Comment (%s)\n\n", markdownCode("#"+view.Rkey))
+	fields := []detailField{
+		{"Author", escapeMarkdownInline(view.Author.Handle)},
+		{"Created", escapeMarkdownInline(localTimestamp(view.CreatedAt))},
+	}
+	subjectLabel := "Subject"
+	switch view.SubjectKind {
+	case "issue":
+		subjectLabel = "Issue"
+	case "pull":
+		subjectLabel = "Pull Request"
+	}
+	switch {
+	case view.SubjectRkey != "" && view.SubjectTitle != "":
+		fields = append(fields, detailField{subjectLabel, markdownCode("#"+view.SubjectRkey) + " " + escapeMarkdownInline(view.SubjectTitle)})
+	case view.SubjectRkey != "":
+		fields = append(fields, detailField{subjectLabel, markdownCode("#" + view.SubjectRkey)})
+	case view.SubjectURI != "":
+		fields = append(fields, detailField{subjectLabel, markdownCode(view.SubjectURI)})
+	}
+	if view.ReplyTo != "" {
+		fields = append(fields, detailField{"Reply To", markdownCode(shortRecordKey(view.ReplyTo))})
+	}
+	if view.Commit != "" {
+		fields = append(fields, detailField{"Commit", markdownCode(shortCommit(view.Commit))})
+	}
+	if view.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(view.URI)})
+	}
+	if view.CID != "" {
+		fields = append(fields, detailField{"CID", markdownCode(view.CID)})
+	}
+	writeMarkdownBulletFields(&out, fields)
+	if view.Body != "" {
+		out.WriteByte('\n')
+		out.WriteString(view.Body)
+		if !strings.HasSuffix(view.Body, "\n") {
+			out.WriteByte('\n')
+		}
+	}
 	_, err := io.WriteString(writer, out.String())
 	return err
 }
