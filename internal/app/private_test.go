@@ -423,6 +423,77 @@ func TestPrivateSpindleReadMintsKnotRepoToken(t *testing.T) {
 	}
 }
 
+func TestPrivateRetryPipelineFailedMintsReadAndRetryTokens(t *testing.T) {
+	pds := &testPDS{}
+	knotClient := &testKnot{capabilities: []string{knot.CapabilitySocialWrites, knot.CapabilityPrivateRepos, knot.CapabilityRepoTokenMint}}
+	spindleClient := &testPipelineClient{
+		pipeline: &spindle.Pipeline{
+			ID:   "pipe-1",
+			Repo: "did:plc:repo",
+			Workflows: []spindle.Workflow{
+				{ID: "ci.yml", Status: "failed"},
+				{ID: "ok.yml", Status: "success"},
+			},
+		},
+		retryOutput: &spindle.RetryPipelineOutput{Pipeline: "pipe-2"},
+	}
+	repo := privateTestRepo()
+	repo.Value.Spindle = optionalString("spindle.example")
+	pocket := map[string]json.RawMessage{
+		tangled.DeclarationCollection + "/secret": json.RawMessage(`{"$type":"org.tangled.repo.declaration","repo":"did:plc:repo","createdAt":"2026-12-03T00:00:00Z"}`),
+	}
+	service := testService(pds, &testGit{}, knotClient)
+	service.appview = testAppview{repo: repo, pocket: pocket}
+	service.spindle = testSpindleFactory{client: spindleClient}
+
+	result, err := service.RetryPipeline(context.Background(), Target{Handle: "owner.test", Repo: "secret"}, "pipe-1", nil, PipelineRetryOptions{Failed: true})
+	if err != nil {
+		t.Fatalf("RetryPipeline(--failed) error = %v", err)
+	}
+	if result.Pipeline != "pipe-2" || !slices.Equal(result.Workflows, []string{"ci.yml"}) {
+		t.Fatalf("result = %+v", result)
+	}
+	var minted []string
+	for _, input := range knotClient.procedureInputs {
+		if lxm, ok := input["lxm"].(string); ok {
+			minted = append(minted, lxm)
+		}
+	}
+	wantMinted := []string{"org.tangled.ci.getPipeline", "org.tangled.ci.retryPipeline"}
+	if !slices.Equal(minted, wantMinted) {
+		t.Fatalf("minted tokens = %v, want %v", minted, wantMinted)
+	}
+}
+
+func TestPrivateRetryPipelineFailedRejectsUnverifiedClaimBeforeMintingTokens(t *testing.T) {
+	pds := &testPDS{}
+	knotClient := &testKnot{capabilities: []string{knot.CapabilitySocialWrites, knot.CapabilityPrivateRepos, knot.CapabilityRepoTokenMint}}
+	spindleClient := &testPipelineClient{
+		pipeline: &spindle.Pipeline{
+			ID:        "pipe-1",
+			Repo:      "did:plc:repo",
+			Workflows: []spindle.Workflow{{ID: "ci.yml", Status: "failed"}},
+		},
+		retryOutput: &spindle.RetryPipelineOutput{Pipeline: "pipe-2"},
+	}
+	repo := privateTestRepo()
+	repo.Value.Spindle = optionalString("spindle.example")
+	pocket := map[string]json.RawMessage{
+		tangled.DeclarationCollection + "/secret": json.RawMessage(`{"$type":"org.tangled.repo.declaration","repo":"did:plc:different","createdAt":"2026-12-03T00:00:00Z"}`),
+	}
+	service := testService(pds, &testGit{}, knotClient)
+	service.appview = testAppview{repo: repo, pocket: pocket}
+	service.spindle = testSpindleFactory{client: spindleClient}
+
+	_, err := service.RetryPipeline(context.Background(), Target{Handle: "owner.test", Repo: "secret"}, "pipe-1", nil, PipelineRetryOptions{Failed: true})
+	if err == nil || !strings.Contains(err.Error(), "does not point back to repository DID") {
+		t.Fatalf("RetryPipeline(--failed) error = %v, want declaration mismatch", err)
+	}
+	if len(knotClient.procedureMethods) != 0 || spindleClient.pipelineID != "" || spindleClient.retryCalls != 0 {
+		t.Fatalf("unverified private retry minted tokens=%v getPipeline=%q retryCalls=%d", knotClient.procedureMethods, spindleClient.pipelineID, spindleClient.retryCalls)
+	}
+}
+
 func TestGitCredentialResolvesPrivateRepoByPath(t *testing.T) {
 	pds := &testPDS{}
 	git := &testGit{detectErr: errors.New("not a git repository")}

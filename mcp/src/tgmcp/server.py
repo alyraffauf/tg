@@ -1595,20 +1595,26 @@ async def retry_pipeline(
     repo: RepoTarget,
     pipeline_id: NonEmptyText,
     workflows: list[NonEmptyText] | None = None,
+    failed: bool = False,
 ) -> PipelineRetryResult:
     """Rerun a pipeline's stored specification, optionally selecting workflows.
 
-    A blocked pipeline must be approved before it can be retried.
+    Set failed=true to rerun only workflows that failed, timed out, or were
+    cancelled. failed cannot be combined with workflows. A blocked pipeline
+    must be approved before it can be retried.
     """
+    if failed and workflows:
+        raise ToolError("failed cannot be combined with workflows")
+    arguments = [
+        "pipeline",
+        "retry",
+        *optional_flags(repo=repo),
+        *list_flag("workflow", workflows),
+    ]
+    if failed:
+        arguments.append("--failed")
     return await runner.run_json(
-        [
-            "pipeline",
-            "retry",
-            *optional_flags(repo=repo),
-            *list_flag("workflow", workflows),
-            "--",
-            pipeline_id,
-        ],
+        [*arguments, "--", pipeline_id],
         PipelineRetryResult,
     )
 

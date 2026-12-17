@@ -515,6 +515,7 @@ type testPipelineClient struct {
 	health         *spindle.Health
 	healthErr      error
 	cancelCalls    int
+	retryCalls     int
 	subscribeCalls int
 	declaredRepos  []string
 	declareErr     error
@@ -622,6 +623,7 @@ func (c *testPipelineClient) ApprovePipeline(_ context.Context, input spindle.Ap
 }
 
 func (c *testPipelineClient) RetryPipeline(_ context.Context, input spindle.RetryPipelineInput) (*spindle.RetryPipelineOutput, error) {
+	c.retryCalls++
 	c.retryInput = input
 	return c.retryOutput, c.err
 }
@@ -1246,4 +1248,143 @@ func TestPipelineLogsCheckStatusRefreshesFinalStateAndRespectsWorkflowFilter(t *
 			t.Fatalf("subscribe=%v result=%+v, want workflows=[Only Name] Succeeded=false", client.subscribeOpts[0].Workflows, result)
 		}
 	})
+}
+
+func TestSelectFailedWorkflows(t *testing.T) {
+	workflows := []spindle.Workflow{
+		{ID: "ci.yml", Name: "CI", Status: "failed"},
+		{ID: "lint.yml", Name: "", Status: "timeout"},
+		{ID: "deploy.yml", Name: "Deploy", Status: "cancelled"},
+		{ID: "ci.yml", Name: "CI duplicate", Status: "failed"},
+		{ID: "ok.yml", Name: "ok.yml", Status: "success"},
+		{ID: "run.yml", Name: "run.yml", Status: "running"},
+		{ID: "wait.yml", Name: "wait.yml", Status: "pending"},
+		{ID: "gate.yml", Name: "gate.yml", Status: "blocked"},
+	}
+	got, err := selectFailedWorkflows(workflows)
+	if err != nil {
+		t.Fatalf("selectFailedWorkflows() error = %v", err)
+	}
+	want := []string{"ci.yml", "lint.yml", "deploy.yml"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("selectFailedWorkflows() = %q, want %q", got, want)
+	}
+}
+
+func TestSelectFailedWorkflowsRejectsMissingID(t *testing.T) {
+	_, err := selectFailedWorkflows([]spindle.Workflow{
+		{ID: "ok.yml", Name: "ok.yml", Status: "success"},
+		{ID: "", Name: "ok.yml", Status: "failed"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "no ID") {
+		t.Fatalf("selectFailedWorkflows() error = %v, want missing ID error", err)
+	}
+}
+
+func TestRetryPipelineFailedSelectsFailedTimedOutAndCancelledWorkflows(t *testing.T) {
+	pds := &testPDS{}
+	client := &testPipelineClient{
+		pipeline: &spindle.Pipeline{
+			ID:   "old-pipeline",
+			Repo: "did:plc:repo",
+			Workflows: []spindle.Workflow{
+				{ID: "build.yml", Name: "Build", Status: "failed"},
+				{ID: "test.yml", Name: "Test", Status: "success"},
+				{ID: "lint.yml", Name: "Lint", Status: "timeout"},
+				{ID: "release.yml", Name: "Release", Status: "cancelled"},
+				{ID: "pending.yml", Name: "Pending", Status: "pending"},
+				{ID: "running.yml", Name: "Running", Status: "running"},
+				{ID: "blocked.yml", Name: "Blocked", Status: "blocked"},
+			},
+		},
+		retryOutput: &spindle.RetryPipelineOutput{Pipeline: "new-pipeline"},
+	}
+	service := testService(pds, &testGit{}, &testKnot{capabilities: []string{"knot-repo-token-mint"}})
+	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+		Knot: "knot.example", Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+	}}}
+	service.spindle = testSpindleFactory{client: client}
+
+	result, err := service.RetryPipeline(context.Background(), Target{Handle: "owner.test", Repo: "example"}, " old-pipeline ", nil, PipelineRetryOptions{Failed: true})
+	if err != nil {
+		t.Fatalf("RetryPipeline(--failed) error = %v", err)
+	}
+	wantWorkflows := []string{"build.yml", "lint.yml", "release.yml"}
+	if result.Pipeline != "new-pipeline" || result.OriginalPipeline != "old-pipeline" || !slices.Equal(result.Workflows, wantWorkflows) {
+		t.Fatalf("RetryPipeline(--failed) = %+v", result)
+	}
+	if client.pipelineID != "old-pipeline" {
+		t.Fatalf("GetPipeline() ID = %q, want old-pipeline", client.pipelineID)
+	}
+	if client.retryCalls != 1 || client.retryInput.Pipeline != "old-pipeline" || client.retryInput.Repo != "did:plc:repo" || !slices.Equal(client.retryInput.Workflows, wantWorkflows) {
+		t.Fatalf("retry input = %+v (calls=%d)", client.retryInput, client.retryCalls)
+	}
+}
+
+func TestRetryPipelineFailedRejectsNoMatchingWorkflowsBeforeAuth(t *testing.T) {
+	pds := &testPDS{}
+	client := &testPipelineClient{
+		pipeline: &spindle.Pipeline{
+			ID:   "clean-pipeline",
+			Repo: "did:plc:repo",
+			Workflows: []spindle.Workflow{
+				{ID: "build.yml", Status: "success"},
+				{ID: "deploy.yml", Status: "running"},
+				{ID: "gate.yml", Status: "blocked"},
+				{ID: "queue.yml", Status: "pending"},
+			},
+		},
+		retryOutput: &spindle.RetryPipelineOutput{Pipeline: "unexpected"},
+	}
+	service := testService(pds, &testGit{}, &testKnot{})
+	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+		Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+	}}}
+	service.spindle = testSpindleFactory{client: client}
+
+	_, err := service.RetryPipeline(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "clean-pipeline", nil, PipelineRetryOptions{Failed: true})
+	if err == nil || !strings.Contains(err.Error(), "no failed, timed out, or cancelled workflows") {
+		t.Fatalf("RetryPipeline(--failed) error = %v", err)
+	}
+	if pds.serviceAuthCalls != 0 || client.retryCalls != 0 {
+		t.Fatalf("unexpected auth=%d retry=%d", pds.serviceAuthCalls, client.retryCalls)
+	}
+}
+
+func TestRetryPipelineFailedRejectsForeignPipelineBeforeAuth(t *testing.T) {
+	pds := &testPDS{}
+	client := &testPipelineClient{
+		pipeline: &spindle.Pipeline{
+			ID:        "foreign-pipeline",
+			Repo:      "did:plc:other",
+			Workflows: []spindle.Workflow{{ID: "build.yml", Status: "failed"}},
+		},
+	}
+	service := testService(pds, &testGit{}, &testKnot{})
+	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+		Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+	}}}
+	service.spindle = testSpindleFactory{client: client}
+
+	_, err := service.RetryPipeline(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "foreign-pipeline", nil, PipelineRetryOptions{Failed: true})
+	if err == nil || !strings.Contains(err.Error(), "does not belong to repository") {
+		t.Fatalf("RetryPipeline(--failed) error = %v", err)
+	}
+	if pds.serviceAuthCalls != 0 || client.retryCalls != 0 {
+		t.Fatalf("unexpected auth=%d retry=%d", pds.serviceAuthCalls, client.retryCalls)
+	}
+}
+
+func TestRetryPipelineRejectsFailedCombinedWithWorkflows(t *testing.T) {
+	client := &testPipelineClient{}
+	service := testService(&testPDS{}, &testGit{}, &testKnot{})
+	service.spindle = testSpindleFactory{client: client}
+
+	_, err := service.RetryPipeline(context.Background(), Target{Handle: "owner.test", Repo: "example"}, "pipe-1", []string{"build.yml"}, PipelineRetryOptions{Failed: true})
+	if err == nil || !strings.Contains(err.Error(), "--failed cannot be combined with --workflow") {
+		t.Fatalf("RetryPipeline() error = %v", err)
+	}
+	if client.retryCalls != 0 {
+		t.Fatalf("unexpected retryCalls = %d", client.retryCalls)
+	}
 }

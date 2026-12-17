@@ -129,6 +129,7 @@ tg pipeline view <id> --json
 tg pipeline logs <id> --json
 tg pipeline logs <id> --exit-status
 tg pipeline trigger <revision> --ref main -w deploy.yml -i ENVIRONMENT=staging --json
+tg pipeline retry <id> --failed --json
 ```
 
 Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Use `tg pipeline status --json` for that pipeline. Both `tg pipeline status` and `tg pipeline logs` exit 0 by default; pass `--exit-status` (in either default-branch or `--commit` mode) to exit with status 1 when a pipeline or any selected workflow did not succeed.

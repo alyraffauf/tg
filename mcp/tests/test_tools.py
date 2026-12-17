@@ -1008,6 +1008,52 @@ async def test_pipeline_approval_and_retry_tools(
     ]
 
 
+async def test_retry_pipeline_failed_flag(client: Client, fake_tg: FakeTG) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "pipeline": "new-id",
+                "originalPipeline": "opaque-id",
+                "workflows": ["ci.yml", "lint.yml"],
+            }
+        )
+    )
+    result = await client.call_tool(
+        "retry_pipeline",
+        {"repo": "alice.example/repo", "pipeline_id": "opaque-id", "failed": True},
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pipeline",
+        "retry",
+        "--repo=alice.example/repo",
+        "--failed",
+        "--",
+        "opaque-id",
+    ]
+    assert result.structured_content == {
+        "pipeline": "new-id",
+        "originalPipeline": "opaque-id",
+        "workflows": ["ci.yml", "lint.yml"],
+    }
+
+
+async def test_retry_pipeline_rejects_failed_with_workflows(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    with pytest.raises(ToolError, match="failed cannot be combined with workflows"):
+        await client.call_tool(
+            "retry_pipeline",
+            {
+                "repo": "alice.example/repo",
+                "pipeline_id": "opaque-id",
+                "workflows": ["ci.yml"],
+                "failed": True,
+            },
+        )
+    assert fake_tg.requests == []
+
+
 async def test_trigger_pipeline_accepts_sha256_without_checkout(
     client: Client, fake_tg: FakeTG
 ) -> None:
