@@ -186,32 +186,6 @@ func newPREditCommand(service pullEditService) *cobra.Command {
 	return command
 }
 
-func newPRMergeCommand(service *app.Service) *cobra.Command {
-	var repository string
-
-	command := &cobra.Command{
-		Use:   "merge <record-key>",
-		Short: "Merge a pull request",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx := cmd.Context()
-			target, err := resolveTargetFlag(ctx, repository, service)
-			if err != nil {
-				return err
-			}
-			result, err := service.MergePull(ctx, target, args[0])
-			if err != nil {
-				return err
-			}
-			return output(cmd, result, func(result *app.MergePullResult) {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s merged\n", result.Rkey)
-			})
-		},
-	}
-	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
-	return command
-}
-
 func newPRStateCommand(service *app.Service, use, status string) *cobra.Command {
 	var repository, expectedCID string
 

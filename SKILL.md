@@ -103,6 +103,13 @@ To submit revised commits, push first and run `tg pr update <key>`. By default i
 
 Issue edits, PR edits, and PR updates accept `--repo` or detect the repository from the checkout. For edits, use `--title` or `--body`.
 
+Merge an open PR with a merge commit (default, previously rebase), `--squash`, or `--rebase`. Pass `--rebase` to preserve linear rebase merges. Merge and squash commits accept `-m`/`--message` (pass `-` to read from stdin) and `--author "Name <email>"`:
+
+```bash
+tg pr merge <key> --squash -m 'Add feature' --author 'Alice <alice@example.com>' --json
+tg pr merge <key> --rebase --json
+```
+
 ## Inspect CI and Spindles
 
 Filter pipelines, batch-check commits, inspect the configured Spindle, stream logs, or trigger manual runs:

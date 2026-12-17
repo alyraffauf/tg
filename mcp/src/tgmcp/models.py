@@ -292,6 +292,7 @@ class MergePullResult(TGOutput):
     """Merge result, including whether tg recorded the ATProto status."""
 
     rkey: str
+    style: str = ""
     merged: bool = Field(description="True when the code landed on the target branch")
     status_recorded: bool = Field(
         description="Whether tg recorded the PR status. Check merged to see whether the code landed."

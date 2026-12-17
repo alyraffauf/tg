@@ -242,8 +242,12 @@ func TestMergeReportsGitSuccessWhenTicketCompletionFails(t *testing.T) {
 		merged = true
 		body := input.(map[string]any)
 		style, ok := body["style"].(map[string]any)
-		if !ok || style["$type"] != "org.tangled.temp.git.mergeCommit#mergeStyleRebase" {
+		if !ok || style["$type"] != "org.tangled.temp.git.mergeCommit#mergeStyleMerge" {
 			t.Errorf("merge style=%+v", body)
+		}
+		commit, ok := style["commit"].(map[string]any)
+		if !ok || commit["message"] != "Merge pull request #3m2zq4c6pmk2a\n\nPR" {
+			t.Errorf("merge commit=%+v", body)
 		}
 		target, _ := body["target"].(map[string]string)
 		source, _ := body["source"].(map[string]string)
@@ -253,7 +257,7 @@ func TestMergeReportsGitSuccessWhenTicketCompletionFails(t *testing.T) {
 	}
 	service.appview = view
 	origin.procedureErr = &atclient.APIError{StatusCode: 409, Name: "InvalidSwap"}
-	result, err := service.MergePull(context.Background(), migrationTarget(), "3m2zq4c6pmk2a")
+	result, err := service.MergePull(context.Background(), MergePullInput{Target: migrationTarget(), Rkey: "3m2zq4c6pmk2a"})
 	if err != nil || !merged || !result.Merged || result.StatusRecorded || len(result.Warnings) != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -500,7 +504,7 @@ func TestMergeCompletesTicketWithCAS(t *testing.T) {
 	origin.records = map[string]*atproto.GetRecordOutput{tangled.IssueCollection + "/3m2zq4c6pmk2a": {URI: view.ticket.URI, CID: cidPointer(), Value: ticketRecord("PR", "", "main")}}
 	service.appview = view
 	origin.records = map[string]*atproto.GetRecordOutput{tangled.IssueCollection + "/3m2zq4c6pmk2a": {URI: "at://did:plc:repo/" + tangled.IssueCollection + "/3m2zq4c6pmk2a", CID: cidPointer(), Value: ticketRecord("PR", "", "main")}}
-	result, err := service.MergePull(context.Background(), migrationTarget(), "3m2zq4c6pmk2a")
+	result, err := service.MergePull(context.Background(), MergePullInput{Target: migrationTarget(), Rkey: "3m2zq4c6pmk2a"})
 	if err != nil || !result.Merged || !result.StatusRecorded {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -605,7 +609,7 @@ func TestForkPullReadsAndMergesFromSourceRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin.records = map[string]*atproto.GetRecordOutput{tangled.IssueCollection + "/3m2zq4c6pmk2a": {URI: "at://did:plc:repo/" + tangled.IssueCollection + "/3m2zq4c6pmk2a", CID: cidPointer(), Value: ticketRecord("PR", "", "main")}}
-	result, err := service.MergePull(context.Background(), migrationTarget(), "3m2zq4c6pmk2a")
+	result, err := service.MergePull(context.Background(), MergePullInput{Target: migrationTarget(), Rkey: "3m2zq4c6pmk2a"})
 	if err != nil || !result.Merged || !result.StatusRecorded {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -620,7 +624,7 @@ func TestMirrorLagPreservesErrorsAndDoesNotCompletePull(t *testing.T) {
 	view.formatErr, view.mergeErr = failure, failure
 	service.appview = view
 	_, diffErr := service.PullPatch(context.Background(), migrationTarget(), "3m2zq4c6pmk2a")
-	_, mergeErr := service.MergePull(context.Background(), migrationTarget(), "3m2zq4c6pmk2a")
+	_, mergeErr := service.MergePull(context.Background(), MergePullInput{Target: migrationTarget(), Rkey: "3m2zq4c6pmk2a"})
 	for _, err := range []error{diffErr, mergeErr} {
 		if !errors.Is(err, failure) || !strings.Contains(err.Error(), "mirror has not caught up") {
 			t.Fatalf("err=%v", err)

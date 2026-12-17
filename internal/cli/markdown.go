@@ -135,11 +135,15 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 	case *app.StateResult:
 		return true, renderStateResultMarkdown(writer, v)
 	case *app.MergePullResult:
-		return true, renderMarkdownFields(writer, "", []detailField{
-			{"Rkey", markdownCode(v.Rkey)},
-			{"Merged", strconv.FormatBool(v.Merged)},
-			{"Status Recorded", strconv.FormatBool(v.StatusRecorded)},
-		})
+		fields := []detailField{{"Rkey", markdownCode(v.Rkey)}}
+		if v.Style != "" {
+			fields = append(fields, detailField{"Style", escapeMarkdownInline(v.Style)})
+		}
+		fields = append(fields,
+			detailField{"Merged", strconv.FormatBool(v.Merged)},
+			detailField{"Status Recorded", strconv.FormatBool(v.StatusRecorded)},
+		)
+		return true, renderMarkdownFields(writer, "", fields)
 	case *app.SSHKeyAddResult:
 		return true, renderMarkdownFields(writer, "", []detailField{
 			{"Name", escapeMarkdownInline(v.Name)},

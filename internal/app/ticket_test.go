@@ -45,7 +45,7 @@ func TestTicketOperationsUseDirectLookupAndRejectUnexpectedRecords(t *testing.T)
 			return err
 		}},
 		{"merge pull", true, func(ctx context.Context, s *Service) error {
-			result, err := s.MergePull(ctx, migrationTarget(), key)
+			result, err := s.MergePull(ctx, MergePullInput{Target: migrationTarget(), Rkey: key})
 			if err == nil && !result.StatusRecorded {
 				return errors.New("merge did not complete the ticket")
 			}
@@ -146,7 +146,7 @@ func TestMergePullRequiresTicketVersionBeforeMerging(t *testing.T) {
 			view.ticket = &item
 			view.mergeHook = func(string, any) { t.Fatal("merged without a ticket version") }
 			service.appview = view
-			_, err := service.MergePull(context.Background(), migrationTarget(), extractRKey(item.URI))
+			_, err := service.MergePull(context.Background(), MergePullInput{Target: migrationTarget(), Rkey: extractRKey(item.URI)})
 			if err == nil || !strings.Contains(err.Error(), "valid CID") || len(origin.procedureMethods) != 0 {
 				t.Fatalf("err=%v writes=%v", err, origin.procedureMethods)
 			}
@@ -204,7 +204,7 @@ func TestMergeRejectsStaleOrClosedAuthoritativeTicket(t *testing.T) {
 			if state == "open" {
 				item.CID = "bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"
 			}
-			if _, err := service.MergePull(context.Background(), migrationTarget(), extractRKey(item.URI)); err == nil {
+			if _, err := service.MergePull(context.Background(), MergePullInput{Target: migrationTarget(), Rkey: extractRKey(item.URI)}); err == nil {
 				t.Fatal("accepted stale or closed ticket")
 			}
 			if len(origin.procedureMethods) != 0 {

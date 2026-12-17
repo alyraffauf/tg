@@ -626,6 +626,7 @@ async def test_partial_merge_is_success_with_warning(
 ) -> None:
     payload = {
         "rkey": "key",
+        "style": "merge",
         "merged": True,
         "statusRecorded": False,
         "warnings": ["status write failed"],
@@ -636,6 +637,160 @@ async def test_partial_merge_is_success_with_warning(
     )
     assert result.structured_content == payload
     assert len(fake_tg.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "arguments, expected_args, expected_stdin",
+    [
+        (
+            {"repo": "alice.example/repo", "rkey": "key", "style": "merge"},
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--merge",
+                "--",
+                "key",
+            ],
+            "",
+        ),
+        (
+            {
+                "repo": "alice.example/repo",
+                "rkey": "key",
+                "style": "squash",
+                "message": "Squash title\n\nDetails",
+                "author": "Alice <alice@example.com>",
+            },
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--squash",
+                "--message=-",
+                "--author=Alice <alice@example.com>",
+                "--",
+                "key",
+            ],
+            "Squash title\n\nDetails",
+        ),
+        (
+            {"repo": "alice.example/repo", "rkey": "key", "style": "rebase"},
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--rebase",
+                "--",
+                "key",
+            ],
+            "",
+        ),
+        (
+            {
+                "repo": "alice.example/repo",
+                "rkey": "key",
+                "style": "squash",
+                "message": "-",
+            },
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--squash",
+                "--message=-",
+                "--",
+                "key",
+            ],
+            "-",
+        ),
+        (
+            {
+                "repo": "alice.example/repo",
+                "rkey": "key",
+                "style": "merge",
+                "message": "x" * 70_000,
+            },
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--merge",
+                "--message=-",
+                "--",
+                "key",
+            ],
+            "x" * 70_000,
+        ),
+    ],
+)
+async def test_merge_pull_request_styles_and_options(
+    client: Client,
+    fake_tg: FakeTG,
+    arguments: dict[str, Any],
+    expected_args: list[str],
+    expected_stdin: str,
+) -> None:
+    payload = {
+        "rkey": "key",
+        "style": arguments.get("style", "merge"),
+        "merged": True,
+        "statusRecorded": True,
+        "warnings": [],
+    }
+    fake_tg.configure(stdout=json.dumps(payload))
+    result = await client.call_tool("merge_pull_request", arguments)
+    assert result.structured_content == payload
+    assert fake_tg.requests[0]["arguments"] == expected_args
+    assert fake_tg.requests[0]["stdin"] == expected_stdin
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"repo": "alice.example/repo", "rkey": "key", "style": "fast-forward"},
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "style": "rebase",
+            "message": "Custom",
+        },
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "style": "rebase",
+            "author": "Alice <alice@example.com>",
+        },
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "style": "squash",
+            "author": "not-an-author",
+        },
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "style": "merge",
+            "message": "bad\x00msg",
+        },
+    ],
+)
+async def test_merge_pull_request_invalid_options_do_not_launch_tg(
+    client: Client, fake_tg: FakeTG, arguments: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool("merge_pull_request", arguments)
+    assert not fake_tg.requests
 
 
 async def test_write_failure_is_not_retried(client: Client, fake_tg: FakeTG) -> None:

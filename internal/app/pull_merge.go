@@ -5,14 +5,146 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
 	"github.com/alyraffauf/tg/tangled"
 )
 
-func (s *Service) MergePull(ctx context.Context, t Target, rkey string) (*MergePullResult, error) {
-	repo, err := s.resolveVerifiedRepo(ctx, t)
+// MaxMergeCommitMessageBytes matches the org.tangled.temp.git.mergeCommit
+// lexicon maxLength for commitContent.message.
+const MaxMergeCommitMessageBytes = 1_000_000
+
+// MergeStyle selects how Tangled integrates a pull request onto its target branch.
+type MergeStyle string
+
+const (
+	MergeStyleMerge  MergeStyle = "merge"
+	MergeStyleSquash MergeStyle = "squash"
+	MergeStyleRebase MergeStyle = "rebase"
+)
+
+// MergeAuthor overrides the author signature of a merge or squash commit.
+type MergeAuthor struct {
+	Name  string
+	Email string
+	When  time.Time
+}
+
+// MergePullInput configures a pull request merge operation.
+type MergePullInput struct {
+	Target  Target
+	Rkey    string
+	Style   MergeStyle
+	Message string
+	Author  *MergeAuthor
+}
+
+type normalizedMergeInput struct {
+	style   MergeStyle
+	message string
+	author  *MergeAuthor
+}
+
+// ParseMergeAuthor parses a Git-style "Name <email>" author string.
+func ParseMergeAuthor(raw string) (*MergeAuthor, error) {
+	if strings.ContainsAny(raw, "\r\n\x00") {
+		return nil, errors.New(`author must use "Name <email>" format`)
+	}
+	trimmed := strings.TrimSpace(raw)
+	name, rest, ok := strings.Cut(trimmed, "<")
+	if !ok {
+		return nil, errors.New(`author must use "Name <email>" format`)
+	}
+	email, ok := strings.CutSuffix(rest, ">")
+	if !ok {
+		return nil, errors.New(`author must use "Name <email>" format`)
+	}
+	return validateMergeAuthor(MergeAuthor{
+		Name:  name,
+		Email: email,
+	})
+}
+
+func validateMergeAuthor(author MergeAuthor) (*MergeAuthor, error) {
+	if invalidGitSignatureField(author.Name) || invalidGitSignatureField(author.Email) {
+		return nil, errors.New(`author must use "Name <email>" format`)
+	}
+	name := strings.TrimSpace(author.Name)
+	email := strings.TrimSpace(author.Email)
+	if name == "" || email == "" {
+		return nil, errors.New(`author must use "Name <email>" format`)
+	}
+	return &MergeAuthor{
+		Name:  name,
+		Email: email,
+		When:  author.When,
+	}, nil
+}
+
+func invalidGitSignatureField(value string) bool {
+	return strings.ContainsAny(value, "<>\r\n\x00")
+}
+
+func normalizeMergePullInput(input MergePullInput, now func() time.Time) (normalizedMergeInput, error) {
+	style := MergeStyle(strings.ToLower(strings.TrimSpace(string(input.Style))))
+	if style == "" {
+		style = MergeStyleMerge
+	}
+	switch style {
+	case MergeStyleMerge, MergeStyleSquash, MergeStyleRebase:
+	default:
+		return normalizedMergeInput{}, fmt.Errorf("unsupported merge style %q: must be merge, squash, or rebase", input.Style)
+	}
+	if style == MergeStyleRebase {
+		if input.Message != "" {
+			return normalizedMergeInput{}, errors.New("custom commit message is not supported with rebase merges")
+		}
+		if input.Author != nil {
+			return normalizedMergeInput{}, errors.New("custom commit author is not supported with rebase merges")
+		}
+		return normalizedMergeInput{style: style}, nil
+	}
+	if strings.ContainsRune(input.Message, 0) {
+		return normalizedMergeInput{}, errors.New("commit message must not contain NUL bytes")
+	}
+	if len(input.Message) > MaxMergeCommitMessageBytes {
+		return normalizedMergeInput{}, fmt.Errorf("commit message exceeds %d bytes", MaxMergeCommitMessageBytes)
+	}
+	var author *MergeAuthor
+	if input.Author != nil {
+		var err error
+		author, err = validateMergeAuthor(*input.Author)
+		if err != nil {
+			return normalizedMergeInput{}, err
+		}
+		if author.When.IsZero() {
+			author.When = now().UTC()
+		}
+	}
+	return normalizedMergeInput{
+		style:   style,
+		message: input.Message,
+		author:  author,
+	}, nil
+}
+
+func defaultMergeMessage(rkey, title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return "Merge pull request #" + rkey
+	}
+	return fmt.Sprintf("Merge pull request #%s\n\n%s", rkey, title)
+}
+
+func (s *Service) MergePull(ctx context.Context, input MergePullInput) (*MergePullResult, error) {
+	normalized, err := normalizeMergePullInput(input, s.watchTime)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := s.resolveVerifiedRepo(ctx, input.Target)
 	if err != nil {
 		return nil, err
 	}
@@ -21,7 +153,7 @@ func (s *Service) MergePull(ctx context.Context, t Target, rkey string) (*MergeP
 		return nil, err
 	}
 	did := stringValue(repo.Value.RepoDid)
-	item, ticket, err := s.confirmMergeablePull(ctx, repo, did, rkey)
+	item, ticket, err := s.confirmMergeablePull(ctx, repo, did, input.Rkey)
 	if err != nil {
 		return nil, err
 	}
@@ -46,16 +178,21 @@ func (s *Service) MergePull(ctx context.Context, t Target, rkey string) (*MergeP
 	if err != nil {
 		return nil, err
 	}
-	if err = s.appview.Merge(ctx, token, mergeCommitInput(did, ticket.TargetBranch, targetHead, source, head)); err != nil {
+	message := normalized.message
+	if normalized.style != MergeStyleRebase && strings.TrimSpace(message) == "" {
+		message = defaultMergeMessage(input.Rkey, ticket.Title.Text)
+	}
+	payload := mergeCommitInput(did, ticket.TargetBranch, targetHead, source, head, normalized.style, message, normalized.author)
+	if err = s.appview.Merge(ctx, token, payload); err != nil {
 		return nil, fmt.Errorf("merge request failed; inspect the target branch before retrying: %w", explainMirrorError(err))
 	}
-	result := &MergePullResult{Rkey: rkey, Merged: true}
-	result.StatusRecorded, result.Warnings = s.completeMergedPull(ctx, t, rkey, item, patch)
+	result := &MergePullResult{Rkey: input.Rkey, Style: string(normalized.style), Merged: true}
+	result.StatusRecorded, result.Warnings = s.completeMergedPull(ctx, input.Target, input.Rkey, item, patch)
 	return result, nil
 }
 
 func (s *Service) confirmMergeablePull(ctx context.Context, repo *tangled.Repo, did, rkey string) (*tangled.ListItem, tangled.Ticket, error) {
-	item, ticket, err := s.readTicket(ctx, repo, rkey, true)
+	item, _, err := s.readTicket(ctx, repo, rkey, true)
 	if err != nil {
 		return nil, tangled.Ticket{}, err
 	}
@@ -87,7 +224,7 @@ func (s *Service) confirmMergeablePull(ctx context.Context, repo *tangled.Repo, 
 	if authoritative.State != "open" {
 		return nil, tangled.Ticket{}, errors.New("only an open pull request can be merged")
 	}
-	return item, ticket, nil
+	return item, authoritative, nil
 }
 
 func (s *Service) latestPullPatch(ctx context.Context, itemURI string) (tangled.Patch, error) {
@@ -101,8 +238,25 @@ func (s *Service) latestPullPatch(ctx context.Context, itemURI string) (tangled.
 	return patches[len(patches)-1], nil
 }
 
-func mergeCommitInput(did, targetBranch, targetHead, source, head string) map[string]any {
+func mergeCommitInput(did, targetBranch, targetHead, source, head string, style MergeStyle, message string, author *MergeAuthor) map[string]any {
 	const method = "org.tangled.temp.git.mergeCommit"
+	var styleValue map[string]any
+	switch style {
+	case MergeStyleRebase:
+		styleValue = map[string]any{
+			"$type": method + "#mergeStyleRebase",
+		}
+	case MergeStyleSquash:
+		styleValue = map[string]any{
+			"$type":  method + "#mergeStyleSquash",
+			"commit": mergeCommitContent(message, author),
+		}
+	case MergeStyleMerge:
+		styleValue = map[string]any{
+			"$type":  method + "#mergeStyleMerge",
+			"commit": mergeCommitContent(message, author),
+		}
+	}
 	return map[string]any{
 		"target": map[string]string{
 			"$type":  method + "#target",
@@ -115,10 +269,22 @@ func mergeCommitInput(did, targetBranch, targetHead, source, head string) map[st
 			"repo":   source,
 			"commit": head,
 		},
-		"style": map[string]any{
-			"$type": method + "#mergeStyleRebase",
-		},
+		"style": styleValue,
 	}
+}
+
+func mergeCommitContent(message string, author *MergeAuthor) map[string]any {
+	commit := map[string]any{
+		"message": message,
+	}
+	if author != nil {
+		commit["author"] = map[string]string{
+			"name":  author.Name,
+			"email": author.Email,
+			"when":  author.When.UTC().Format(time.RFC3339),
+		}
+	}
+	return commit
 }
 
 func (s *Service) completeMergedPull(ctx context.Context, t Target, rkey string, item *tangled.ListItem, patch tangled.Patch) (bool, []string) {

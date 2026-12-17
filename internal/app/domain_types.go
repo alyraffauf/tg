@@ -355,6 +355,7 @@ type StateResult struct {
 // failure is returned as a warning.
 type MergePullResult struct {
 	Rkey           string   `json:"rkey"`
+	Style          string   `json:"style,omitempty"`
 	Merged         bool     `json:"merged"`
 	StatusRecorded bool     `json:"statusRecorded"`
 	Warnings       []string `json:"warnings,omitempty"`

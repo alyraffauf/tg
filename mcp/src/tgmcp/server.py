@@ -608,15 +608,71 @@ async def mark_pull_request_merged(
     )
 
 
+type MergeStyle = Literal["merge", "squash", "rebase"]
+
+
+def _validate_merge_author(raw: str) -> str:
+    if any(ch in {"\r", "\n", "\x00"} for ch in raw):
+        raise ToolError('author must use "Name <email>" format')
+    trimmed = raw.strip()
+    name, sep, rest = trimmed.partition("<")
+    if not sep or not rest.endswith(">"):
+        raise ToolError('author must use "Name <email>" format')
+    name = name.strip()
+    email = rest[:-1].strip()
+    if not name or not email or any(ch in {"<", ">"} for ch in name + email):
+        raise ToolError('author must use "Name <email>" format')
+    return f"{name} <{email}>"
+
+
 @mcp.tool(annotations={**WRITE, "destructiveHint": True})
-async def merge_pull_request(repo: RepoTarget, rkey: RecordKey) -> MergePullResult:
+async def merge_pull_request(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    style: MergeStyle | None = None,
+    message: Annotated[
+        str,
+        Field(
+            description="Custom commit message for merge or squash commits (not supported with rebase)"
+        ),
+    ]
+    | None = None,
+    author: Annotated[
+        str,
+        Field(
+            min_length=1,
+            description='Custom commit author in "Name <email>" format for merge or squash commits (not supported with rebase)',
+        ),
+    ]
+    | None = None,
+) -> MergePullResult:
     """Merge a pull request into its target branch.
+
+    style defaults to "merge" (merge commit, previously rebase); pass "squash"
+    or "rebase" to choose another strategy. message and author are only
+    supported for "merge" and "squash" (not "rebase").
 
     merged=true means the code landed, even if statusRecorded=false.
     Check warnings for a status error. Check the branch after a timeout.
     """
+    if style == "rebase" and (message is not None or author is not None):
+        raise ToolError("message and author are not supported with style='rebase'")
+    arguments = ["pr", "merge", "--repo", repo]
+    if style is not None:
+        arguments.append(f"--{style}")
+    input_data: bytes | None = None
+    if message is not None:
+        if "\x00" in message:
+            raise ToolError("commit message must not contain NUL bytes")
+        encoded = message.encode("utf-8")
+        if len(encoded) > 1_000_000:
+            raise ToolError("commit message exceeds 1000000 bytes")
+        arguments.append("--message=-")
+        input_data = encoded
+    if author is not None:
+        arguments.append(f"--author={_validate_merge_author(author)}")
     return await runner.run_json(
-        ["pr", "merge", "--repo", repo, "--", rkey], MergePullResult
+        [*arguments, "--", rkey], MergePullResult, input_data=input_data
     )
 
 

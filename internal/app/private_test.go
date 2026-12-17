@@ -674,7 +674,7 @@ func TestWriteTokenAudienceFollowsRepoWriteTokensCapability(t *testing.T) {
 					Value: ticketRecord("PR", "", "main"),
 				},
 			}
-			if _, err := service.MergePull(context.Background(), migrationTarget(), "3m2zq4c6pmk2a"); err != nil {
+			if _, err := service.MergePull(context.Background(), MergePullInput{Target: migrationTarget(), Rkey: "3m2zq4c6pmk2a"}); err != nil {
 				t.Fatalf("MergePull() error = %v", err)
 			}
 			var pushAud string
