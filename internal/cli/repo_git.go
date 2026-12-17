@@ -59,9 +59,11 @@ func newRepoBlobCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			jsonOut, _ := cmd.Flags().GetBool("json")
-			mdOut, _ := cmd.Flags().GetBool("markdown")
-			if !jsonOut && !mdOut {
+			mode, err := resolveOutputMode(cmd)
+			if err != nil {
+				return err
+			}
+			if mode.kind == outputHuman {
 				_, err = cmd.OutOrStdout().Write(result.Raw)
 				return err
 			}
@@ -151,10 +153,12 @@ func newRepoArchiveCommand(service *app.Service) *cobra.Command {
 			}
 			opts := app.GitArchiveOptions{Ref: ref, Format: format, Prefix: prefix}
 			if outputPath == "-" {
-				jsonOut, _ := cmd.Flags().GetBool("json")
-				mdOut, _ := cmd.Flags().GetBool("markdown")
-				if jsonOut || mdOut {
-					return errors.New("--output - writes raw archive bytes to stdout and cannot be combined with --json or --markdown")
+				mode, modeErr := resolveOutputMode(cmd)
+				if modeErr != nil {
+					return modeErr
+				}
+				if mode.kind != outputHuman {
+					return errors.New("--output - writes raw archive bytes to stdout and cannot be combined with --json, --markdown, or --template")
 				}
 				_, err = service.RepoArchive(cmd.Context(), target, opts, cmd.OutOrStdout())
 				return err

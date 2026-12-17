@@ -141,10 +141,7 @@ func runAuthLoginOAuth(cmd *cobra.Command, service *app.Service, identifier stri
 }
 
 func loginProgressWriter(cmd *cobra.Command) io.Writer {
-	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
-		return cmd.ErrOrStderr()
-	}
-	if mdOut, _ := cmd.Flags().GetBool("markdown"); mdOut {
+	if mode, err := resolveOutputMode(cmd); err == nil && mode.kind != outputHuman {
 		return cmd.ErrOrStderr()
 	}
 	return cmd.OutOrStdout()
@@ -241,11 +238,16 @@ func isSSHSession() bool {
 }
 
 func renderAuthLoginOutput(cmd *cobra.Command, did string) error {
-	if markdownOutput, _ := cmd.Flags().GetBool("markdown"); markdownOutput {
-		return renderMarkdownFields(cmd.OutOrStdout(), "Logged in", []detailField{{"DID", markdownCode(did)}})
+	result := &app.AuthStatusResult{
+		Authenticated: true,
+		Status:        "authenticated",
+		DID:           did,
 	}
-	renderAuthLogin(cmd.OutOrStdout(), did)
-	return nil
+	return outputWithMarkdown(cmd, result, func(w io.Writer, res *app.AuthStatusResult) error {
+		return renderMarkdownFields(w, "Logged in", []detailField{{"DID", markdownCode(res.DID)}})
+	}, func(res *app.AuthStatusResult) {
+		renderAuthLogin(cmd.OutOrStdout(), res.DID)
+	})
 }
 
 func renderAuthLogin(writer io.Writer, did string) {

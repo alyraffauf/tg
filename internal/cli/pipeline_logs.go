@@ -60,12 +60,11 @@ func runPipelineLogs(cmd *cobra.Command, args []string, service pipelineLogsServ
 	if err != nil {
 		return err
 	}
-	jsonOutput, _ := cmd.Flags().GetBool("json")
-	markdownOutput, _ := cmd.Flags().GetBool("markdown")
-	if jsonOutput && markdownOutput {
-		return errConflictingOutputFormats
+	mode, err := resolveOutputMode(cmd)
+	if err != nil {
+		return err
 	}
-	handler := newPipelineLogEventHandler(cmd.OutOrStdout(), cmd.ErrOrStderr(), jsonOutput, markdownOutput)
+	handler := newPipelineLogEventHandler(cmd, cmd.OutOrStdout(), cmd.ErrOrStderr(), mode)
 	result, err := service.PipelineLogs(cmd.Context(), target, pipelineID, workflows, handler, app.PipelineLogsOptions{CheckStatus: exitStatus})
 	if err != nil {
 		return err
@@ -87,20 +86,27 @@ func resolvePipelineLogsID(ctx context.Context, args []string, target app.Target
 	return status.Pipeline.ID, nil
 }
 
-func newPipelineLogEventHandler(out, errOut io.Writer, jsonOutput, markdownOutput bool) func(app.PipelineLogEvent) error {
+func newPipelineLogEventHandler(cmd *cobra.Command, out, errOut io.Writer, mode resolvedOutputMode) func(app.PipelineLogEvent) error {
 	var stdoutColor, stderrColor bool
-	if !jsonOutput && !markdownOutput {
+	if mode.kind == outputHuman {
 		stdoutColor = detectJSONTerminalCaps(out).colorEnabled
 		stderrColor = detectJSONTerminalCaps(errOut).colorEnabled
 	}
 	return func(event app.PipelineLogEvent) error {
-		if jsonOutput {
+		switch mode.kind {
+		case outputJSON:
 			return json.NewEncoder(out).Encode(event)
-		}
-		if markdownOutput {
+		case outputMarkdown:
 			return renderPipelineLogEventMarkdown(out, errOut, event)
+		case outputTemplate:
+			if mode.inline {
+				return renderDynamicInlineTemplate(cmd, mode, event, templateMeta{})
+			}
+			return renderPipelineLogEventStreams(out, errOut, event, stdoutColor, stderrColor)
+		case outputHuman:
+			return renderPipelineLogEventStreams(out, errOut, event, stdoutColor, stderrColor)
 		}
-		return renderPipelineLogEventStreams(out, errOut, event, stdoutColor, stderrColor)
+		return nil
 	}
 }
 

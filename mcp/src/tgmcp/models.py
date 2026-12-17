@@ -936,3 +936,58 @@ class APIResult(TGOutput):
     ] = None
     encoding: str = ""
     body: str = ""
+
+
+class TemplateSlotDoc(TGOutput):
+    key: str
+    self_type: str
+    doc: str
+
+
+class TemplateFieldDoc(TGOutput):
+    name: str
+    type: str
+    doc: str
+
+
+class TemplateTypeDoc(TGOutput):
+    name: str
+    doc: str
+    display: str = ""
+    fields: list[TemplateFieldDoc] = Field(default_factory=list)
+
+
+class TemplateEntryDoc(TGOutput):
+    signature: str
+    doc: str
+
+
+class TemplateMethodGroupDoc(TGOutput):
+    type: str
+    methods: list[TemplateEntryDoc] = Field(default_factory=list)
+
+
+class TemplateAliasDoc(TGOutput):
+    declaration: str
+    definition: str
+    doc: str = ""
+    source: str
+
+
+class NamedTemplateDoc(TGOutput):
+    name: str
+    source: str
+    color: bool | None = None
+    slots: list[str] = Field(default_factory=list)
+
+
+class TemplateDocsResult(TGOutput):
+    active_template: str
+    named_templates: list[NamedTemplateDoc] = Field(default_factory=list)
+    slots: list[TemplateSlotDoc] = Field(default_factory=list)
+    displays: list[TemplateSlotDoc] = Field(default_factory=list)
+    aliases: list[TemplateAliasDoc] = Field(default_factory=list)
+    types: list[TemplateTypeDoc] = Field(default_factory=list)
+    functions: list[TemplateEntryDoc] = Field(default_factory=list)
+    methods: list[TemplateMethodGroupDoc] = Field(default_factory=list)
+    operators: str

@@ -13,30 +13,38 @@ import (
 	"github.com/alyraffauf/tg/internal/app"
 )
 
-// outputWithMarkdown dispatches JSON, raw Markdown, or human output. Use it
-// when Markdown needs command-specific context beyond data itself.
+// outputWithMarkdown dispatches JSON, raw Markdown, template, or human output.
+// Use it when Markdown needs command-specific context beyond data itself.
 //
-//nolint:forbidigo // generic output boundary forwards domain values to JSON/Markdown/human renderers
+//nolint:forbidigo // generic output boundary forwards domain values to JSON/Markdown/template/human renderers
 func outputWithMarkdown[T any](cmd *cobra.Command, data T, markdown func(io.Writer, T) error, human func(T)) error {
-	jsonOutput, _ := cmd.Flags().GetBool("json")
-	markdownOutput, _ := cmd.Flags().GetBool("markdown")
-	if jsonOutput && markdownOutput {
-		return errConflictingOutputFormats
+	mode, err := resolveOutputMode(cmd)
+	if err != nil {
+		return err
 	}
-	if jsonOutput {
+	if mode.kind == outputJSON {
 		return renderJSON(cmd.OutOrStdout(), data)
 	}
 	//nolint:forbidigo // generic type assertion checks optional MutationWarnings interface
 	if result, ok := any(data).(interface{ MutationWarnings() []string }); ok {
 		renderWarnings(cmd.ErrOrStderr(), result.MutationWarnings())
 	}
-	if markdownOutput {
+	handled, err := maybeRenderTemplate(cmd, mode, data)
+	if err != nil {
+		return err
+	}
+	if handled {
+		return nil
+	}
+	if mode.kind == outputMarkdown {
 		if markdown != nil {
 			return markdown(cmd.OutOrStdout(), data)
 		}
 		return renderMarkdownValue(cmd.OutOrStdout(), data)
 	}
-	human(data)
+	if human != nil {
+		human(data)
+	}
 	return nil
 }
 

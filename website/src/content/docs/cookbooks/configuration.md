@@ -42,6 +42,7 @@ on-attest-failure = "defer"
 color = "auto"
 hyperlinks = "auto"
 graphics = "auto"
+template = "default"
 
 [colors]
 heading = { fg = "#F0F6FC", bold = true }
@@ -114,6 +115,11 @@ failure handling for knot writes, merges, and attestations:
   - `keep`: keep the knot write without queuing the attestation, emitting a
     warning.
 
+`[ui] template` sets the default output template (`default`, `json`, `markdown`,
+a named template from `[templates.<name>]`, or an inline template expression).
+See the [Output Templates & Aliases](/cookbooks/templates/) cookbook and
+`tg config templates` for `[templates.*]`, `[template-aliases]`, and `[colors]`.
+
 Replace the primary config file location with `--config /path/to/config.toml`.
 
 ## Layered config files and per-command overrides
@@ -184,6 +190,8 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
 | `TG_COLOR` / `TG_UI_COLOR`           | `ui.color`                | Color output mode (`auto`, `always`, or `never`)                                                                 |
 | `TG_HYPERLINKS` / `TG_UI_HYPERLINKS` | `ui.hyperlinks`           | OSC 8 hyperlink mode (`auto`, `always`, or `never`)                                                              |
 | `TG_GRAPHICS` / `TG_UI_GRAPHICS`     | `ui.graphics`             | Terminal graphics protocol for avatars (`auto`, `kitty`, or `none`)                                              |
+| `TG_UI_TEMPLATE`                     | `ui.template`             | Default output template (`default`, `json`, `markdown`, name, or expr)                                           |
+| `TG_TEMPLATE`                        | `template`                | Fallback default output template when `TG_UI_TEMPLATE` is unset                                                  |
 | `NO_COLOR`                           | —                         | When non-empty, disables colors under `ui.color = "auto"` and disables hyperlinks under `ui.hyperlinks = "auto"` |
 
 ## Flags
@@ -210,6 +218,7 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
 | `--color`             | When to colorize output: `auto`, `always`, or `never`                             |
 | `--hyperlinks`        | When to emit OSC 8 terminal hyperlinks: `auto`, `always`, or `never`              |
 | `--graphics`          | Terminal graphics protocol for avatars: `auto`, `kitty`, or `none`                |
+| `-T`, `--template`    | Output template: `default`, `json`, `markdown`, named template, or expr           |
 
 ## Repository creation host
 

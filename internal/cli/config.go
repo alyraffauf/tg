@@ -60,6 +60,7 @@ type settings struct {
 	UI              terminalConfig
 	Values          configTable
 	Write           app.WritePolicy
+	Templates       templateConfig
 }
 
 type flagSettings struct {
@@ -97,6 +98,8 @@ type flagSettings struct {
 	HyperlinksSet      bool
 	Graphics           string
 	GraphicsSet        bool
+	Template           string
+	TemplateSet        bool
 	StructuredOutput   bool
 	ConfigSet          bool
 	AppviewSet         bool
@@ -164,7 +167,14 @@ func loadConfig(flags flagSettings) (settings, error) {
 		accountExplicit = true
 	}
 
-	return resolveSettings(merged, accountExplicit)
+	resolved, err := resolveSettings(merged, accountExplicit)
+	if err != nil {
+		return settings{}, err
+	}
+	if flags.TemplateSet {
+		resolved.Templates.Default = flags.Template
+	}
+	return resolved, nil
 }
 
 var writeEnvKeyMappings = []struct {
@@ -291,6 +301,13 @@ func applyEnvLayer(merged configTable) bool {
 	}
 	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
 		merged["jetstream"] = value
+	}
+	if value, present := os.LookupEnv("TG_TEMPLATE"); present && strings.TrimSpace(value) != "" {
+		merged["template"] = value
+		setConfigPath(merged, []string{"ui", "template"}, value)
+	}
+	if value, present := os.LookupEnv("TG_UI_TEMPLATE"); present && strings.TrimSpace(value) != "" {
+		setConfigPath(merged, []string{"ui", "template"}, value)
 	}
 	if value, present := os.LookupEnv("TG_ACCOUNT"); present && strings.TrimSpace(value) != "" {
 		merged["account"] = value
@@ -516,6 +533,13 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 		}
 		v.Set(key, value)
 	}
+	templates, tplErr := loadTemplateConfigFromTable(merged)
+	if tplErr != nil {
+		// Defer template config errors so --json and --markdown callers (including MCP)
+		// continue to work even if a user's [templates], [template-aliases], or [colors]
+		// table has an error.
+		templates = templateConfig{Default: "default", LoadErr: tplErr}
+	}
 	resolved := settings{
 		Appview:         v.GetString("appview"),
 		WebURL:          v.GetString("web-url"),
@@ -534,6 +558,7 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 		UI:              uiConfig,
 		Values:          merged,
 		Write:           writePolicy,
+		Templates:       templates,
 	}
 	if resolved.Anonymous {
 		resolved.ReadAuth = "none"

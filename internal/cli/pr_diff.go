@@ -29,10 +29,20 @@ func newPRDiffCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			jsonOutput, _ := cmd.Flags().GetBool("json")
-			markdownOutput, _ := cmd.Flags().GetBool("markdown")
-			if jsonOutput || markdownOutput {
-				return output(cmd, app.PullDiffResult{Patch: string(patch.Patch)}, nil)
+			mode, err := resolveOutputMode(cmd)
+			if err != nil {
+				return err
+			}
+			if mode.kind != outputHuman {
+				var writeErr error
+				if outErr := output(cmd, app.PullDiffResult{Patch: string(patch.Patch)}, func(diff app.PullDiffResult) {
+					if _, wErr := io.WriteString(cmd.OutOrStdout(), diff.Patch); wErr != nil {
+						writeErr = fmt.Errorf("write patch: %w", wErr)
+					}
+				}); outErr != nil {
+					return outErr
+				}
+				return writeErr
 			}
 			if err := renderPatchDiff(cmd.OutOrStdout(), patch.Patch); err != nil {
 				return fmt.Errorf("write patch: %w", err)

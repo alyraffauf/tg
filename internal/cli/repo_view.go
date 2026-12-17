@@ -53,6 +53,11 @@ func newRepoViewCommand(service repoViewService) *cobra.Command {
 			} else {
 				renderWarning(cmd.ErrOrStderr(), fmt.Sprintf("pipeline status unavailable: %v", statusErr))
 			}
+			meta := templateMeta{repo: target.String()}
+			if templateUsesField(cmd, slotRepoView, "Repo", "readme") {
+				meta.readme = loadRepoReadme(ctx, service, target, cmd.ErrOrStderr())
+			}
+			setTemplateMeta(cmd, meta)
 			return outputWithMarkdown(cmd, item, func(w io.Writer, item *app.RepoItem) error {
 				readme := loadRepoReadme(ctx, service, target, cmd.ErrOrStderr())
 				return renderRepoViewMarkdown(w, item, readme)
