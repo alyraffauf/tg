@@ -123,9 +123,12 @@ type TicketSort = Literal["created", "relevance"]
 type RecordTitle = Annotated[
     str, Field(description="Issue or pull request title", pattern=r"\S")
 ]
-type LabelName = Annotated[
+type LabelRef = Annotated[
     str,
-    Field(description="Exact label name defined on the repository", min_length=1),
+    Field(
+        description="Exact label name, definition key, or definition AT-URI on the repository",
+        min_length=1,
+    ),
 ]
 type TopicName = Annotated[
     str,
@@ -222,7 +225,7 @@ async def list_issues(
     repo: RepoTarget,
     author: Account | None = None,
     state: Literal["open", "closed", "completed"] | None = None,
-    labels: list[LabelName] | None = None,
+    labels: list[LabelRef] | None = None,
     limit: ResultLimit = 50,
     order: SortOrder | None = None,
     query: Annotated[str, Field(min_length=1)] | None = None,
@@ -233,7 +236,8 @@ async def list_issues(
     """List or search issues and their record keys.
 
     Filter by author, state, labels, free-text/qualifier query, or date range.
-    Each label name must match exactly. An item must have every named label.
+    Each label matches a repository definition by exact name, key, or AT-URI.
+    An item must have every requested label.
     """
     arguments = item_list_arguments(
         "issue",
@@ -294,13 +298,16 @@ async def create_issue(
     title: RecordTitle,
     body: str = "",
     attachments: list[AbsolutePath] | None = None,
+    labels: list[LabelRef] | None = None,
 ) -> CreatedRecordResult:
     """Create an issue. The body supports Markdown.
 
     Pass attachments with absolute paths to local images (up to 1,000,000 bytes)
     or MP4 videos (up to 5,000,000 bytes). Attached files may be referenced in
     the body with ![alt](path) or are appended to the end of the body.
-    After a timeout, check whether the issue exists before retrying.
+    Pass labels to apply repository labels by exact name, definition key, or
+    definition AT-URI. After a timeout, check whether the issue exists before
+    retrying.
     """
     return await runner.run_json(
         [
@@ -310,6 +317,7 @@ async def create_issue(
             repo,
             f"--body={body}",
             *repeated_flags("attach", attachments),
+            *repeated_flags("label", labels),
             "--",
             title,
         ],
@@ -324,8 +332,9 @@ async def edit_issue(
     title: RecordTitle | None = None,
     body: str | None = None,
     attachments: list[AbsolutePath] | None = None,
-    add_labels: list[LabelName] | None = None,
-    remove_labels: list[LabelName] | None = None,
+    add_labels: list[LabelRef] | None = None,
+    remove_labels: list[LabelRef] | None = None,
+    clear_labels: bool = False,
     expected_cid: str | None = None,
 ) -> UpdatedRecordResult:
     """Edit an issue in the specified repository.
@@ -334,12 +343,15 @@ async def edit_issue(
     Provide a title, body, attachments, or label change. Omitted or null fields
     stay unchanged. Set body to an empty string to clear it (unless attachments
     are provided). Pass attachments with absolute paths to local images (up to
-    1,000,000 bytes) or MP4 videos (up to 5,000,000 bytes). Label names must
-    match a label defined on the repository exactly. Adding a label that is
-    already applied and removing one that is not applied have no effect. A label
-    cannot be added and removed in the same edit.
+    1,000,000 bytes) or MP4 videos (up to 5,000,000 bytes). Labels match
+    repository definitions by exact name, definition key, or definition AT-URI.
+    Set clear_labels=True to remove all existing labels, or combine
+    clear_labels=True with add_labels to replace them. clear_labels cannot be
+    combined with remove_labels. Adding a label that is already applied and
+    removing one that is not applied have no effect. A label cannot be added
+    and removed in the same edit.
     """
-    label_flags = label_edit_flags(add_labels, remove_labels)
+    label_flags = label_edit_flags(add_labels, remove_labels, clear_labels=clear_labels)
     attach_flags = repeated_flags("attach", attachments)
     if title is None and body is None and not attach_flags and not label_flags:
         raise ToolError("Provide title, body, attachments, or labels to edit an issue")
@@ -483,7 +495,7 @@ async def list_pull_requests(
     repo: RepoTarget,
     author: Account | None = None,
     state: Literal["open", "closed", "merged"] | None = None,
-    labels: list[LabelName] | None = None,
+    labels: list[LabelRef] | None = None,
     limit: ResultLimit = 50,
     order: SortOrder | None = None,
     query: Annotated[str, Field(min_length=1)] | None = None,
@@ -494,7 +506,8 @@ async def list_pull_requests(
     """List or search pull requests and their record keys.
 
     Filter by author, state, labels, free-text/qualifier query, or date range.
-    Each label name must match exactly. An item must have every named label.
+    Each label matches a repository definition by exact name, key, or AT-URI.
+    An item must have every requested label.
     """
     arguments = item_list_arguments(
         "pr",
@@ -548,8 +561,9 @@ async def edit_pull_request(
     title: RecordTitle | None = None,
     body: str | None = None,
     attachments: list[AbsolutePath] | None = None,
-    add_labels: list[LabelName] | None = None,
-    remove_labels: list[LabelName] | None = None,
+    add_labels: list[LabelRef] | None = None,
+    remove_labels: list[LabelRef] | None = None,
+    clear_labels: bool = False,
     expected_cid: str | None = None,
 ) -> UpdatedRecordResult:
     """Change the title, body, attachments, or labels of a pull request in the specified repository.
@@ -557,13 +571,16 @@ async def edit_pull_request(
     Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     Null leaves a field unchanged. An empty body clears it (unless attachments
     are provided). Pass attachments with absolute paths to local images (up to
-    1,000,000 bytes) or MP4 videos (up to 5,000,000 bytes). Label names must
-    match a label defined on the repository exactly. Adding a label that is
-    already applied and removing one that is not applied have no effect. A
-    label cannot be added and removed in the same edit.
+    1,000,000 bytes) or MP4 videos (up to 5,000,000 bytes). Labels match
+    repository definitions by exact name, definition key, or definition AT-URI.
+    Set clear_labels=True to remove all existing labels, or combine
+    clear_labels=True with add_labels to replace them. clear_labels cannot be
+    combined with remove_labels. Adding a label that is already applied and
+    removing one that is not applied have no effect. A label cannot be added
+    and removed in the same edit.
     Use update_pull_request to submit code changes.
     """
-    label_flags = label_edit_flags(add_labels, remove_labels)
+    label_flags = label_edit_flags(add_labels, remove_labels, clear_labels=clear_labels)
     attach_flags = repeated_flags("attach", attachments)
     if title is None and body is None and not attach_flags and not label_flags:
         raise ToolError(
@@ -1097,10 +1114,17 @@ def repeated_flags(name: str, values: list[str] | None) -> list[str]:
 
 
 def label_edit_flags(
-    add_labels: list[str] | None, remove_labels: list[str] | None
+    add_labels: list[str] | None,
+    remove_labels: list[str] | None,
+    *,
+    clear_labels: bool = False,
 ) -> list[str]:
     added = add_labels or []
     removed = remove_labels or []
+    if clear_labels and removed:
+        raise ToolError(
+            "clear_labels cannot be combined with remove_labels in the same edit"
+        )
     removed_names = set(removed)
     overlap = list(dict.fromkeys(name for name in added if name in removed_names))
     if overlap:
@@ -1108,7 +1132,12 @@ def label_edit_flags(
             "A label cannot be added and removed in the same edit: "
             + ", ".join(overlap)
         )
-    return repeated_flags("add-label", added) + repeated_flags("remove-label", removed)
+    flags: list[str] = []
+    if clear_labels:
+        flags.append("--clear-labels")
+    flags.extend(repeated_flags("add-label", added))
+    flags.extend(repeated_flags("remove-label", removed))
+    return flags
 
 
 @mcp.tool(annotations=WRITE)
@@ -1349,6 +1378,7 @@ async def create_pull_request(
     head: NonEmptyText | None = None,
     source_repo: RepoTarget | None = None,
     attachments: list[AbsolutePath] | None = None,
+    labels: list[LabelRef] | None = None,
 ) -> PRCreateResult:
     """Create a pull request using published commits from a local checkout.
 
@@ -1360,8 +1390,9 @@ async def create_pull_request(
     MP4 videos (up to 5,000,000 bytes). head defaults to the current branch.
     For a fork, provide source_repo and base. base selects the target branch
     using a local or remote-tracking ref. Fetch the target remote first; tg
-    uses the target's published tip. Use an existing checkout as
-    working_directory. Unservable patches are rejected before the PR is
+    uses the target's published tip. Pass labels to apply repository labels by
+    exact name, definition key, or definition AT-URI. Use an existing checkout
+    as working_directory. Unservable patches are rejected before the PR is
     created. If patch submission fails after the ticket exists, the error
     includes the partial result; patch_status reports whether the patch was
     rejected or may have been saved.
@@ -1382,6 +1413,7 @@ async def create_pull_request(
             source_repo=source_repo,
         ),
         *repeated_flags("attach", attachments),
+        *repeated_flags("label", labels),
     ]
     if fill:
         arguments.append("--fill")

@@ -127,8 +127,8 @@ func TestIssueCreateRetainsEditedDraftWhenSubmissionFails(t *testing.T) {
 		t.Fatalf("Execute() error = %v", err)
 	}
 	assertDraftRetained(t, pathLog)
-	if service.title != "Bug report" || service.body != "Details" {
-		t.Fatalf("submission = (%q, %q)", service.title, service.body)
+	if service.input.Title != "Bug report" || service.input.Body != "Details" {
+		t.Fatalf("submission = %+v", service.input)
 	}
 }
 
@@ -159,9 +159,72 @@ func TestIssueCreateExplicitInvocationDoesNotOpenEditor(t *testing.T) {
 	if err := command.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if service.title != "Bug report" || service.body != "Details" {
-		t.Fatalf("submission = (%q, %q)", service.title, service.body)
+	if service.input.Title != "Bug report" || service.input.Body != "Details" {
+		t.Fatalf("submission = %+v", service.input)
 	}
+}
+
+func TestIssueCreatePassesLabelsInExplicitAndEditorModes(t *testing.T) {
+	t.Run("explicit title", func(t *testing.T) {
+		t.Setenv("EDITOR", filepath.Join(t.TempDir(), "missing-editor"))
+		service := &testIssueCreateService{}
+		command := newIssueCreateCommand(service)
+		command.SetArgs([]string{"Bug report", "--repo", "alice.example/project", "--label", "bug, urgent", "--label", "area-cli"})
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+
+		if err := command.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if len(service.input.Labels) != 2 || service.input.Labels[0] != "bug, urgent" || service.input.Labels[1] != "area-cli" {
+			t.Fatalf("labels = %q", service.input.Labels)
+		}
+	})
+
+	t.Run("editor mode", func(t *testing.T) {
+		pathLog := filepath.Join(t.TempDir(), "path")
+		t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Bug report\n\nDetails\n", 0))
+		service := &testIssueCreateService{}
+		command := newIssueCreateCommand(service)
+		command.SetArgs([]string{"--repo", "alice.example/project", "--label", "area-cli", "--label", "help wanted"})
+		command.SetIn(nil)
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+
+		if err := command.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if len(service.input.Labels) != 2 || service.input.Labels[0] != "area-cli" || service.input.Labels[1] != "help wanted" {
+			t.Fatalf("labels = %q", service.input.Labels)
+		}
+		assertDraftRemoved(t, pathLog)
+	})
+
+	t.Run("explicit title with attachments and labels", func(t *testing.T) {
+		t.Setenv("EDITOR", filepath.Join(t.TempDir(), "missing-editor"))
+		service := &testIssueCreateService{}
+		command := newIssueCreateCommand(service)
+		command.SetArgs([]string{
+			"Bug report",
+			"--repo", "alice.example/project",
+			"-a", "shot.png",
+			"--attach", "demo.mp4",
+			"--label", "bug",
+			"--label", "area-cli",
+		})
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+
+		if err := command.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if len(service.input.Attachments) != 2 || service.input.Attachments[0] != "shot.png" || service.input.Attachments[1] != "demo.mp4" {
+			t.Fatalf("attachments = %q", service.input.Attachments)
+		}
+		if len(service.input.Labels) != 2 || service.input.Labels[0] != "bug" || service.input.Labels[1] != "area-cli" {
+			t.Fatalf("labels = %q", service.input.Labels)
+		}
+	})
 }
 
 func TestIssueCreateExplicitTitleOnlyRemainsValid(t *testing.T) {
@@ -175,8 +238,8 @@ func TestIssueCreateExplicitTitleOnlyRemainsValid(t *testing.T) {
 	if err := command.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if service.title != "Bug report" || service.body != "" {
-		t.Fatalf("submission = (%q, %q)", service.title, service.body)
+	if service.input.Title != "Bug report" || service.input.Body != "" {
+		t.Fatalf("submission = %+v", service.input)
 	}
 }
 
@@ -198,6 +261,7 @@ type testIssueCreateService struct {
 	body        string
 	imageDir    string
 	attachments []string
+	input       app.CreateIssueInput
 }
 
 func (service *testIssueCreateService) CreateIssueWithInput(_ context.Context, in app.CreateIssueInput) (*app.CreatedRecordResult, error) {
@@ -205,6 +269,7 @@ func (service *testIssueCreateService) CreateIssueWithInput(_ context.Context, i
 	service.body = in.Body
 	service.imageDir = in.ImageDir
 	service.attachments = in.Attachments
+	service.input = in
 	if service.createError != nil {
 		return nil, service.createError
 	}

@@ -223,3 +223,84 @@ func TestPullCreateResolvesImagesFromBodyFileDirectory(t *testing.T) {
 		t.Fatalf("input = %+v", service.input)
 	}
 }
+
+func TestPullCreatePassesLabelsInExplicitAndEditorModes(t *testing.T) {
+	t.Run("explicit title", func(t *testing.T) {
+		t.Setenv("EDITOR", filepath.Join(t.TempDir(), "missing-editor"))
+		service := &testPullCreateService{}
+		command := newPRCreateCommand(service)
+		command.SetArgs([]string{"--title", "Pull title", "--repo", "alice.example/project", "--label", "needs, review", "--label", "area-cli"})
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+		if err := command.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if len(service.input.Labels) != 2 || service.input.Labels[0] != "needs, review" || service.input.Labels[1] != "area-cli" {
+			t.Fatalf("labels = %q", service.input.Labels)
+		}
+	})
+
+	t.Run("editor mode", func(t *testing.T) {
+		pathLog := filepath.Join(t.TempDir(), "path")
+		t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Pull title\n\nDetails\n", 0))
+		service := &testPullCreateService{}
+		command := newPRCreateCommand(service)
+		command.SetArgs([]string{"--repo", "alice.example/project", "--label", "area-cli"})
+		command.SetIn(nil)
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+		if err := command.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if len(service.input.Labels) != 1 || service.input.Labels[0] != "area-cli" {
+			t.Fatalf("labels = %q", service.input.Labels)
+		}
+		assertDraftRemoved(t, pathLog)
+	})
+
+	t.Run("fill mode", func(t *testing.T) {
+		t.Setenv("EDITOR", filepath.Join(t.TempDir(), "missing-editor"))
+		service := &testPullCreateService{}
+		command := newPRCreateCommand(service)
+		command.SetArgs([]string{"--fill", "--repo", "alice.example/project", "--label", "needs, review", "--label", "area-cli"})
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+		if err := command.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if !service.input.Fill || service.input.TitleSet || service.input.BodySet {
+			t.Fatalf("input = %+v", service.input)
+		}
+		if len(service.input.Labels) != 2 || service.input.Labels[0] != "needs, review" || service.input.Labels[1] != "area-cli" {
+			t.Fatalf("labels = %q", service.input.Labels)
+		}
+	})
+
+	t.Run("fill mode with attachments and labels", func(t *testing.T) {
+		t.Setenv("EDITOR", filepath.Join(t.TempDir(), "missing-editor"))
+		service := &testPullCreateService{}
+		command := newPRCreateCommand(service)
+		command.SetArgs([]string{
+			"--fill",
+			"--repo", "alice.example/project",
+			"-a", "shot.png",
+			"--attach", "clip.mp4",
+			"--label", "bug",
+			"--label", "area-cli",
+		})
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+		if err := command.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if !service.input.Fill || service.input.TitleSet || service.input.BodySet {
+			t.Fatalf("input = %+v", service.input)
+		}
+		if len(service.input.Attachments) != 2 || service.input.Attachments[0] != "shot.png" || service.input.Attachments[1] != "clip.mp4" {
+			t.Fatalf("attachments = %q", service.input.Attachments)
+		}
+		if len(service.input.Labels) != 2 || service.input.Labels[0] != "bug" || service.input.Labels[1] != "area-cli" {
+			t.Fatalf("labels = %q", service.input.Labels)
+		}
+	})
+}

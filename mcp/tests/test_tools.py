@@ -44,6 +44,74 @@ async def test_create_issue_preserves_literal_input(
     assert len(fake_tg.requests) == 1
 
 
+async def test_create_issue_passes_labels(client: Client, fake_tg: FakeTG) -> None:
+    fake_tg.configure(stdout='{"rkey":"key","uri":"at://example"}')
+    await client.call_tool(
+        "create_issue",
+        {
+            "repo": "alice.example/repo",
+            "title": "Bug report",
+            "labels": ["bug, urgent", "area-cli"],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "create",
+        "--repo",
+        "alice.example/repo",
+        "--body=",
+        "--label=bug, urgent",
+        "--label=area-cli",
+        "--",
+        "Bug report",
+    ]
+
+
+async def test_create_pull_request_passes_labels(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    fake_tg.configure(
+        stdout='{"patchStatus":"submitted","uri":"at://example/1","title":"PR","base":"main","head":"feat"}'
+    )
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "title": "PR",
+            "labels": ["needs, review", "area-cli"],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--title=PR",
+        "--label=needs, review",
+        "--label=area-cli",
+    ]
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+            "labels": ["needs, review", "area-cli"],
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--label=needs, review",
+        "--label=area-cli",
+        "--fill",
+    ]
+
+
 @pytest.mark.parametrize("tool", ["edit_issue", "edit_pull_request"])
 @pytest.mark.parametrize(
     "fields, expected",
@@ -261,6 +329,45 @@ async def test_label_only_edit_is_allowed(
         "--",
         "key",
     ]
+    await client.call_tool(
+        tool,
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "clear_labels": True,
+        },
+    )
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        kind,
+        "edit",
+        "--repo",
+        "alice.example/repo",
+        "--clear-labels",
+        "--",
+        "key",
+    ]
+    await client.call_tool(
+        tool,
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "clear_labels": True,
+            "add_labels": ["area-cli", "bug, urgent"],
+        },
+    )
+    assert fake_tg.requests[3]["arguments"] == [
+        "--json",
+        kind,
+        "edit",
+        "--repo",
+        "alice.example/repo",
+        "--clear-labels",
+        "--add-label=area-cli",
+        "--add-label=bug, urgent",
+        "--",
+        "key",
+    ]
 
 
 @pytest.mark.parametrize("tool", ["edit_issue", "edit_pull_request"])
@@ -268,6 +375,7 @@ async def test_label_only_edit_is_allowed(
     "fields",
     [
         {"add_labels": ["bug"], "remove_labels": ["other", "bug"]},
+        {"clear_labels": True, "remove_labels": ["bug"]},
         {"add_labels": [], "remove_labels": []},
         {"add_labels": []},
     ],
@@ -3331,3 +3439,127 @@ async def test_repo_default_remote_tools(
             "set_repo_default_remote", {"working_directory": checkout}
         )
     assert len(fake_tg.requests) == 3
+
+
+async def test_create_and_edit_combine_attachments_and_labels(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    fake_tg.configure(stdout=json.dumps({"rkey": "i1", "uri": "at://example/i1"}))
+    await client.call_tool(
+        "create_issue",
+        {
+            "repo": "alice.example/repo",
+            "title": "Issue",
+            "attachments": ["/tmp/shot.png"],
+            "labels": ["bug", "area-cli"],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "create",
+        "--repo",
+        "alice.example/repo",
+        "--body=",
+        "--attach=/tmp/shot.png",
+        "--label=bug",
+        "--label=area-cli",
+        "--",
+        "Issue",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "patchStatus": "submitted",
+                "uri": "at://example/pr1",
+                "title": "From commit",
+                "base": "main",
+                "head": "feat",
+            }
+        )
+    )
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+            "attachments": ["/tmp/shot.png", "/tmp/clip.mp4"],
+            "labels": ["area-cli", "bug"],
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--attach=/tmp/shot.png",
+        "--attach=/tmp/clip.mp4",
+        "--label=area-cli",
+        "--label=bug",
+        "--fill",
+    ]
+
+    fake_tg.configure(stdout=json.dumps({"rkey": "key", "uri": "at://example/key"}))
+    for index, (tool, kind) in enumerate(
+        [("edit_issue", "issue"), ("edit_pull_request", "pr")], start=2
+    ):
+        await client.call_tool(
+            tool,
+            {
+                "repo": "alice.example/repo",
+                "rkey": "key",
+                "attachments": ["/tmp/shot.png"],
+                "clear_labels": True,
+                "add_labels": ["docs"],
+            },
+        )
+        assert fake_tg.requests[index]["arguments"] == [
+            "--json",
+            kind,
+            "edit",
+            "--repo",
+            "alice.example/repo",
+            "--attach=/tmp/shot.png",
+            "--clear-labels",
+            "--add-label=docs",
+            "--",
+            "key",
+        ]
+
+
+@pytest.mark.parametrize(
+    "tool, kind, ref",
+    [
+        ("edit_issue", "issue", "https://tangled.org/aly.gg/tg/issues/122"),
+        ("edit_pull_request", "pr", "https://tangled.org/aly.gg/tg/pulls/130/latest"),
+        ("edit_issue", "issue", "at://did:plc:repo/org.tangled.track.ticket/122"),
+        ("edit_pull_request", "pr", "at://did:plc:repo/org.tangled.track.ticket/130"),
+    ],
+)
+async def test_edit_labels_accept_ticket_url_and_at_uri_without_repo(
+    client: Client, fake_tg: FakeTG, tool: str, kind: str, ref: str
+) -> None:
+    fake_tg.configure(stdout=json.dumps({"rkey": "130", "uri": "at://example/130"}))
+    await client.call_tool(
+        tool,
+        {
+            "rkey": ref,
+            "clear_labels": True,
+            "add_labels": ["area-cli"],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        kind,
+        "edit",
+        "--clear-labels",
+        "--add-label=area-cli",
+        "--",
+        ref,
+    ]
+
+    with pytest.raises(ToolError, match="Provide repo"):
+        await client.call_tool(tool, {"rkey": "130", "clear_labels": True})
+    assert len(fake_tg.requests) == 1

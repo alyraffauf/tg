@@ -8,13 +8,14 @@ import (
 	"github.com/alyraffauf/tg/tangled"
 )
 
-// CreateIssueInput configures issue creation with optional media attachments.
+// CreateIssueInput configures issue creation with optional labels and media attachments.
 type CreateIssueInput struct {
 	Target      Target
 	Title       string
 	Body        string
 	ImageDir    string
 	Attachments []string
+	Labels      []string
 }
 
 func (s *Service) CreateIssue(ctx context.Context, t Target, title, body string, imageDirs ...string) (*CreatedRecordResult, error) {
@@ -38,7 +39,12 @@ func (s *Service) CreateIssueWithInput(ctx context.Context, in CreateIssueInput)
 	if err != nil {
 		return nil, err
 	}
+	labelTokens, err := s.resolveCreateTicketLabels(ctx, stringValue(repo.Value.RepoDid), in.Labels)
+	if err != nil {
+		return nil, err
+	}
 	record := ticketRecord(in.Title, in.Body, "")
+	record.TangledLabels = labelTokens
 	record.Body, err = s.uploadMarkdownMedia(ctx, repo, record.Body, markdownMediaOptions{
 		ImageDir:    in.ImageDir,
 		Attachments: in.Attachments,

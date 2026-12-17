@@ -25,7 +25,7 @@ type listFlags struct {
 }
 
 func (flags *listFlags) add(command *cobra.Command, service *app.Service, states string) {
-	command.Flags().StringArrayVar(&flags.labels, "label", nil, "Filter by exact label name (repeat to require all labels)")
+	command.Flags().StringArrayVar(&flags.labels, "label", nil, "Filter by label name or key (repeat to require all labels)")
 	command.Flags().StringVar(&flags.author, "author", "", "Filter by author handle or DID")
 	command.Flags().StringVar(&flags.state, "state", "", "Filter by state: "+states)
 	command.Flags().Int64Var(&flags.limit, "limit", 0, "Maximum number of results")

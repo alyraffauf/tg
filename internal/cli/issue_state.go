@@ -36,8 +36,11 @@ func newIssueEditCommand(service issueEditService) *cobra.Command {
 		Use:   "edit <record-key|url|at-uri>",
 		Short: "Edit an issue",
 		Long: `Edit an issue's title, body, attachments, or labels. Accepts a record key,
-Tangled web URL, or at:// URI. Label names must match exactly one repository
-definition.
+Tangled web URL, or at:// URI. Labels match repository definitions by exact
+name, key, or definition AT-URI.
+
+Use --clear-labels to remove all labels, or combine it with --add-label to
+replace them.
 
 Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
 5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
@@ -45,7 +48,8 @@ referenced with ![alt](file) in the Markdown body; unreferenced attachments are
 appended to the end of the body. Local Markdown images in --body are also
 uploaded automatically.
 
-Label edits also drop references to deleted definitions and report a warning.`,
+Non-clear label edits also drop references to deleted definitions and report a
+warning.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var title, body *string
@@ -55,8 +59,11 @@ Label edits also drop references to deleted definitions and report a warning.`,
 			if cmd.Flags().Changed("body") {
 				body = &bodyText
 			}
-			if title == nil && body == nil && len(attachments) == 0 && len(labels.AddLabels) == 0 && len(labels.RemoveLabels) == 0 {
-				return errors.New("provide --title, --body, --attach, --add-label or --remove-label")
+			if labels.ClearLabels && len(labels.RemoveLabels) > 0 {
+				return errors.New("cannot combine --clear-labels with --remove-label")
+			}
+			if title == nil && body == nil && len(attachments) == 0 && !labels.ClearLabels && len(labels.AddLabels) == 0 && len(labels.RemoveLabels) == 0 {
+				return errors.New("provide --title, --body, --attach, --add-label, --remove-label or --clear-labels")
 			}
 			target, rkey, err := resolveTicketFlag(cmd.Context(), repository, args[0], app.TicketKindIssue, service)
 			if err != nil {
@@ -78,8 +85,9 @@ Label edits also drop references to deleted definitions and report a warning.`,
 		},
 	}
 	command.Flags().StringArrayVarP(&attachments, "attach", "a", nil, "Attach an image or MP4 video file (repeatable)")
-	command.Flags().StringArrayVar(&labels.AddLabels, "add-label", nil, "Exact label name to add (repeatable)")
-	command.Flags().StringArrayVar(&labels.RemoveLabels, "remove-label", nil, "Exact label name to remove (repeatable)")
+	command.Flags().StringArrayVar(&labels.AddLabels, "add-label", nil, "Label name or key to add (repeatable)")
+	command.Flags().StringArrayVar(&labels.RemoveLabels, "remove-label", nil, "Label name or key to remove (repeatable)")
+	command.Flags().BoolVar(&labels.ClearLabels, "clear-labels", false, "Remove all existing labels before applying --add-label")
 	command.Flags().StringVar(&expectedCID, "expected-cid", "", "Reject changes unless this record CID is current")
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	command.Flags().StringVarP(&titleText, "title", "t", "", "New title")

@@ -23,6 +23,7 @@ type prCreateOptions struct {
 	attachments      []string
 	base             string
 	head             string
+	labels           []string
 	repository       string
 	sourceRepository string
 }
@@ -48,6 +49,9 @@ values.
 Without title, body, or --fill flags, tg opens $EDITOR. Write the title on the
 first line, leave the second line blank, and write the body below it.
 
+Pass --label (repeatable) to apply repository labels by exact name, key, or
+definition AT-URI.
+
 Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
 5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
 referenced with ![alt](file) in bodies supplied via --body, --body-file, or
@@ -72,6 +76,7 @@ files, and remote image URLs are left unchanged.`,
 	command.Flags().StringArrayVarP(&opts.attachments, "attach", "a", nil, "Attach an image or MP4 video file (repeatable)")
 	command.Flags().StringVarP(&opts.base, "base", "B", "", "Local or remote-tracking ref selecting the target branch; uses its published tip (required for forks)")
 	command.Flags().StringVarP(&opts.head, "head", "H", "", "Source branch (default: current branch)")
+	command.Flags().StringArrayVar(&opts.labels, "label", nil, "Label name or key to apply (repeatable)")
 	command.Flags().StringVarP(&opts.repository, "repo", "R", "", "Target repository as handle/repo")
 	command.Flags().StringVar(&opts.sourceRepository, "source-repo", "", "Source repository as handle/repo")
 	return command
@@ -125,6 +130,7 @@ func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOpt
 		Fill:        opts.fill,
 		Base:        opts.base,
 		Head:        opts.head,
+		Labels:      opts.labels,
 		Target:      target,
 		Source:      source,
 	})

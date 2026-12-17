@@ -17,8 +17,8 @@ type ListOptions struct {
 	State  string
 	Limit  int64
 	Order  string
-	// Labels keeps items carrying every named label. Names match label
-	// definitions exactly.
+	// Labels keeps items carrying every named label. Entries match repository
+	// label definitions by exact name, key, or definition AT-URI.
 	Labels []string
 	// Query runs full-text/faceted Bobbin search (org.tangled.search.query).
 	Query string
@@ -59,17 +59,19 @@ func (s *Service) listTickets(ctx context.Context, t Target, options ListOptions
 
 	var catalog labelCatalog
 	var warnings []RecordWarning
+	searchOptions := options
 	if len(options.Labels) > 0 {
 		catalog, err = s.loadCompleteLabelCatalog(ctx, repoDid)
 		if err != nil {
 			return nil, fmt.Errorf("read label definitions for %q: %w", t.Repo, err)
 		}
-		if _, err = catalog.filterKeySets(options.Labels); err != nil {
+		searchOptions.Labels, err = catalog.resolveSearchLabels(options.Labels)
+		if err != nil {
 			return nil, err
 		}
 	}
 
-	list, err := s.fetchTicketList(ctx, t, repoDid, options, listOptions, since, until, pull)
+	list, err := s.fetchTicketList(ctx, t, repoDid, searchOptions, listOptions, since, until, pull)
 	if err != nil {
 		return nil, fmt.Errorf("list %s for %q: %w", ticketKindPlural(pull), t.Repo, err)
 	}
