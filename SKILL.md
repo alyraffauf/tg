@@ -102,7 +102,7 @@ tg submits a published commit range. For forks, set `--repo` to the target and `
 
 To submit revised commits, push first and run `tg pr update <key>`. By default it submits the published tip of the PR's recorded source branch against the merge base with the target branch (including for forks). Override revisions with `--head <rev>` and `--base <rev>` (full commit hashes or local Git revisions), change the branch with `--source-branch <branch>`, and add a client-side pre-submit snapshot check with `--after <version>` (0-based latest observed patch version).
 
-Issue edits, PR edits, and PR updates accept `--repo` or detect the repository from the checkout. For edits, use `--title` or `--body`.
+Issue edits, PR edits, PR updates, and PR deletes accept `--repo` (`handle/repo`, or a repository DID when using `--via knot`) or detect the repository from the checkout. For edits, use `--title` or `--body`. Permanent PR deletion requires `--yes` (and `--force` for merged PRs) and owner or collaborator permissions: `tg pr delete <key> --yes --json` (pass `--expected-cid <cid>` to guard against concurrent edits).
 
 Merge an open PR with a merge commit (default, previously rebase), `--squash`, or `--rebase`. Pass `--rebase` to preserve linear rebase merges. Merge and squash commits accept `-m`/`--message` (pass `-` to read from stdin) and `--author "Name <email>"`:
 

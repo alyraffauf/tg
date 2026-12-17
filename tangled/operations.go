@@ -69,18 +69,11 @@ func (t *Tangled) AwaitRecord(ctx context.Context, uri, cid string) error {
 		if err := pollCtx.Err(); err != nil {
 			return err
 		}
-		var out struct {
-			Status string `json:"status"`
-			Detail string `json:"detail"`
-		}
-		err := t.Client.Get(pollCtx, syntax.NSID("org.tangled.bobbin.awaitRecord"), params, &out)
+		retryable, err := t.awaitRecordOnce(pollCtx, params, cid)
 		if err == nil {
-			if out.Status == "indexed" || out.Status == "deleted" {
-				return nil
-			}
-			return fmt.Errorf("record rejected by Bobbin: %s", out.Detail)
+			return nil
 		}
-		if pollCtx.Err() != nil || !isRetryableAwaitError(err) {
+		if pollCtx.Err() != nil || !retryable {
 			return err
 		}
 		remaining := deadline.Sub(policy.now())
@@ -95,6 +88,23 @@ func (t *Tangled) AwaitRecord(ctx context.Context, uri, cid string) error {
 		}
 		delay = min(delay*2, policy.maxDelay)
 	}
+}
+
+func (t *Tangled) awaitRecordOnce(ctx context.Context, params map[string]any, cid string) (bool, error) {
+	var out struct {
+		Status string `json:"status"`
+		Detail string `json:"detail"`
+	}
+	if err := t.Client.Get(ctx, syntax.NSID("org.tangled.bobbin.awaitRecord"), params, &out); err != nil {
+		return isRetryableAwaitError(err), err
+	}
+	if out.Status == "deleted" || (cid != "" && out.Status == "indexed") {
+		return false, nil
+	}
+	if cid == "" && out.Status == "indexed" {
+		return true, errors.New("record is still indexed by Bobbin")
+	}
+	return false, fmt.Errorf("record rejected by Bobbin: %s", out.Detail)
 }
 
 func isRetryableAwaitError(err error) bool {

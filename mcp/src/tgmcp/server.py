@@ -676,6 +676,35 @@ async def merge_pull_request(
     )
 
 
+@mcp.tool(annotations={**WRITE, "destructiveHint": True})
+async def delete_pull_request(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    expected_cid: Annotated[
+        str,
+        Field(
+            description="Reject deletion unless the pull request's current CID matches",
+            pattern=r"\S",
+        ),
+    ]
+    | None = None,
+    force: bool = False,
+) -> TicketDeleteResult:
+    """Permanently delete a pull request from a repository.
+
+    Deletion cannot be undone and requires owner or collaborator permissions.
+    Pass expected_cid to require the current record CID before deleting.
+    Merged pull requests are rejected unless force is true.
+    After a timeout, inspect the pull request before retrying.
+    """
+    arguments = ["pr", "delete", "--yes", "--repo", repo]
+    if expected_cid is not None:
+        arguments.append(f"--expected-cid={expected_cid}")
+    if force:
+        arguments.append("--force")
+    return await runner.run_json([*arguments, "--", rkey], TicketDeleteResult)
+
+
 @mcp.tool(annotations=READ_ONLY)
 async def list_strings(account: Account | None = None) -> StringListResult:
     """List an account's strings. Uses the tg account when omitted."""
