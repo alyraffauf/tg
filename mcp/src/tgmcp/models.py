@@ -244,6 +244,12 @@ class DeletedRecordResult(TGOutput):
     rkey: str
 
 
+class TicketDeleteResult(TGOutput):
+    rkey: str
+    uri: str
+    warnings: list[str] = Field(default_factory=list)
+
+
 class UpdatedRecordResult(TGOutput):
     cid: str = ""
     uri: str = ""

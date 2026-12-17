@@ -60,6 +60,7 @@ from tgmcp.models import (
     StateResult,
     StringListResult,
     StringViewResult,
+    TicketDeleteResult,
     UpdatedRecordResult,
     ViewResult,
 )
@@ -352,6 +353,40 @@ async def reopen_issue(
             rkey,
         ],
         StateResult,
+    )
+
+
+@mcp.tool(annotations={**WRITE, "destructiveHint": True})
+async def delete_issue(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    expected_cid: Annotated[
+        str,
+        Field(
+            description="Reject deletion unless the issue's current CID matches",
+            pattern=r"\S",
+        ),
+    ]
+    | None = None,
+) -> TicketDeleteResult:
+    """Permanently delete an issue from a repository.
+
+    Only repository owners and collaborators can delete issues. Prefer
+    close_issue or complete_issue unless permanent deletion is intended.
+    Pass expected_cid from view_issue to reject deletion if the issue changed.
+    """
+    return await runner.run_json(
+        [
+            "issue",
+            "delete",
+            "--repo",
+            repo,
+            "--yes",
+            *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
+            "--",
+            rkey,
+        ],
+        TicketDeleteResult,
     )
 
 

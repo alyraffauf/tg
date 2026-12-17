@@ -296,6 +296,13 @@ type DeletedRecordResult struct {
 	Rkey string `json:"rkey"`
 }
 
+// TicketDeleteResult is returned by deleting an issue or pull request.
+type TicketDeleteResult struct {
+	Rkey     string   `json:"rkey"`
+	URI      string   `json:"uri"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
 type UpdatedRecordResult struct {
 	CID      string   `json:"cid,omitempty"`
 	URI      string   `json:"uri,omitempty"`
@@ -498,6 +505,8 @@ type PipelineLogEvent struct {
 }
 
 func (r *CreatedRecordResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *TicketDeleteResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *UpdatedRecordResult) MutationWarnings() []string { return r.Warnings }
 

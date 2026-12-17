@@ -407,6 +407,81 @@ async def test_delete_repo_confirms_cli_deletion(
     ]
 
 
+async def test_delete_issue_confirms_cli_deletion_and_passes_expected_cid(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "42",
+                "uri": "at://did:plc:repo/org.tangled.track.ticket/42",
+                "warnings": ["Bobbin has not confirmed indexing"],
+            }
+        )
+    )
+    result = await client.call_tool(
+        "delete_issue",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "42",
+            "expected_cid": "bafycid",
+        },
+    )
+    assert result.structured_content == {
+        "rkey": "42",
+        "uri": "at://did:plc:repo/org.tangled.track.ticket/42",
+        "warnings": ["Bobbin has not confirmed indexing"],
+    }
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "delete",
+        "--repo",
+        "alice.example/repo",
+        "--yes",
+        "--expected-cid=bafycid",
+        "--",
+        "42",
+    ]
+
+
+async def test_delete_issue_omits_expected_cid_when_unset_and_rejects_blank(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout='{"rkey":"42","uri":"at://did:plc:repo/org.tangled.track.ticket/42"}'
+    )
+    result = await client.call_tool(
+        "delete_issue", {"repo": "alice.example/repo", "rkey": "42"}
+    )
+    assert result.structured_content == {
+        "rkey": "42",
+        "uri": "at://did:plc:repo/org.tangled.track.ticket/42",
+        "warnings": [],
+    }
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "delete",
+        "--repo",
+        "alice.example/repo",
+        "--yes",
+        "--",
+        "42",
+    ]
+
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "delete_issue",
+            {"repo": "alice.example/repo", "rkey": "42", "expected_cid": "   "},
+        )
+    assert len(fake_tg.requests) == 1
+
+    fake_tg.configure(stdout='{"rkey":"str1"}')
+    deleted_string = await client.call_tool("delete_string", {"rkey": "str1"})
+    assert deleted_string.structured_content == {"rkey": "str1"}
+
+
 @pytest.mark.parametrize(
     "code, stderr, valid",
     [(0, "", True), (1, "", True), (2, "", False), (1, "network failed", False)],
@@ -493,21 +568,25 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 67
+    assert len(tools) == 68
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
     read = tools["view_repo"].annotations
     write = tools["create_issue"].annotations
     delete = tools["delete_repo"].annotations
+    delete_issue = tools["delete_issue"].annotations
     merge = tools["merge_pull_request"].annotations
     assert read is not None and write is not None
-    assert delete is not None and merge is not None
+    assert delete is not None and delete_issue is not None and merge is not None
     assert read.read_only_hint is True
     assert read.idempotent_hint is True
     assert write.read_only_hint is False
     assert write.idempotent_hint is False
     assert delete.destructive_hint is True
+    assert delete_issue.destructive_hint is True
+    assert delete_issue.read_only_hint is False
+    assert delete_issue.idempotent_hint is False
     assert merge.destructive_hint is True
     manual_merge = tools["mark_pull_request_merged"].annotations
     assert manual_merge is not None

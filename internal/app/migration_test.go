@@ -170,7 +170,7 @@ func TestAttestationQueueIsPrivateAndAccountSpecific(t *testing.T) {
 func TestTicketEditUsesCASAndPreservesUnrelatedFields(t *testing.T) {
 	service, _, origin := migrationService(t)
 	value := map[string]any{"$type": tangled.IssueCollection, "title": map[string]string{"$type": "org.tangled.markup.markdown#inline", "text": "Original"}, "state": "open", "createdAt": "2026-10-01T00:00:00Z", "assignees": []string{"did:plc:alice"}}
-	origin.records = map[string]*atproto.GetRecordOutput{tangled.IssueCollection + "/ticket": {CID: cidPointer(), Value: value}}
+	origin.records = map[string]*atproto.GetRecordOutput{tangled.IssueCollection + "/ticket": {URI: "at://did:plc:repo/" + tangled.IssueCollection + "/ticket", CID: cidPointer(), Value: value}}
 	title := "Updated"
 	_, err := service.EditIssue(context.Background(), EditTicketInput{Target: migrationTarget(), Rkey: "ticket", Title: &title})
 	if err != nil {

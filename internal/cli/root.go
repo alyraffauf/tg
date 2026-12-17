@@ -52,7 +52,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 	rootCmd.AddCommand(auth)
 
 	issue := newIssueCommand(service)
-	issue.AddCommand(newIssueListCommand(service), newIssueViewCommand(service), newIssueCreateCommand(service), newIssueCommentCommand(service), newIssueCloseCommand(service), newIssueCompleteCommand(service), newIssueReopenCommand(service), newIssueEditCommand(service))
+	issue.AddCommand(newIssueListCommand(service), newIssueViewCommand(service), newIssueCreateCommand(service), newIssueCommentCommand(service), newIssueCloseCommand(service), newIssueCompleteCommand(service), newIssueReopenCommand(service), newIssueEditCommand(service), newIssueDeleteCommand(service))
 	rootCmd.AddCommand(issue)
 
 	pull := newPRCommand(service)

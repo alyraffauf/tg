@@ -70,6 +70,12 @@ tg issue comment <key> --body 'Reproduced on Linux.' --reply-to <parent-key> --j
 
 For multiline create or comment bodies, use `--body-file <path>`. Pass a real file path. `--body-file -` reads a file named `-`.
 
+To permanently delete an issue (owner or collaborator only; prefer `tg issue close` unless permanent removal is intended), pass `--yes` and optionally `--expected-cid <cid>`:
+
+```bash
+tg issue delete <key> --expected-cid <cid> --yes --json
+```
+
 ## Review, watch, and submit pull requests
 
 Find a PR and inspect its patch, comments, and CI checks:

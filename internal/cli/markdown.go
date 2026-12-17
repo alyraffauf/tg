@@ -120,6 +120,12 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 		return true, renderUpdatedRecordMarkdown(writer, v)
 	case *app.DeletedRecordResult:
 		return true, renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.Rkey)}})
+	case *app.TicketDeleteResult:
+		fields := []detailField{{"Deleted", markdownCode(v.Rkey)}}
+		if v.URI != "" {
+			fields = append(fields, detailField{"URI", markdownCode(v.URI)})
+		}
+		return true, renderMarkdownFields(writer, "", fields)
 	case *app.StateResult:
 		return true, renderStateResultMarkdown(writer, v)
 	case *app.MergePullResult:
