@@ -3,8 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+
+	"github.com/bluesky-social/indigo/atproto/atclient"
+	"github.com/bluesky-social/indigo/atproto/syntax"
 
 	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/tangled"
@@ -38,6 +43,147 @@ func (s *Service) ListCollaborators(ctx context.Context, t Target) (*Collaborato
 		Total:    list.Total,
 		Warnings: recordWarnings(list.Warnings),
 	}, nil
+}
+
+// AddCollaborator grants collaborator access on a repository owned by the
+// active account. Collaborator grants are maintained directly by the Knot and
+// are not attested on the owner's PDS.
+func (s *Service) AddCollaborator(ctx context.Context, t Target, user string) (*CollaboratorChangeResult, error) {
+	return s.changeCollaborator(ctx, t, user, true)
+}
+
+// RemoveCollaborator revokes collaborator access on a repository owned by the
+// active account.
+func (s *Service) RemoveCollaborator(ctx context.Context, t Target, user string) (*CollaboratorChangeResult, error) {
+	return s.changeCollaborator(ctx, t, user, false)
+}
+
+func (s *Service) changeCollaborator(ctx context.Context, t Target, user string, add bool) (*CollaboratorChangeResult, error) {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(user), "@")
+	if trimmed == "" {
+		return nil, errors.New("collaborator handle or DID is required")
+	}
+	pds, actor, err := s.authenticatedPDS(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := s.requireOwnedRepo(ctx, t, actor)
+	if err != nil {
+		return nil, err
+	}
+	subject, err := s.resolveCollaboratorSubject(ctx, trimmed)
+	if err != nil {
+		return nil, err
+	}
+	repoLabel := s.collaboratorRepoLabel(ctx, t, repo)
+	if subject.DID == repo.OwnerDID {
+		if add {
+			return nil, fmt.Errorf("%s is already the owner of %s", subject.Handle, repoLabel)
+		}
+		return nil, fmt.Errorf("%s is the owner of %s and cannot be removed as a collaborator", subject.Handle, repoLabel)
+	}
+	if err = s.requireNative(ctx, repo); err != nil {
+		return nil, err
+	}
+	repoDID := stringValue(repo.Value.RepoDid)
+	uri := "at://" + repoDID + "/" + tangled.CollaboratorCollection + "/" + subject.DID
+	if _, err = syntax.ParseATURI(uri); err != nil {
+		return nil, fmt.Errorf("invalid collaborator record URI %q: %w", uri, err)
+	}
+
+	method := "com.atproto.repo.deleteRecord"
+	action := "removed"
+	input := map[string]any{
+		"repo":       repoDID,
+		"collection": tangled.CollaboratorCollection,
+		"rkey":       subject.DID,
+	}
+	if add {
+		method = "com.atproto.repo.createRecord"
+		action = "added"
+		input["record"] = map[string]any{
+			"$type":     tangled.CollaboratorCollection,
+			"createdAt": nowString(),
+		}
+	}
+
+	token, err := pds.GetServiceAuth(ctx, repoDID, method)
+	if err != nil {
+		return nil, fmt.Errorf("authorize %s; renew OAuth grants with tg auth login if needed: %w", method, err)
+	}
+	if err = s.knot.New(repo.Value.Knot, token).Procedure(ctx, method, input, nil); err != nil {
+		if !add && isCollaboratorRecordNotFound(err) {
+			return nil, fmt.Errorf("%s is not a collaborator of %s: %w", subject.Handle, repoLabel, err)
+		}
+		if add {
+			return nil, fmt.Errorf("add collaborator %s to %s: %w", subject.Handle, repoLabel, err)
+		}
+		return nil, fmt.Errorf("remove collaborator %s from %s: %w", subject.Handle, repoLabel, err)
+	}
+	return &CollaboratorChangeResult{
+		Repo:    repoLabel,
+		RepoDID: repoDID,
+		Subject: subject,
+		URI:     uri,
+		Action:  action,
+	}, nil
+}
+
+func (s *Service) resolveCollaboratorSubject(ctx context.Context, trimmed string) (Author, error) {
+	if strings.HasPrefix(trimmed, "did:") {
+		parsed, err := syntax.ParseDID(trimmed)
+		if err != nil {
+			return Author{}, fmt.Errorf("invalid collaborator DID %q: %w", trimmed, err)
+		}
+		did := parsed.String()
+		if _, err = syntax.ParseRecordKey(did); err != nil {
+			return Author{}, fmt.Errorf("collaborator DID %q cannot be used as a record key: %w", did, err)
+		}
+		return s.resolveAuthor(ctx, did), nil
+	}
+	handle, err := syntax.ParseHandle(trimmed)
+	if err != nil || handle.IsInvalidHandle() {
+		return Author{}, fmt.Errorf("invalid collaborator handle %q", trimmed)
+	}
+	normalized := handle.Normalize().String()
+	ident, err := s.resolver.ResolveHandle(ctx, normalized)
+	if err != nil {
+		return Author{}, fmt.Errorf("resolve collaborator %q: %w", normalized, err)
+	}
+	if ident == nil {
+		return Author{}, fmt.Errorf("resolve collaborator %q: empty identity", normalized)
+	}
+	did, err := syntax.ParseDID(ident.DID.String())
+	if err != nil {
+		return Author{}, fmt.Errorf("invalid collaborator DID %q: %w", ident.DID.String(), err)
+	}
+	didStr := did.String()
+	if _, err = syntax.ParseRecordKey(didStr); err != nil {
+		return Author{}, fmt.Errorf("collaborator DID %q cannot be used as a record key: %w", didStr, err)
+	}
+	resolvedHandle := normalized
+	if !ident.Handle.IsInvalidHandle() && ident.Handle.String() != "" {
+		resolvedHandle = ident.Handle.String()
+	}
+	return Author{DID: didStr, Handle: resolvedHandle}, nil
+}
+
+func (s *Service) collaboratorRepoLabel(ctx context.Context, t Target, repo *tangled.Repo) string {
+	if t.Handle != "" && t.Repo != "" {
+		return t.String()
+	}
+	if name := stringValue(repo.Value.Name); name != "" {
+		return s.ownerHandle(ctx, repo.OwnerDID) + "/" + name
+	}
+	return stringValue(repo.Value.RepoDid)
+}
+
+func isCollaboratorRecordNotFound(err error) bool {
+	var e *atclient.APIError
+	if !errors.As(err, &e) {
+		return false
+	}
+	return e.Name == "RecordNotFound" && (e.StatusCode == http.StatusBadRequest || e.StatusCode == http.StatusNotFound)
 }
 
 func (s *Service) listCollaboratorsDirectViaKnot(ctx context.Context, t Target) (*CollaboratorListResult, error) {

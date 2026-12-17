@@ -893,10 +893,19 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 73
+    assert len(tools) == 75
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
+    add_collab = tools["add_collaborator"].annotations
+    remove_collab = tools["remove_collaborator"].annotations
+    assert add_collab is not None and remove_collab is not None
+    assert add_collab.read_only_hint is False
+    assert add_collab.destructive_hint is False
+    assert add_collab.idempotent_hint is True
+    assert remove_collab.read_only_hint is False
+    assert remove_collab.destructive_hint is True
+    assert remove_collab.idempotent_hint is True
     read = tools["view_repo"].annotations
     write = tools["create_issue"].annotations
     delete = tools["delete_repo"].annotations
@@ -1942,6 +1951,65 @@ async def test_collaborators_permissions_bare_did_and_create_options(
         "--topic=a,b",
         "--",
         "meta",
+    ]
+
+
+async def test_add_and_remove_collaborator(client: Client, fake_tg: FakeTG) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repo": "alice.example/repo",
+                "repoDid": "did:plc:repo123",
+                "subject": {"did": "did:plc:bob", "handle": "bob.example"},
+                "uri": "at://did:plc:repo123/org.tangled.graph.collaborator/did:plc:bob",
+                "action": "added",
+            }
+        )
+    )
+    added = await client.call_tool(
+        "add_collaborator", {"repo": "alice.example/repo", "account": "bob.example"}
+    )
+    assert added.structured_content == {
+        "repo": "alice.example/repo",
+        "repoDid": "did:plc:repo123",
+        "subject": {"did": "did:plc:bob", "handle": "bob.example"},
+        "uri": "at://did:plc:repo123/org.tangled.graph.collaborator/did:plc:bob",
+        "action": "added",
+    }
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "repo",
+        "collaborators",
+        "add",
+        "--repo=alice.example/repo",
+        "--",
+        "bob.example",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repo": "alice.example/repo",
+                "repoDid": "did:plc:repo123",
+                "subject": {"did": "did:plc:bob", "handle": "bob.example"},
+                "uri": "at://did:plc:repo123/org.tangled.graph.collaborator/did:plc:bob",
+                "action": "removed",
+            }
+        )
+    )
+    removed = await client.call_tool(
+        "remove_collaborator", {"repo": "did:plc:repo123", "account": "did:plc:bob"}
+    )
+    assert removed.structured_content is not None
+    assert removed.structured_content["action"] == "removed"
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "repo",
+        "collaborators",
+        "remove",
+        "--repo=did:plc:repo123",
+        "--",
+        "did:plc:bob",
     ]
 
 

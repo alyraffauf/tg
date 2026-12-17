@@ -18,6 +18,7 @@ from tgmcp.models import (
     AttestationRetryResult,
     AuthAccountListResult,
     AuthStatusResult,
+    CollaboratorChangeResult,
     CollaboratorListResult,
     CreatedRecordResult,
     DeletedRecordResult,
@@ -1253,6 +1254,28 @@ async def set_repo_default_remote(
     )
     return await runner.run_json(
         arguments, RepoDefaultRemoteResult, working_directory=working_directory
+    )
+
+
+@mcp.tool(annotations={**WRITE, "idempotentHint": True})
+async def add_collaborator(
+    repo: RepoTarget, account: Account
+) -> CollaboratorChangeResult:
+    """Grant collaborator access to an account on a repository you own."""
+    return await runner.run_json(
+        ["repo", "collaborators", "add", *optional_flags(repo=repo), "--", account],
+        CollaboratorChangeResult,
+    )
+
+
+@mcp.tool(annotations={**WRITE, "destructiveHint": True, "idempotentHint": True})
+async def remove_collaborator(
+    repo: RepoTarget, account: Account
+) -> CollaboratorChangeResult:
+    """Revoke collaborator access from an account on a repository you own."""
+    return await runner.run_json(
+        ["repo", "collaborators", "remove", *optional_flags(repo=repo), "--", account],
+        CollaboratorChangeResult,
     )
 
 

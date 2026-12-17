@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
@@ -9,33 +12,142 @@ import (
 )
 
 func newRepoCollaboratorsCommand(service *app.Service) *cobra.Command {
-	return &cobra.Command{
-		Use:   "collaborators [handle/repo | repo-did]",
-		Short: "List repository collaborators",
-		Long: `List collaborator grants on a repository.
+	var repoFlag string
+	command := &cobra.Command{
+		Use:     "collaborators [handle/repo | repo-did]",
+		Aliases: []string{"collaborator", "collab"},
+		Short:   "Manage repository collaborators",
+		Long: `List, add, or remove collaborator grants on a repository.
 
-Without a repository, tg uses the origin remote in the current directory.`,
+Running without a subcommand lists collaborators. Without a repository, tg uses
+the origin remote in the current directory.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			return runRepoCollaboratorsList(cmd, service, repoFlag, args)
+		},
+	}
+	command.PersistentFlags().StringVarP(&repoFlag, "repo", "R", "", "Target repository as handle/repo or repo DID")
+	command.AddCommand(
+		newRepoCollaboratorsListCommand(service, &repoFlag),
+		newRepoCollaboratorsAddCommand(service, &repoFlag),
+		newRepoCollaboratorsRemoveCommand(service, &repoFlag),
+	)
+	return command
+}
+
+func newRepoCollaboratorsListCommand(service *app.Service, repoFlag *string) *cobra.Command {
+	return &cobra.Command{
+		Use:     "list [handle/repo | repo-did]",
+		Aliases: []string{"ls"},
+		Short:   "List repository collaborators",
+		Long: `List collaborator grants on a repository.
+
+The repository owner is not included in the list. Without a repository, tg uses
+the origin remote in the current directory.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runRepoCollaboratorsList(cmd, service, *repoFlag, args)
+		},
+	}
+}
+
+func newRepoCollaboratorsAddCommand(service *app.Service, repoFlag *string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "add <handle|did> [handle/repo | repo-did]",
+		Short: "Add a repository collaborator",
+		Long: `Grant collaborator access to an account on a repository you own.
+
+The account can be a handle (with or without a leading @) or a DID. Without a
+repository, tg uses the origin remote in the current directory.`,
+		Args:              cobra.RangeArgs(1, 2),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			target, err := resolveTarget(ctx, args, service)
+			target, err := resolveTargetOrFlag(ctx, cmd, *repoFlag, args[1:], service)
 			if err != nil {
 				return err
 			}
-			result, err := service.ListCollaborators(ctx, target)
+			result, err := service.AddCollaborator(ctx, target, args[0])
 			if err != nil {
 				return err
 			}
-			return outputWithMarkdown(cmd, result, func(w io.Writer, res *app.CollaboratorListResult) error {
-				err := renderCollaboratorListMarkdown(w, res.Items)
-				renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
-				return err
-			}, func(res *app.CollaboratorListResult) {
-				renderCollaboratorList(cmd.OutOrStdout(), res.Items)
-				renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
+			return output(cmd, result, func(res *app.CollaboratorChangeResult) {
+				renderCollaboratorChange(cmd.OutOrStdout(), res)
 			})
 		},
 	}
+}
+
+func newRepoCollaboratorsRemoveCommand(service *app.Service, repoFlag *string) *cobra.Command {
+	return &cobra.Command{
+		Use:     "remove <handle|did> [handle/repo | repo-did]",
+		Aliases: []string{"rm"},
+		Short:   "Remove a repository collaborator",
+		Long: `Revoke collaborator access from an account on a repository you own.
+
+The account can be a handle (with or without a leading @) or a DID. Without a
+repository, tg uses the origin remote in the current directory.`,
+		Args:              cobra.RangeArgs(1, 2),
+		ValidArgsFunction: completeHandleArgAt(service, 0),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			target, err := resolveTargetOrFlag(ctx, cmd, *repoFlag, args[1:], service)
+			if err != nil {
+				return err
+			}
+			result, err := service.RemoveCollaborator(ctx, target, args[0])
+			if err != nil {
+				return err
+			}
+			return output(cmd, result, func(res *app.CollaboratorChangeResult) {
+				renderCollaboratorChange(cmd.OutOrStdout(), res)
+			})
+		},
+	}
+}
+
+func runRepoCollaboratorsList(cmd *cobra.Command, service *app.Service, repoFlag string, args []string) error {
+	ctx := cmd.Context()
+	target, err := resolveTargetOrFlag(ctx, cmd, repoFlag, args, service)
+	if err != nil {
+		return err
+	}
+	result, err := service.ListCollaborators(ctx, target)
+	if err != nil {
+		return err
+	}
+	return outputWithMarkdown(cmd, result, func(w io.Writer, res *app.CollaboratorListResult) error {
+		err := renderCollaboratorListMarkdown(w, res.Items)
+		renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
+		return err
+	}, func(res *app.CollaboratorListResult) {
+		renderCollaboratorList(cmd.OutOrStdout(), res.Items)
+		renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
+	})
+}
+
+func resolveTargetOrFlag(ctx context.Context, cmd *cobra.Command, repoFlag string, args []string, service *app.Service) (app.Target, error) {
+	repoChanged := cmd.Flags().Changed("repo")
+	if repoChanged && len(args) > 0 {
+		return app.Target{}, errors.New("specify the repository with either --repo or a positional argument, not both")
+	}
+	if repoChanged {
+		return app.ParseTarget(repoFlag)
+	}
+	return resolveTarget(ctx, args, service)
+}
+
+func renderCollaboratorChange(writer io.Writer, result *app.CollaboratorChangeResult) {
+	subject := sanitizeTerminalText(result.Subject.DID)
+	if result.Subject.Handle != "" && result.Subject.Handle != result.Subject.DID {
+		subject = fmt.Sprintf("%s (%s)", sanitizeTerminalText(result.Subject.Handle), sanitizeTerminalText(result.Subject.DID))
+	}
+	repo := sanitizeTerminalText(result.Repo)
+	if result.Action == "removed" {
+		_, _ = fmt.Fprintf(writer, "Removed collaborator %s from %s\n", subject, repo)
+		return
+	}
+	_, _ = fmt.Fprintf(writer, "Added collaborator %s to %s\n", subject, repo)
 }
 
 func renderCollaboratorList(writer io.Writer, items []app.Collaborator) {
