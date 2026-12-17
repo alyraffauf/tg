@@ -459,18 +459,21 @@ func (s *Service) settleRollbackAttestation(ctx context.Context, pds pdsClient, 
 	if attestErr == nil {
 		return nil
 	}
-	if !allNeverReached && !isDefiniteRejection(attestErr) {
+	if !allNeverReached {
 		landed, absent := s.verifyAttestationLanded(ctx, pds, actor, entry)
 		if landed {
 			return nil
 		}
 		if !absent {
-			_, _ = s.replacePendingAttestation(actor, entry)
+			rollbackErr := errors.New("attestation outcome could not be verified; skipped rollback and queued pending attestation")
+			if _, queueErr := s.replacePendingAttestation(actor, entry); queueErr != nil {
+				rollbackErr = fmt.Errorf("attestation outcome could not be verified; skipped rollback, and queuing pending attestation failed: %w", queueErr)
+			}
 			return &AttestationRollbackFailedError{
 				URI:         receipt.URI,
 				CID:         receipt.CID,
 				Cause:       attestErr,
-				RollbackErr: errors.New("attestation outcome could not be verified; skipped rollback and queued pending attestation"),
+				RollbackErr: rollbackErr,
 			}
 		}
 	}
@@ -501,7 +504,9 @@ func (s *Service) rollbackSocial(ctx context.Context, pds pdsClient, actor strin
 	}
 	if undoErr != nil {
 		if entry.Rkey != "" {
-			_, _ = s.replacePendingAttestation(actor, entry)
+			if _, queueErr := s.replacePendingAttestation(actor, entry); queueErr != nil {
+				undoErr = fmt.Errorf("%w; queuing pending attestation failed: %w", undoErr, queueErr)
+			}
 		}
 		return &AttestationRollbackFailedError{URI: receipt.URI, CID: receipt.CID, Cause: cause, RollbackErr: undoErr}
 	}

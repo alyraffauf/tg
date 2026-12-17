@@ -1395,6 +1395,100 @@ func TestAmbiguousAttestationTimeoutReadsBackBeforeRollback(t *testing.T) {
 			t.Fatalf("pending = %+v err=%v, want 1 recoverable pending attestation", pending, listErr)
 		}
 	})
+
+	t.Run("reads back when first attempt was ambiguous 504 and retry returned definite 403", func(t *testing.T) {
+		service, pds, origin := migrationService(t)
+		service.writeSleep = func(context.Context, time.Duration) error { return nil }
+		if err := service.SetWritePolicy(WritePolicy{
+			Attempts:        2,
+			Backoff:         BackoffNone,
+			RetryDelay:      0,
+			OnAttestFailure: OnAttestFailureRollback,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		var savedRecord any
+		var savedRkey string
+		wrappedPDS := &scriptedPDS{
+			testPDS: pds,
+			putHandler: func(_ context.Context, input atproto.PutRecordInput) (string, string, error) {
+				pds.puts = append(pds.puts, input)
+				if savedRkey != "" {
+					// Second attempt receives a definite 403 after attempt 1 already persisted.
+					return "", "", &atclient.APIError{StatusCode: http.StatusForbidden, Name: "Forbidden"}
+				}
+				savedRkey = input.Rkey
+				savedRecord = input.Record
+				return "", "", &atclient.APIError{StatusCode: http.StatusGatewayTimeout, Name: "GatewayTimeout"}
+			},
+		}
+		pds.getRecordHook = func(collection, rkey string) (*atproto.GetRecordOutput, error) {
+			if collection == tangled.AttestationCollection && rkey == savedRkey {
+				return &atproto.GetRecordOutput{
+					URI:   "at://did:plc:owner/" + collection + "/" + rkey,
+					CID:   cidPointer(),
+					Value: savedRecord,
+				}, nil
+			}
+			return &atproto.GetRecordOutput{
+				URI:   "at://did:plc:owner/" + tangled.DeclarationCollection + "/repo",
+				CID:   cidPointer(),
+				Value: map[string]any{"repo": "did:plc:repo"},
+			}, nil
+		}
+		service.sessions = testSessions{pds: wrappedPDS}
+
+		result, err := service.CreateIssue(context.Background(), migrationTarget(), "Ambiguous Then 403", "")
+		if err != nil {
+			t.Fatalf("CreateIssue() error = %v, want nil when read-back confirms attestation", err)
+		}
+		if result.URI == "" || countMethod(origin.procedureMethods, "com.atproto.repo.deleteRecord") != 0 {
+			t.Fatalf("result=%+v methods=%v, must not delete attested ticket", result, origin.procedureMethods)
+		}
+	})
+
+	t.Run("reports queue persistence failure instead of claiming queued recovery", func(t *testing.T) {
+		service, pds, origin := migrationService(t)
+		// Point attestationDirectory at a regular file so MkdirAll fails deterministically.
+		blockerFile := t.TempDir() + "/not-a-dir"
+		if err := os.WriteFile(blockerFile, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		service.attestationDirectory = blockerFile
+		if err := service.SetWritePolicy(WritePolicy{
+			Attempts:        1,
+			Backoff:         BackoffNone,
+			RetryDelay:      0,
+			OnAttestFailure: OnAttestFailureRollback,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		pds.putErr = &atclient.APIError{StatusCode: http.StatusGatewayTimeout, Name: "GatewayTimeout"}
+		pds.getRecordHook = func(collection, _ string) (*atproto.GetRecordOutput, error) {
+			if collection == tangled.AttestationCollection {
+				return nil, &atclient.APIError{StatusCode: http.StatusServiceUnavailable, Name: "Overloaded"}
+			}
+			return &atproto.GetRecordOutput{
+				URI:   "at://did:plc:owner/" + tangled.DeclarationCollection + "/repo",
+				CID:   cidPointer(),
+				Value: map[string]any{"repo": "did:plc:repo"},
+			}, nil
+		}
+
+		_, err := service.CreateIssue(context.Background(), migrationTarget(), "Queue Disk Failure", "")
+		failed, ok := errors.AsType[*AttestationRollbackFailedError](err)
+		if !ok {
+			t.Fatalf("err = %v, want AttestationRollbackFailedError", err)
+		}
+		if strings.Contains(failed.Error(), "and queued pending attestation") || !strings.Contains(failed.Error(), "queuing pending attestation failed") {
+			t.Fatalf("error message falsely claimed recovery was queued: %v", failed)
+		}
+		if countMethod(origin.procedureMethods, "com.atproto.repo.deleteRecord") != 0 {
+			t.Fatalf("must not roll back when attestation outcome is uncertain: %v", origin.procedureMethods)
+		}
+	})
 }
 
 func TestDeferredWritePersistsPendingEntryBeforeChangeLookup(t *testing.T) {
