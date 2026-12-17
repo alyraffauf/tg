@@ -324,6 +324,14 @@ func (r *ticketRefEditRecorder) TargetFromCWD(context.Context) (app.Target, erro
 	return app.Target{}, errors.New("unexpected CWD detection")
 }
 
+func (*ticketRefEditRecorder) ViewIssue(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error) {
+	return &app.ViewResult{}, nil
+}
+
+func (*ticketRefEditRecorder) ViewPull(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error) {
+	return &app.ViewResult{}, nil
+}
+
 func (r *ticketRefEditRecorder) EditIssue(_ context.Context, input app.EditTicketInput) (*app.UpdatedRecordResult, error) {
 	r.input = input
 	return &app.UpdatedRecordResult{Rkey: input.Rkey}, nil

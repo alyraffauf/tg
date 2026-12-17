@@ -20,9 +20,19 @@ import (
 	"github.com/alyraffauf/tg/internal/app"
 )
 
+func unwrapTerminalWriter(w io.Writer) io.Writer {
+	for {
+		backed, ok := w.(terminalBackedWriter)
+		if !ok {
+			return w
+		}
+		w = backed.terminalTarget()
+	}
+}
+
 // asFile returns w as an *os.File, or nil when w is not backed by a file.
 func asFile(w io.Writer) *os.File {
-	f, ok := w.(*os.File)
+	f, ok := unwrapTerminalWriter(w).(*os.File)
 	if !ok {
 		return nil
 	}
@@ -33,6 +43,10 @@ func asFile(w io.Writer) *os.File {
 var isTerminal = func(w io.Writer) bool {
 	f := asFile(w)
 	return f != nil && xterm.IsTerminal(f.Fd())
+}
+
+func isTerminalWriter(w io.Writer) bool {
+	return isTerminal(unwrapTerminalWriter(w))
 }
 
 // terminalWidth returns the column width of w's terminal, or 0 when w is
@@ -46,6 +60,10 @@ var terminalWidth = func(w io.Writer) int {
 		return width
 	}
 	return 0
+}
+
+func terminalWidthFor(w io.Writer) int {
+	return terminalWidth(unwrapTerminalWriter(w))
 }
 
 // terminalHeight returns the row count of w's terminal, or 0 when w is not a
@@ -112,25 +130,27 @@ func detectJSONTerminalCaps(writer io.Writer) terminalCaps {
 
 func detectTerminalCapsWithProbe(writer io.Writer, allowBackgroundProbe bool) terminalCaps {
 	cfg := getTerminalConfig()
-	interactive := isTerminal(writer)
-	file := asFile(writer)
+	interactive := isTerminalWriter(writer)
+	file := asFile(unwrapTerminalWriter(writer))
 
 	caps := terminalCaps{
 		interactive:    interactive,
 		darkBackground: true,
 	}
 	if interactive {
-		caps.width = terminalWidth(writer)
+		caps.width = terminalWidthFor(writer)
 	}
 
 	resolveCapsColor(&caps, cfg.Color, file)
 	caps.hyperlinksEnabled = resolveCapsHyperlinks(cfg.Hyperlinks, interactive)
-	caps.graphicsEnabled = resolveCapsGraphics(cfg.Graphics, caps)
+	if _, paged := writer.(terminalBackedWriter); !paged {
+		caps.graphicsEnabled = resolveCapsGraphics(cfg.Graphics, caps)
+	}
 
 	if caps.colorEnabled {
 		if dark, ok := darkBackgroundFromEnv(); ok {
 			caps.darkBackground = dark
-		} else if allowBackgroundProbe && interactive && file != nil && isTerminal(os.Stdin) {
+		} else if allowBackgroundProbe && interactive && file != nil && isTerminalWriter(os.Stdin) {
 			caps.darkBackground = cachedDarkBackground(file)
 		}
 	}
@@ -261,7 +281,7 @@ func allowsColor() bool {
 func writeStyledErr(writer io.Writer, text string) error {
 	if file := asFile(writer); file != nil {
 		profileWriter := colorprofile.Writer{
-			Forward: file,
+			Forward: writer,
 			Profile: cachedColorProfile(file),
 		}
 		_, err := fmt.Fprint(&profileWriter, text)
@@ -278,7 +298,7 @@ func writeStyledWithCaps(writer io.Writer, caps terminalCaps, text string) error
 	}
 	if file := asFile(writer); file != nil && caps.hasProfile {
 		profileWriter := colorprofile.Writer{
-			Forward: file,
+			Forward: writer,
 			Profile: caps.profile,
 		}
 		_, err := fmt.Fprint(&profileWriter, text)

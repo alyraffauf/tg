@@ -158,6 +158,7 @@ func newPRReopenCommand(service *app.Service) *cobra.Command {
 
 type pullEditService interface {
 	cwdTargetResolver
+	ViewPull(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error)
 	EditPull(context.Context, app.EditTicketInput) (*app.UpdatedRecordResult, error)
 }
 
@@ -175,6 +176,10 @@ name, key, or definition AT-URI.
 
 Use --clear-labels to remove all labels, or combine it with --add-label to
 replace them.
+
+When none of --title, --body, --attach, --add-label, or --remove-label are
+supplied, tg opens your configured editor on the current title and body. Set
+--non-interactive or TG_INTERACTIVE=never to disable opening an editor.
 
 Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
 5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
@@ -200,7 +205,7 @@ warning.`,
 				return errors.New("cannot combine --clear-labels with --remove-label")
 			}
 			if title == nil && body == nil && len(attachments) == 0 && !labels.ClearLabels && len(labels.AddLabels) == 0 && len(labels.RemoveLabels) == 0 {
-				return errors.New("provide --title, --body, --attach, --add-label, --remove-label or --clear-labels")
+				return editTicketInEditor(cmd, "pull request", app.TicketKindPull, "tg-pull-request-*.md", repository, args[0], expectedCID, service, service.ViewPull, service.EditPull)
 			}
 			target, rkey, err := resolveTicketFlag(cmd.Context(), repository, args[0], app.TicketKindPull, service)
 			if err != nil {

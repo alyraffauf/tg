@@ -21,7 +21,7 @@ func newIdentityCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(ident *app.IdentityResult) {
+			return outputPaged(cmd, result, func(ident *app.IdentityResult) {
 				renderIdentity(cmd.OutOrStdout(), ident)
 			})
 		},

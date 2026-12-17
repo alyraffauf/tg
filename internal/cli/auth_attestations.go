@@ -15,7 +15,7 @@ func newAttestationsCommand(service *app.Service) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return output(cmd, result, func(result *app.AttestationListResult) {
+		return outputPaged(cmd, result, func(result *app.AttestationListResult) {
 			for _, item := range result.Items {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), item.Subject.URI)
 			}

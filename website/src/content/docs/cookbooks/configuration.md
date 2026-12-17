@@ -6,13 +6,14 @@ description: Config file, environment variables, and flags.
 `tg` resolves configuration values from the following sources, in increasing
 precedence (later sources override earlier ones):
 
-1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`. `quiet` is `false`. `verbose` is `0`. `debug` is `false`. `log` is `""`. Under `[write]`, `retries` is `1`, `backoff` is `exponential`, `retry-delay` is `250ms`, and `on-attest-failure` is `defer`. `ui.color` is `auto`. `ui.hyperlinks` is `auto`. `ui.graphics` is `auto`.
-2. **Primary config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`), replaced when `--config` or `TG_CONFIG` is set
-3. **Checkout Git config** — `tangled.user` in `.git/config` (account pinning only, set via `tg auth setup-git --account`)
-4. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
-5. **Additional config files** — `TG_CONFIG_FILES`, then repeatable `--config-file` flags in order
-6. **Key-value overrides** — `TG_CONFIG_ITEMS`, then repeatable `--config-set` flags in order
-7. **Dedicated command-line flags** — e.g. `--appview`
+1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`. `quiet` is `false`. `verbose` is `0`. `debug` is `false`. `log` is `""`. `pager` is `["less", "-FRX"]` (`diff-pager` inherits `pager`). `editor` falls back to `nano` (or `notepad` on Windows). `interactive` is `auto`. Under `[write]`, `retries` is `1`, `backoff` is `exponential`, `retry-delay` is `250ms`, and `on-attest-failure` is `defer`. `ui.color` is `auto`. `ui.hyperlinks` is `auto`. `ui.graphics` is `auto`.
+2. **Standard environment variables** — `PAGER` (for `pager`), `VISUAL` then `EDITOR` (for `editor`).
+3. **Primary config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`), replaced when `--config` or `TG_CONFIG` is set
+4. **Checkout Git config** — `tangled.user` in `.git/config` (account pinning only, set via `tg auth setup-git --account`)
+5. **`TG_*` environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`, `TG_PAGER`, `TG_EDITOR`, `TG_INTERACTIVE`)
+6. **Additional config files** — `TG_CONFIG_FILES`, then repeatable `--config-file` flags in order
+7. **Key-value overrides** — `TG_CONFIG_ITEMS`, then repeatable `--config-set` flags in order
+8. **Dedicated command-line flags** — e.g. `--appview`, `--no-pager`, `--non-interactive`
 
 The default primary config file is optional; a missing default file is not an
 error. Explicitly selected files (`--config`, `TG_CONFIG`, `--config-file`, and
@@ -35,6 +36,10 @@ quiet = false
 verbose = 0
 debug = false
 # log = "app=debug,http=info,indigo=warn"
+pager = ["less", "-FRX"]
+diff-pager = "delta"
+editor = ["code", "--wait"]
+interactive = "auto"
 
 [write]
 retries = 1
@@ -119,6 +124,34 @@ output are written as returned by the underlying operation.
 To preserve existing CLI flags, `-v` and `--version` continue to print the `tg`
 version, and `-q` remains shorthand for `--query` on `issue list` and `pr list`.
 Use the long flags `--quiet`, `--verbose`, and `--debug` globally.
+
+`pager` configures the pager used for human-readable read output when stdout is
+a terminal (`--json`, `--markdown`, streaming commands, and piped stdout bypass
+the pager). Set it to a command string (`"less -R"`), an argv array
+(`["less", "-FRX"]`), `true` (default `less -FRX`), or `false` / `""` / `"cat"`
+to disable paging. When `LESS` is unset, `tg` sets `LESS=FRX` for the pager
+process. If the pager cannot start or exits non-zero, `tg` prints a warning to
+stderr and writes the output directly.
+
+`diff-pager` configures the pager used for diff output (`tg pr diff`). When
+unset, it inherits `pager`. Set it to a diff viewer such as `"delta"` or
+`["delta", "--side-by-side"]`, or disable diff paging independently with
+`diff-pager = false`. Passing `--no-pager` disables both `pager` and
+`diff-pager`.
+
+`editor` configures the editor used when composing or editing issues, pull
+requests, comments, and strings interactively. Set it to a command string
+(`"code --wait"`) or an argv array (`["code", "--wait"]`). It overrides
+`VISUAL` and `EDITOR`, and can itself be overridden by `TG_EDITOR` or
+`--editor`.
+
+`interactive` controls whether `tg` opens editors and interactive prompts:
+`auto` (default — allows prompts and editors only on an interactive terminal,
+and requires an explicit editor when `TERM=dumb`), `always`, or `never`
+(disables editor launches, OAuth browser login, and interactive 2FA prompts).
+For compatibility with the official `tangled` CLI, `pager`, `diff-pager`,
+`editor`, and `interactive` are also read from a `[ui]` table in `config.toml`
+when the corresponding top-level key is not set.
 
 The `[write]` section controls bounded retries, backoff, and attestation
 failure handling for knot writes, merges, and attestations:
@@ -235,6 +268,12 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
 | `TG_UI_TEMPLATE`                     | `ui.template`             | Default output template (`default`, `json`, `markdown`, name, or expr)                                           |
 | `TG_TEMPLATE`                        | `template`                | Fallback default output template when `TG_UI_TEMPLATE` is unset                                                  |
 | `NO_COLOR`                           | —                         | When non-empty, disables colors under `ui.color = "auto"` and disables hyperlinks under `ui.hyperlinks = "auto"` |
+| `TG_PAGER`                           | `pager`                   | Pager command for terminal output (`false`, `cat`, or empty to disable)                                          |
+| `TG_DIFF_PAGER`                      | `diff-pager`              | Pager command for diff output (defaults to `pager`)                                                              |
+| `TG_EDITOR`                          | `editor`                  | Editor command for composing drafts (overrides `VISUAL` and `EDITOR`)                                            |
+| `TG_INTERACTIVE`                     | `interactive`             | Interactive mode (`auto`, `always`, or `never`)                                                                  |
+| `PAGER`                              | `pager`                   | Standard fallback pager (lower precedence than `config.toml`)                                                    |
+| `VISUAL`, `EDITOR`                   | `editor`                  | Standard fallback editor (lower precedence than `config.toml`)                                                   |
 
 ## Flags
 
@@ -264,6 +303,12 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
 | `--hyperlinks`        | When to emit OSC 8 terminal hyperlinks: `auto`, `always`, or `never`              |
 | `--graphics`          | Terminal graphics protocol for avatars: `auto`, `kitty`, or `none`                |
 | `-T`, `--template`    | Output template: `default`, `json`, `markdown`, named template, or expr           |
+| `--pager`             | Pager command for terminal output (`false`, `cat`, or empty to disable)           |
+| `--diff-pager`        | Pager command for diff output (defaults to `pager`)                               |
+| `--no-pager`          | Disable output paging (overrides `pager` and `diff-pager`)                        |
+| `--editor`            | Editor command for composing drafts                                               |
+| `--interactive`       | Interactive mode: `auto`, `always`, or `never`                                    |
+| `--non-interactive`   | Disable interactive prompts and editor launches (`--interactive never`)           |
 
 ## Repository creation host
 

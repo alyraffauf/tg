@@ -122,7 +122,7 @@ func runRepoCollaboratorsList(cmd *cobra.Command, service *app.Service, repoFlag
 	if err != nil {
 		return err
 	}
-	return outputWithMarkdown(cmd, result, func(w io.Writer, res *app.CollaboratorListResult) error {
+	return outputWithMarkdownPaged(cmd, result, func(w io.Writer, res *app.CollaboratorListResult) error {
 		err := renderCollaboratorListMarkdown(w, res.Items)
 		renderCommandRecordWarnings(cmd, res.Warnings)
 		return err

@@ -113,6 +113,7 @@ func TestEditIssueDraftLifecycle(t *testing.T) {
 }
 
 func TestIssueCreateRetainsEditedDraftWhenSubmissionFails(t *testing.T) {
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Bug report\n\nDetails\n", 0))
 	service := &testIssueCreateService{createError: errors.New("network unavailable")}
@@ -133,6 +134,7 @@ func TestIssueCreateRetainsEditedDraftWhenSubmissionFails(t *testing.T) {
 }
 
 func TestIssueCreateRemovesEditedDraftAfterSubmission(t *testing.T) {
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Bug report\n\nDetails\n", 0))
 	service := &testIssueCreateService{}
@@ -182,6 +184,7 @@ func TestIssueCreatePassesLabelsInExplicitAndEditorModes(t *testing.T) {
 	})
 
 	t.Run("editor mode", func(t *testing.T) {
+		setInteractiveTerminal(t)
 		pathLog := filepath.Join(t.TempDir(), "path")
 		t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Bug report\n\nDetails\n", 0))
 		service := &testIssueCreateService{}

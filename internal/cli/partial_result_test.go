@@ -70,6 +70,7 @@ func TestPullCreateReportsRetainedTicketBeforeReturningFailure(t *testing.T) {
 	})
 
 	t.Run("human keeps draft and does not claim success", func(t *testing.T) {
+		setInteractiveTerminal(t)
 		pathLog := filepath.Join(t.TempDir(), "path")
 		t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Pull title\n\nPull details\n", 0))
 		command := newPRCreateCommand(&testPullCreateService{createError: failure, partial: receipt})

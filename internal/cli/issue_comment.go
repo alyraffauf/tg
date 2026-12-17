@@ -23,7 +23,9 @@ func newIssueCommentCommand(service issueCommentService) *cobra.Command {
 		Use:   "comment <record-key|url|at-uri>",
 		Short: "Add a comment to an issue",
 		Long: `Add a comment to an issue identified by record key, Tangled web URL, or at:// URI.
-Without --body, --body-file, or --attach, tg opens $EDITOR.
+Without --body, --body-file, or --attach, tg opens your configured editor
+(editor config, TG_EDITOR, VISUAL, or EDITOR). Set --non-interactive or
+TG_INTERACTIVE=never to disable opening an editor.
 
 Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
 5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
@@ -94,7 +96,10 @@ func loadCommentDraft(cmd *cobra.Command, openEditor bool, body string) (comment
 	if !openEditor {
 		return commentDraft{Body: body}, false, nil
 	}
-	draft, err := editCommentDraft(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	if err := requireInteractiveEditor(cmd, "provide --body, --body-file, or --attach"); err != nil {
+		return commentDraft{}, false, err
+	}
+	draft, err := editCommentFromCommand(cmd)
 	if errors.Is(err, errCommentCreationCanceled) {
 		printCommandNotice(cmd, "Comment creation canceled.")
 		return commentDraft{}, true, nil

@@ -19,7 +19,7 @@ func newRepoSearchCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.RepoListResult) error {
+			return outputWithMarkdownPaged(cmd, result, func(w io.Writer, result *app.RepoListResult) error {
 				err := renderRepoListMarkdown(w, result.Items, true)
 				renderCommandRecordWarnings(cmd, result.Warnings)
 				return err

@@ -555,6 +555,14 @@ func (f *fakeWriteServices) CommentIssue(_ context.Context, _ app.Target, _, _ s
 	}, nil
 }
 
+func (*fakeWriteServices) ViewIssue(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error) {
+	return &app.ViewResult{}, nil
+}
+
+func (*fakeWriteServices) ViewPull(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error) {
+	return &app.ViewResult{}, nil
+}
+
 func (f *fakeWriteServices) EditIssue(_ context.Context, in app.EditTicketInput) (*app.UpdatedRecordResult, error) {
 	f.issueEdits++
 	return &app.UpdatedRecordResult{
@@ -1252,6 +1260,14 @@ type fakeTicketLabelService struct {
 
 func (f *fakeTicketLabelService) TargetFromCWD(context.Context) (app.Target, error) {
 	return app.Target{Handle: "aly.gg", Repo: "tg"}, nil
+}
+
+func (*fakeTicketLabelService) ViewIssue(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error) {
+	return &app.ViewResult{}, nil
+}
+
+func (*fakeTicketLabelService) ViewPull(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error) {
+	return &app.ViewResult{}, nil
 }
 
 func (f *fakeTicketLabelService) EditIssue(context.Context, app.EditTicketInput) (*app.UpdatedRecordResult, error) {

@@ -27,7 +27,7 @@ Accepts a record key, Tangled web URL, or at:// URI. Without --repo or a reposit
 			if err != nil {
 				return err
 			}
-			return output(cmd, pipelines, func(pipelines []app.Pipeline) {
+			return outputPaged(cmd, pipelines, func(pipelines []app.Pipeline) {
 				renderPipelineList(cmd.OutOrStdout(), pipelines)
 			})
 		},

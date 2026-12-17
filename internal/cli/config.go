@@ -37,11 +37,12 @@ type configTable map[string]any
 type configValue any
 
 // settings holds resolved CLI configuration values in increasing precedence:
-// defaults, primary config file (--config / TG_CONFIG / XDG config.toml),
-// checkout Git config (tangled.user for account pinning), TG_* environment
-// variables, layered config files (TG_CONFIG_FILES then --config-file),
-// per-command key=value overrides (TG_CONFIG_ITEMS then --config-set), and
-// dedicated command-line flags.
+// defaults, standard environment variables (PAGER, VISUAL, EDITOR), primary
+// config file (--config / TG_CONFIG / XDG config.toml), checkout Git config
+// (tangled.user for account pinning), TG_* environment variables, layered
+// config files (TG_CONFIG_FILES then --config-file), per-command key=value
+// overrides (TG_CONFIG_ITEMS then --config-set), and dedicated command-line
+// flags.
 type settings struct {
 	FosterKnot      string
 	Via             string
@@ -65,6 +66,7 @@ type settings struct {
 	Values          configTable
 	Write           app.WritePolicy
 	Templates       templateConfig
+	UISettings      uiSettings
 }
 
 type flagSettings struct {
@@ -112,6 +114,18 @@ type flagSettings struct {
 	TemplateSet        bool
 	JSONOutput         bool
 	MarkdownOutput     bool
+	Pager              string
+	PagerSet           bool
+	DiffPager          string
+	DiffPagerSet       bool
+	NoPager            bool
+	NoPagerSet         bool
+	Editor             string
+	EditorSet          bool
+	Interactive        string
+	InteractiveSet     bool
+	NonInteractive     bool
+	NonInteractiveSet  bool
 	StructuredOutput   bool
 	ConfigSet          bool
 	AppviewSet         bool
@@ -152,27 +166,28 @@ var uiEnvKeyMappings = []struct {
 
 func loadConfig(flags flagSettings) (settings, error) {
 	merged := defaultConfigTable()
+	uiValues := standardEnvUIValues()
 
-	if err := applyPrimaryConfigLayer(merged, flags); err != nil {
+	if err := applyPrimaryConfigLayer(merged, &uiValues, flags); err != nil {
 		return settings{}, err
 	}
-	accountExplicit := applyEnvLayer(merged)
-	if setAccount, err := applyAdditionalConfigFiles(merged, splitConfigFileList(os.Getenv(configFilesEnv)), configFilesEnv); err != nil {
-		return settings{}, err
-	} else if setAccount {
-		accountExplicit = true
-	}
-	if setAccount, err := applyAdditionalConfigFiles(merged, flags.ConfigFiles, configFileFlag); err != nil {
+	accountExplicit := applyEnvLayer(merged, &uiValues)
+	if setAccount, err := applyAdditionalConfigFiles(merged, &uiValues, splitConfigFileList(os.Getenv(configFilesEnv)), configFilesEnv); err != nil {
 		return settings{}, err
 	} else if setAccount {
 		accountExplicit = true
 	}
-	if setAccount, err := applyConfigOverrides(merged, splitConfigOverrideLines(os.Getenv(configItemsEnv)), configItemsEnv); err != nil {
+	if setAccount, err := applyAdditionalConfigFiles(merged, &uiValues, flags.ConfigFiles, configFileFlag); err != nil {
 		return settings{}, err
 	} else if setAccount {
 		accountExplicit = true
 	}
-	if setAccount, err := applyConfigOverrides(merged, flags.ConfigOverrides, configOverrideFl); err != nil {
+	if setAccount, err := applyConfigOverrides(merged, &uiValues, splitConfigOverrideLines(os.Getenv(configItemsEnv)), configItemsEnv); err != nil {
+		return settings{}, err
+	} else if setAccount {
+		accountExplicit = true
+	}
+	if setAccount, err := applyConfigOverrides(merged, &uiValues, flags.ConfigOverrides, configOverrideFl); err != nil {
 		return settings{}, err
 	} else if setAccount {
 		accountExplicit = true
@@ -181,7 +196,7 @@ func loadConfig(flags flagSettings) (settings, error) {
 		accountExplicit = true
 	}
 
-	resolved, err := resolveSettings(merged, accountExplicit, shouldDeferColorErrors(flags))
+	resolved, err := resolveSettings(merged, uiValues, flags, accountExplicit, shouldDeferColorErrors(flags))
 	if err != nil {
 		return settings{}, err
 	}
@@ -277,7 +292,7 @@ var knownWriteKeys = map[string]struct{}{
 	"on-attest-failure": {},
 }
 
-func applyPrimaryConfigLayer(merged configTable, flags flagSettings) error {
+func applyPrimaryConfigLayer(merged configTable, uiValues *configFileUIValues, flags flagSettings) error {
 	configPath := flags.ConfigPath
 	explicitConfig := flags.ConfigSet || configPath != ""
 	if !explicitConfig {
@@ -292,6 +307,7 @@ func applyPrimaryConfigLayer(merged configTable, flags flagSettings) error {
 		if err != nil {
 			return fmt.Errorf("read config %q: %w", configPath, err)
 		}
+		applyTableUIValues(uiValues, table)
 		mergeConfigTable(merged, normalizeKnownTopLevelKeys(table))
 		return nil
 	}
@@ -305,6 +321,7 @@ func applyPrimaryConfigLayer(merged configTable, flags flagSettings) error {
 			if err != nil {
 				return fmt.Errorf("read config %q: %w", candidate, err)
 			}
+			applyTableUIValues(uiValues, table)
 			mergeConfigTable(merged, normalizeKnownTopLevelKeys(table))
 			return nil
 		}
@@ -312,7 +329,7 @@ func applyPrimaryConfigLayer(merged configTable, flags flagSettings) error {
 	return nil
 }
 
-func applyEnvLayer(merged configTable) bool {
+func applyEnvLayer(merged configTable, uiValues *configFileUIValues) bool {
 	for _, mapping := range envKeyMappings {
 		if value := os.Getenv(mapping.env); value != "" {
 			merged[mapping.key] = value
@@ -327,7 +344,7 @@ func applyEnvLayer(merged configTable) bool {
 	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
 		merged["jetstream"] = value
 	}
-	applyNestedEnvLayer(merged)
+	applyNestedEnvLayer(merged, uiValues)
 	if value, present := os.LookupEnv("TG_ACCOUNT"); present && strings.TrimSpace(value) != "" {
 		merged["account"] = value
 		return true
@@ -335,7 +352,7 @@ func applyEnvLayer(merged configTable) bool {
 	return false
 }
 
-func applyNestedEnvLayer(merged configTable) {
+func applyNestedEnvLayer(merged configTable, uiValues *configFileUIValues) {
 	for _, mapping := range writeEnvKeyMappings {
 		if value := os.Getenv(mapping.env); value != "" {
 			setConfigPath(merged, []string{"write", mapping.key}, value)
@@ -346,6 +363,7 @@ func applyNestedEnvLayer(merged configTable) {
 			setConfigPath(merged, mapping.path, value)
 		}
 	}
+	applyTGEnvUIValues(uiValues)
 	if value, present := os.LookupEnv("TG_TEMPLATE"); present && strings.TrimSpace(value) != "" {
 		merged["template"] = value
 		setConfigPath(merged, []string{"ui", "template"}, value)
@@ -355,7 +373,7 @@ func applyNestedEnvLayer(merged configTable) {
 	}
 }
 
-func applyAdditionalConfigFiles(merged configTable, paths []string, source string) (bool, error) {
+func applyAdditionalConfigFiles(merged configTable, uiValues *configFileUIValues, paths []string, source string) (bool, error) {
 	var accountExplicit bool
 	for _, path := range paths {
 		if path == "" {
@@ -365,6 +383,7 @@ func applyAdditionalConfigFiles(merged configTable, paths []string, source strin
 		if err != nil {
 			return false, fmt.Errorf("read config file %q (%s): %w", path, source, err)
 		}
+		applyTableUIValues(uiValues, table)
 		normalized := normalizeKnownTopLevelKeys(table)
 		if _, hasAccount := normalized["account"]; hasAccount {
 			accountExplicit = true
@@ -374,13 +393,14 @@ func applyAdditionalConfigFiles(merged configTable, paths []string, source strin
 	return accountExplicit, nil
 }
 
-func applyConfigOverrides(merged configTable, items []string, source string) (bool, error) {
+func applyConfigOverrides(merged configTable, uiValues *configFileUIValues, items []string, source string) (bool, error) {
 	var accountExplicit bool
 	for _, item := range items {
 		path, value, err := parseConfigOverride(item)
 		if err != nil {
 			return false, fmt.Errorf("invalid config override %q (%s): %w", item, source, err)
 		}
+		applyOverrideUIValue(uiValues, path, value)
 		var setsAccount bool
 		value, setsAccount = normalizeConfigOverride(path, value)
 		if setsAccount {
@@ -565,7 +585,7 @@ func applyUIFlagLayer(merged configTable, flags flagSettings) {
 	}
 }
 
-func resolveSettings(merged configTable, accountExplicit, deferColorErrors bool) (settings, error) {
+func resolveSettings(merged configTable, uiValues configFileUIValues, flags flagSettings, accountExplicit, deferColorErrors bool) (settings, error) {
 	requestTimeout, err := resolveRequestTimeout(merged["request-timeout"])
 	if err != nil {
 		return settings{}, err
@@ -579,6 +599,10 @@ func resolveSettings(merged configTable, accountExplicit, deferColorErrors bool)
 		return settings{}, err
 	}
 	uiConfig, err := resolveTerminalConfig(merged, deferColorErrors)
+	if err != nil {
+		return settings{}, err
+	}
+	ui, err := resolveUISettingsLayered(uiValues, flags)
 	if err != nil {
 		return settings{}, err
 	}
@@ -627,6 +651,7 @@ func resolveSettings(merged configTable, accountExplicit, deferColorErrors bool)
 		Values:          merged,
 		Write:           writePolicy,
 		Templates:       templates,
+		UISettings:      ui,
 	}
 	if resolved.Anonymous {
 		resolved.ReadAuth = "none"

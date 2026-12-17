@@ -36,12 +36,14 @@ func newStringCreateCommand(service stringCreateService) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "create [<file>]",
 		Short: "Create a string",
-		Long: `Create a string from a file, standard input, or $EDITOR.
+		Long: `Create a string from a file, standard input, or your configured editor.
 
 Pass a file to read it. Pass "-" to read standard input. Without a file, tg
-opens $EDITOR when run in a terminal and otherwise reads standard input.
+opens your configured editor (editor config, TG_EDITOR, VISUAL, or EDITOR)
+when run interactively and otherwise reads standard input. Set --non-interactive
+or TG_INTERACTIVE=never to disable opening an editor.
 
-When reading from standard input or $EDITOR, set --filename. Contents must be
+When reading from standard input or an editor, set --filename. Contents must be
 valid UTF-8 and no larger than 100 MiB. Run "tg auth login" first.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -80,8 +82,23 @@ valid UTF-8 and no larger than 100 MiB. Run "tg auth login" first.`,
 
 func loadStringInput(cmd *cobra.Command, args []string, filenameFlag string) (contents, filename, draftPath string, canceled bool, err error) {
 	input := cmd.InOrStdin()
-	if len(args) == 0 && isTerminalInput(input) {
-		return editStringInput(cmd, filenameFlag)
+	if len(args) == 0 {
+		ui := uiSettingsFromCommand(cmd)
+		switch ui.Interactive {
+		case interactiveAlways:
+			return editStringInput(cmd, filenameFlag)
+		case interactiveNever:
+			if isTerminalInput(input) {
+				return "", "", "", false, errors.New("cannot open editor in non-interactive mode; pass a file path or pipe contents via standard input")
+			}
+		case interactiveAuto:
+			if isTerminalInput(input) {
+				if err = requireInteractiveEditor(cmd, "pass a file path or pipe contents via standard input"); err != nil {
+					return "", "", "", false, err
+				}
+				return editStringInput(cmd, filenameFlag)
+			}
+		}
 	}
 	contents, filename, err = stringContents(input, args, filenameFlag)
 	return contents, filename, "", false, err
@@ -91,7 +108,8 @@ func editStringInput(cmd *cobra.Command, filenameFlag string) (contents, filenam
 	if filenameFlag == "" {
 		return "", "", "", false, errors.New("provide --filename when composing in an editor")
 	}
-	draft, err := editDraft(cmd.Context(), "string", "tg-string-*", "", cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	ui := uiSettingsFromCommand(cmd)
+	draft, err := editDraftWithEditor(cmd.Context(), ui.Editor, "string", "tg-string-*", "", cmd.InOrStdin(), editorOutputWriter(cmd), cmd.ErrOrStderr())
 	if err != nil {
 		return "", "", "", false, err
 	}

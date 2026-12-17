@@ -49,6 +49,7 @@ func TestCommentCommandsOpenEditorWhenBodyIsOmitted(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			setInteractiveTerminal(t)
 			pathLog := filepath.Join(t.TempDir(), "path")
 			t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "A comment\n", 0))
 			service := &testCommentService{}
@@ -86,6 +87,7 @@ func TestCommentCommandExplicitBodyDoesNotOpenEditor(t *testing.T) {
 }
 
 func TestCommentCommandRetainsDraftWhenSubmissionFails(t *testing.T) {
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Unsubmitted comment\n", 0))
 	service := &testCommentService{commentError: errors.New("network unavailable")}

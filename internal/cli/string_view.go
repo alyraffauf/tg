@@ -29,7 +29,7 @@ Without a handle, tg uses your account.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(view *app.StringViewResult) {
+			return outputPaged(cmd, result, func(view *app.StringViewResult) {
 				out := cmd.OutOrStdout()
 				plainFields := []detailField{
 					{"Filename", view.Filename},

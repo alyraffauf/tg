@@ -13,6 +13,7 @@ import (
 )
 
 func TestPullCreateOpensEditorWhenTitleAndBodyAreOmitted(t *testing.T) {
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Pull title\n\nPull details\n", 0))
 	service := &testPullCreateService{}
@@ -32,6 +33,7 @@ func TestPullCreateOpensEditorWhenTitleAndBodyAreOmitted(t *testing.T) {
 }
 
 func TestPullCreateAllowsEmptyEditorBody(t *testing.T) {
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Pull title\n\n", 0))
 	service := &testPullCreateService{}
@@ -170,6 +172,7 @@ func TestPullCreateFillAllowsExplicitOverrides(t *testing.T) {
 }
 
 func TestPullCreateRetainsDraftWhenSubmissionFails(t *testing.T) {
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Pull title\n\nUnsubmitted details\n", 0))
 	service := &testPullCreateService{createError: errors.New("network unavailable")}
@@ -241,6 +244,7 @@ func TestPullCreatePassesLabelsInExplicitAndEditorModes(t *testing.T) {
 	})
 
 	t.Run("editor mode", func(t *testing.T) {
+		setInteractiveTerminal(t)
 		pathLog := filepath.Join(t.TempDir(), "path")
 		t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Pull title\n\nDetails\n", 0))
 		service := &testPullCreateService{}

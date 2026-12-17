@@ -32,7 +32,7 @@ func newRepoTreeCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(tree *app.GitTreeResult) {
+			return outputPaged(cmd, result, func(tree *app.GitTreeResult) {
 				renderGitTreeWithTarget(cmd.OutOrStdout(), tree, target.String())
 			})
 		},
@@ -97,7 +97,7 @@ func newRepoCommitsCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(list *app.GitCommitListResult) {
+			return outputPaged(cmd, result, func(list *app.GitCommitListResult) {
 				renderGitCommitsWithTarget(cmd.OutOrStdout(), list, target.String())
 			})
 		},
@@ -127,7 +127,7 @@ func newRepoBranchesCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(list *app.GitBranchListResult) {
+			return outputPaged(cmd, result, func(list *app.GitBranchListResult) {
 				renderGitBranchesWithTarget(cmd.OutOrStdout(), list, target.String())
 			})
 		},

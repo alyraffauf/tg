@@ -20,7 +20,7 @@ func newAuthStatusCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(r *app.AuthStatusResult) {
+			return outputPaged(cmd, result, func(r *app.AuthStatusResult) {
 				out := cmd.OutOrStdout()
 				var avatars *avatarSet
 				if r.Authenticated {

@@ -26,8 +26,10 @@ func newIssueCreateCommand(service issueCreateService) *cobra.Command {
 		Short: "Create an issue",
 		Long: `Create an issue.
 
-Without a title or body flag, tg opens $EDITOR. Write the title on the first
-line, leave the second line blank, and write the body below it.
+Without a title or body flag, tg opens your configured editor (editor config,
+TG_EDITOR, VISUAL, or EDITOR). Write the title on the first line, leave the
+second line blank, and write the body below it. Set --non-interactive or
+TG_INTERACTIVE=never to disable opening an editor.
 
 Pass --label (repeatable) to apply repository labels by exact name, key, or
 definition AT-URI.
@@ -69,12 +71,16 @@ func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repos
 	if cmd.Flags().Changed("body") || cmd.Flags().Changed("body-file") {
 		return errors.New("title is required when --body or --body-file is used")
 	}
+	if err := requireInteractiveEditor(cmd, "provide a title argument (and optionally --body or --body-file)"); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	target, err := resolveTargetFlag(ctx, repository, service)
 	if err != nil {
 		return err
 	}
-	draft, err := editIssueDraft(ctx, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	ui := uiSettingsFromCommand(cmd)
+	draft, err := editIssueDraftWithEditor(ctx, ui.Editor, cmd.InOrStdin(), editorOutputWriter(cmd), cmd.ErrOrStderr())
 	if errors.Is(err, errTitledDraftCanceled) {
 		if !isQuiet(cmd) {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Issue creation canceled.")

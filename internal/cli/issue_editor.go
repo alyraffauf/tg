@@ -25,11 +25,23 @@ type titledDraft struct {
 }
 
 func editTitledDraft(ctx context.Context, kind, pattern, template string, input io.Reader, output, errorOutput io.Writer) (titledDraft, error) {
-	edited, err := editDraft(ctx, kind, pattern, template, input, output, errorOutput)
+	spec, _, err := resolveEditorSetting(configRawValue{}, flagSettings{})
+	if err != nil {
+		return titledDraft{}, fmt.Errorf("open %s editor: %w", kind, err)
+	}
+	return editTitledDraftWithSentinel(ctx, spec, kind, pattern, template, titledDraftSentinel, input, output, errorOutput)
+}
+
+func editTitledDraftWithEditor(ctx context.Context, spec programSpec, kind, pattern, template string, input io.Reader, output, errorOutput io.Writer) (titledDraft, error) {
+	return editTitledDraftWithSentinel(ctx, spec, kind, pattern, template, titledDraftSentinel, input, output, errorOutput)
+}
+
+func editTitledDraftWithSentinel(ctx context.Context, spec programSpec, kind, pattern, template, sentinel string, input io.Reader, output, errorOutput io.Writer) (titledDraft, error) {
+	edited, err := editDraftWithEditor(ctx, spec, kind, pattern, template, input, output, errorOutput)
 	if err != nil {
 		return titledDraft{}, err
 	}
-	title, body, err := parseTitledDraft(edited.Contents)
+	title, body, err := parseTitledDraftWithSentinel(edited.Contents, sentinel)
 	if errors.Is(err, errTitledDraftCanceled) {
 		removeDraft(edited.Path, kind, errorOutput)
 		return titledDraft{}, err
@@ -44,11 +56,54 @@ func editIssueDraft(ctx context.Context, input io.Reader, output, errorOutput io
 	return editTitledDraft(ctx, "issue", "tg-issue-*.md", issueDraftTemplate, input, output, errorOutput)
 }
 
+func editIssueDraftWithEditor(ctx context.Context, spec programSpec, input io.Reader, output, errorOutput io.Writer) (titledDraft, error) {
+	return editTitledDraftWithEditor(ctx, spec, "issue", "tg-issue-*.md", issueDraftTemplate, input, output, errorOutput)
+}
+
+func existingTitledDraftTemplate(title, body string) (template, sentinel string) {
+	sentinel = uniqueTitledDraftSentinel(title, body)
+	var out strings.Builder
+	out.WriteString(strings.TrimSpace(title))
+	out.WriteString("\n\n")
+	if body != "" {
+		out.WriteString(body)
+		if !strings.HasSuffix(body, "\n") {
+			out.WriteByte('\n')
+		}
+		out.WriteByte('\n')
+	}
+	out.WriteString(sentinel)
+	out.WriteString("\n<!-- Edit the title above, leave the second line blank, and edit the body below. -->\n")
+	return out.String(), sentinel
+}
+
+func uniqueTitledDraftSentinel(title, body string) string {
+	combined := strings.ReplaceAll(title+"\n"+body, "\r\n", "\n")
+	candidate := titledDraftSentinel
+	for n := 2; containsLine(combined, candidate); n++ {
+		candidate = fmt.Sprintf("<!-- tg: everything below this line is ignored (%d) -->", n)
+	}
+	return candidate
+}
+
+func containsLine(text, target string) bool {
+	for line := range strings.SplitSeq(text, "\n") {
+		if line == target {
+			return true
+		}
+	}
+	return false
+}
+
 func parseTitledDraft(document string) (string, string, error) {
+	return parseTitledDraftWithSentinel(document, titledDraftSentinel)
+}
+
+func parseTitledDraftWithSentinel(document, sentinel string) (string, string, error) {
 	document = strings.ReplaceAll(document, "\r\n", "\n")
 	lines := strings.Split(document, "\n")
 	for index, line := range lines {
-		if line == titledDraftSentinel {
+		if line == sentinel {
 			lines = lines[:index]
 			break
 		}

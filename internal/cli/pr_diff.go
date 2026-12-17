@@ -17,8 +17,13 @@ func newPRDiffCommand(service *app.Service) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "diff <record-key|url|at-uri>",
 		Short: "Print the latest patch for a pull request",
-		Long:  "Print the latest patch for a pull request identified by record key, Tangled web URL, or at:// URI.",
-		Args:  cobra.ExactArgs(1),
+		Long: `Print the latest unified diff patch for a pull request identified by record key,
+Tangled web URL, or at:// URI.
+
+On a terminal, human output is piped through diff-pager (or pager when
+diff-pager is unset). Use --diff-pager, TG_DIFF_PAGER, or --no-pager to
+control paging.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindPull, service)
@@ -29,29 +34,45 @@ func newPRDiffCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			mode, err := resolveOutputMode(cmd)
-			if err != nil {
-				return err
-			}
-			if mode.kind != outputHuman {
-				var writeErr error
-				if outErr := output(cmd, app.PullDiffResult{Patch: string(patch.Patch)}, func(diff app.PullDiffResult) {
-					if wErr := renderPatchDiff(cmd.OutOrStdout(), []byte(diff.Patch)); wErr != nil {
-						writeErr = fmt.Errorf("write patch: %w", wErr)
-					}
-				}); outErr != nil {
-					return outErr
-				}
-				return writeErr
-			}
-			if err := renderPatchDiff(cmd.OutOrStdout(), patch.Patch); err != nil {
-				return fmt.Errorf("write patch: %w", err)
-			}
-			return nil
+			return writePRDiff(cmd, patch.Patch)
 		},
 	}
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	return command
+}
+
+func writePRDiff(cmd *cobra.Command, patch []byte) error {
+	mode, err := resolveOutputMode(cmd)
+	if err != nil {
+		return err
+	}
+	if mode.kind != outputHuman {
+		var writeErr error
+		if outErr := output(cmd, app.PullDiffResult{Patch: string(patch)}, func(diff app.PullDiffResult) {
+			if wErr := renderPatchDiff(cmd.OutOrStdout(), []byte(diff.Patch)); wErr != nil {
+				writeErr = fmt.Errorf("write patch: %w", wErr)
+			}
+		}); outErr != nil {
+			return outErr
+		}
+		return writeErr
+	}
+	ui := uiSettingsFromCommand(cmd)
+	if ui.DiffPager.Enabled() && isTerminalWriter(cmd.OutOrStdout()) {
+		payload := patch
+		if !ui.DiffPagerExplicit {
+			buf := newTerminalBuffer(cmd.OutOrStdout())
+			if err := renderPatchDiff(buf, patch); err != nil {
+				return fmt.Errorf("write patch: %w", err)
+			}
+			payload = buf.Bytes()
+		}
+		return writeDiffOutput(cmd, payload)
+	}
+	if err := renderPatchDiff(cmd.OutOrStdout(), patch); err != nil {
+		return fmt.Errorf("write patch: %w", err)
+	}
+	return nil
 }
 
 func renderPatchDiff(writer io.Writer, patch []byte) error {

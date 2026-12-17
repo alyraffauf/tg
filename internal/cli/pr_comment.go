@@ -30,7 +30,9 @@ func newPRCommentCommand(service pullCommentService) *cobra.Command {
 		Use:   "comment <record-key|url|at-uri>",
 		Short: "Add a comment to a pull request",
 		Long: `Add a comment to a pull request identified by record key, Tangled web URL, or
-at:// URI. Without --body, --body-file, or --attach, tg opens $EDITOR.
+at:// URI. Without --body, --body-file, or --attach, tg opens your configured
+editor (editor config, TG_EDITOR, VISUAL, or EDITOR). Set --non-interactive or
+TG_INTERACTIVE=never to disable opening an editor.
 
 Pass --revision with a full 40- or 64-character commit SHA or a local Git
 revision to pin the comment to a commit.

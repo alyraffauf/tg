@@ -28,7 +28,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(perms *app.RepoPermissionsResult) {
+			return outputPaged(cmd, result, func(perms *app.RepoPermissionsResult) {
 				renderRepoPermissions(cmd.OutOrStdout(), perms)
 			})
 		},

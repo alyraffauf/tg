@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -24,6 +25,7 @@ func newIssueReopenCommand(service *app.Service) *cobra.Command {
 
 type issueEditService interface {
 	cwdTargetResolver
+	ViewIssue(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error)
 	EditIssue(context.Context, app.EditTicketInput) (*app.UpdatedRecordResult, error)
 }
 
@@ -41,6 +43,10 @@ name, key, or definition AT-URI.
 
 Use --clear-labels to remove all labels, or combine it with --add-label to
 replace them.
+
+When none of --title, --body, --attach, --add-label, or --remove-label are
+supplied, tg opens your configured editor on the current title and body. Set
+--non-interactive or TG_INTERACTIVE=never to disable opening an editor.
 
 Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
 5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
@@ -66,7 +72,7 @@ warning.`,
 				return errors.New("cannot combine --clear-labels with --remove-label")
 			}
 			if title == nil && body == nil && len(attachments) == 0 && !labels.ClearLabels && len(labels.AddLabels) == 0 && len(labels.RemoveLabels) == 0 {
-				return errors.New("provide --title, --body, --attach, --add-label, --remove-label or --clear-labels")
+				return editTicketInEditor(cmd, "issue", app.TicketKindIssue, "tg-issue-*.md", repository, args[0], expectedCID, service, service.ViewIssue, service.EditIssue)
 			}
 			target, rkey, err := resolveTicketFlag(cmd.Context(), repository, args[0], app.TicketKindIssue, service)
 			if err != nil {
@@ -97,6 +103,70 @@ warning.`,
 	command.Flags().StringVarP(&titleText, "title", "t", "", "New title")
 	command.Flags().StringVarP(&bodyText, "body", "b", "", "New body")
 	return command
+}
+
+func editTicketInEditor(
+	cmd *cobra.Command,
+	kind string,
+	ticketKind app.TicketKind,
+	pattern, repository, ref, expectedCID string,
+	resolver cwdTargetResolver,
+	viewFn func(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error),
+	editFn func(context.Context, app.EditTicketInput) (*app.UpdatedRecordResult, error),
+) error {
+	if err := requireInteractiveEditor(cmd, "provide --title, --body, --attach, --add-label, --remove-label or --clear-labels"); err != nil {
+		return err
+	}
+	ctx := cmd.Context()
+	target, rkey, err := resolveTicketFlag(ctx, repository, ref, ticketKind, resolver)
+	if err != nil {
+		return err
+	}
+	current, err := viewFn(ctx, target, rkey)
+	if err != nil {
+		return err
+	}
+	ui := uiSettingsFromCommand(cmd)
+	template, sentinel := existingTitledDraftTemplate(current.Title, current.Body)
+	draft, err := editTitledDraftWithSentinel(ctx, ui.Editor, kind, pattern, template, sentinel, cmd.InOrStdin(), editorOutputWriter(cmd), cmd.ErrOrStderr())
+	if errors.Is(err, errTitledDraftCanceled) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Edit canceled.")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	currentTitle := strings.TrimSpace(current.Title)
+	currentBody := strings.Trim(strings.ReplaceAll(current.Body, "\r\n", "\n"), "\n")
+	var newTitle, newBody *string
+	if draft.Title != currentTitle {
+		newTitle = &draft.Title
+	}
+	if draft.Body != currentBody {
+		newBody = &draft.Body
+	}
+	if newTitle == nil && newBody == nil {
+		removeTitledDraft(draft.Path, kind, cmd.ErrOrStderr())
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "No changes.")
+		return nil
+	}
+	swapCID := expectedCID
+	if swapCID == "" {
+		swapCID = current.CID
+	}
+	result, err := editFn(ctx, app.EditTicketInput{
+		Target:      target,
+		Rkey:        rkey,
+		Title:       newTitle,
+		Body:        newBody,
+		ExpectedCID: swapCID,
+	})
+	if err != nil {
+		return fmt.Errorf("%w; draft saved to %s", err, draft.Path)
+	}
+	removeTitledDraft(draft.Path, kind, cmd.ErrOrStderr())
+	setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: ticketKind == app.TicketKindPull, writeKind: kind, writeAction: "edited"})
+	return output(cmd, result, func(*app.UpdatedRecordResult) {})
 }
 
 func newIssueStateCommand(service *app.Service, use, state string) *cobra.Command {

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/spf13/cobra"
 )
 
 func TestLoginPassword(t *testing.T) {
@@ -353,5 +354,54 @@ func TestIsSSHSession(t *testing.T) {
 				t.Fatalf("isSSHSession() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestAuthLoginOAuthRejectedInNonInteractiveMode(t *testing.T) {
+	cmd := newAuthLoginCommand(nil)
+	cmd.SetContext(withUISettings(context.Background(), uiSettings{Interactive: interactiveNever}))
+	cmd.SetArgs([]string{"alice.example"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "interactive session") {
+		t.Fatalf("Execute() error = %v, want interactive session error", err)
+	}
+}
+
+func TestWaitForOAuthLoginFailsWhenBrowserAndPromptUnavailable(t *testing.T) {
+	origBrowser := launchBrowser
+	origIn := isTerminalInput
+	origOut := isTerminal
+	t.Cleanup(func() {
+		launchBrowser = origBrowser
+		isTerminalInput = origIn
+		isTerminal = origOut
+	})
+	launchBrowser = func(context.Context, string) error { return errors.New("no browser") }
+	isTerminalInput = func(io.Reader) bool { return false }
+	isTerminal = func(io.Writer) bool { return false }
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(withUISettings(context.Background(), uiSettings{Interactive: interactiveAuto}))
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+
+	var out bytes.Buffer
+	err := waitForOAuthLogin(
+		context.Background(),
+		cmd,
+		"127.0.0.1:12345",
+		"https://example.com/oauth",
+		false,
+		newTransientOutput(&out),
+		&out,
+		make(chan error, 1),
+		func(context.Context, url.Values) error { return nil },
+	)
+	if err == nil || !strings.Contains(err.Error(), "could not open browser") || !strings.Contains(err.Error(), "--password-stdin") {
+		t.Fatalf("waitForOAuthLogin() error = %v, want actionable browser/non-interactive error", err)
 	}
 }

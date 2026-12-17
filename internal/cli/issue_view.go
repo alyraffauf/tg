@@ -60,7 +60,7 @@ comment in your browser, use "tg browse --comment <record-key | at://...>".`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, view, func(view *app.ViewResult) {
+			return outputPaged(cmd, view, func(view *app.ViewResult) {
 				out := cmd.OutOrStdout()
 				fetcher, _ := service.(avatarFetcher)
 				avatars := loadAvatarsForWriter(ctx, fetcher, out, ticketViewAvatarDIDs(view, showComments))

@@ -56,7 +56,7 @@ select a specific workflow).`,
 				return err
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String()})
-			return output(cmd, pipeline, func(pipeline *app.Pipeline) {
+			return outputPaged(cmd, pipeline, func(pipeline *app.Pipeline) {
 				renderPipelineDetail(cmd.OutOrStdout(), pipeline)
 			})
 		},

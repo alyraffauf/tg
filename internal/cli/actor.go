@@ -43,7 +43,7 @@ func newActorProfileCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(profile *app.ActorProfileResult) {
+			return outputPaged(cmd, result, func(profile *app.ActorProfileResult) {
 				out := cmd.OutOrStdout()
 				avatars := loadAvatarsForWriter(cmd.Context(), service, out, []string{profile.DID})
 				avatars.transmit(out)
@@ -73,7 +73,7 @@ func newActorActivityCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(activity *app.ActorActivityResult) {
+			return outputPaged(cmd, result, func(activity *app.ActorActivityResult) {
 				renderActorActivity(cmd.OutOrStdout(), activity)
 			})
 		},
@@ -97,7 +97,7 @@ func newActorSearchCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(found *app.ActorSearchResult) {
+			return outputPaged(cmd, result, func(found *app.ActorSearchResult) {
 				renderActorSearch(cmd.OutOrStdout(), found)
 			})
 		},
@@ -126,7 +126,7 @@ to inspect your active logged-in account.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(commit *app.LatestCommitResult) {
+			return outputPaged(cmd, result, func(commit *app.LatestCommitResult) {
 				renderLatestCommit(cmd.OutOrStdout(), commit)
 			})
 		},

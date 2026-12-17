@@ -80,9 +80,7 @@ func TestStringContents(t *testing.T) {
 }
 
 func TestStringCreateOpensEditorForTerminalInput(t *testing.T) {
-	originalIsTerminalInput := isTerminalInput
-	t.Cleanup(func() { isTerminalInput = originalIsTerminalInput })
-	isTerminalInput = func(io.Reader) bool { return true }
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "package main\n", 0))
 	service := &testStringCreateService{}
@@ -165,9 +163,7 @@ func TestStringCreateExplicitInputsDoNotOpenEditorForTerminalInput(t *testing.T)
 }
 
 func TestStringCreateRetainsDraftWhenSubmissionFails(t *testing.T) {
-	originalIsTerminalInput := isTerminalInput
-	t.Cleanup(func() { isTerminalInput = originalIsTerminalInput })
-	isTerminalInput = func(io.Reader) bool { return true }
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "unsubmitted contents\n", 0))
 	service := &testStringCreateService{createError: errors.New("network unavailable")}
@@ -184,9 +180,7 @@ func TestStringCreateRetainsDraftWhenSubmissionFails(t *testing.T) {
 }
 
 func TestStringCreateRequiresFilenameBeforeOpeningEditor(t *testing.T) {
-	originalIsTerminalInput := isTerminalInput
-	t.Cleanup(func() { isTerminalInput = originalIsTerminalInput })
-	isTerminalInput = func(io.Reader) bool { return true }
+	setInteractiveTerminal(t)
 	t.Setenv("EDITOR", filepath.Join(t.TempDir(), "missing-editor"))
 	command := newStringCreateCommand(nil)
 	command.SetErr(io.Discard)
@@ -198,9 +192,7 @@ func TestStringCreateRequiresFilenameBeforeOpeningEditor(t *testing.T) {
 }
 
 func TestStringCreateCancelsEmptyEditorDraft(t *testing.T) {
-	originalIsTerminalInput := isTerminalInput
-	t.Cleanup(func() { isTerminalInput = originalIsTerminalInput })
-	isTerminalInput = func(io.Reader) bool { return true }
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "", 0))
 	service := &testStringCreateService{}
@@ -216,6 +208,41 @@ func TestStringCreateCancelsEmptyEditorDraft(t *testing.T) {
 		t.Fatalf("CreateString() calls = %d, want 0", service.calls)
 	}
 	assertDraftRemoved(t, pathLog)
+}
+
+func TestStringCreateNonInteractiveBehavior(t *testing.T) {
+	t.Run("rejects TTY without file in non-interactive mode", func(t *testing.T) {
+		setInteractiveTerminal(t)
+		cmd := newStringCreateCommand(&testStringCreateService{})
+		cmd.SetContext(withUISettings(context.Background(), uiSettings{Interactive: interactiveNever}))
+		cmd.SetArgs([]string{"--filename", "note.txt"})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "non-interactive mode") {
+			t.Fatalf("Execute() error = %v", err)
+		}
+	})
+
+	t.Run("reads piped stdin in non-interactive mode", func(t *testing.T) {
+		originalIsTerminalInput := isTerminalInput
+		t.Cleanup(func() { isTerminalInput = originalIsTerminalInput })
+		isTerminalInput = func(io.Reader) bool { return false }
+
+		service := &testStringCreateService{}
+		cmd := newStringCreateCommand(service)
+		cmd.SetContext(withUISettings(context.Background(), uiSettings{Interactive: interactiveNever}))
+		cmd.SetArgs([]string{"--filename", "stdin.txt"})
+		cmd.SetIn(strings.NewReader("piped body"))
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if service.input.Contents != "piped body" {
+			t.Fatalf("contents = %q", service.input.Contents)
+		}
+	})
 }
 
 type testStringCreateService struct {

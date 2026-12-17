@@ -39,7 +39,7 @@ remote in the current directory.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, info, func(result *app.SpindleInfoResult) {
+			return outputPaged(cmd, info, func(result *app.SpindleInfoResult) {
 				renderSpindleInfo(cmd.OutOrStdout(), result)
 			})
 		},

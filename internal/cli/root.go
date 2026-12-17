@@ -97,6 +97,7 @@ func newRootWithDefaults(service *app.Service, defaults rootDefaults) *cobra.Com
 		dummy.SetContext(ctx)
 		return completeTemplateFlag(dummy, nil, toComplete)
 	})
+	_ = rootCmd.RegisterFlagCompletionFunc("interactive", completeStaticValues("auto", "always", "never"))
 
 	auth := newAuthCommand(service)
 	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthSetupGitCommand(service, defaults.explicitAccount, defaults.accountExplicit), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
@@ -210,6 +211,7 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		logger:          loggers.CLI,
 		templates:       cfg.Templates,
 	})
+	root.SetContext(withUISettings(context.Background(), cfg.UISettings))
 	root.SetArgs(arguments)
 	root.SetIn(input)
 	root.SetOut(output)
@@ -314,6 +316,12 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	colorFlag, _ := flags.GetString("color")
 	hyperlinksFlag, _ := flags.GetString("hyperlinks")
 	graphicsFlag, _ := flags.GetString("graphics")
+	pager, _ := flags.GetString("pager")
+	diffPager, _ := flags.GetString("diff-pager")
+	noPager, _ := flags.GetBool("no-pager")
+	editorCmd, _ := flags.GetString("editor")
+	interactive, _ := flags.GetString("interactive")
+	nonInteractive, _ := flags.GetBool("non-interactive")
 	jsonOutput, _ := flags.GetBool("json")
 	markdownOutput, _ := flags.GetBool("markdown")
 	prettyOutput, _ := command.Flags().GetBool("pretty")
@@ -345,8 +353,14 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		Hyperlinks: hyperlinksFlag, HyperlinksSet: flags.Changed("hyperlinks"),
 		Graphics: graphicsFlag, GraphicsSet: flags.Changed("graphics"),
 		Template: templateFlag, TemplateSet: templateSet,
-		JSONOutput:       jsonOutput,
-		MarkdownOutput:   markdownOutput,
+		JSONOutput:     jsonOutput,
+		MarkdownOutput: markdownOutput,
+		Pager:          pager, PagerSet: flags.Changed("pager"),
+		DiffPager: diffPager, DiffPagerSet: flags.Changed("diff-pager"),
+		NoPager: noPager, NoPagerSet: flags.Changed("no-pager"),
+		Editor: editorCmd, EditorSet: flags.Changed("editor"),
+		Interactive: interactive, InteractiveSet: flags.Changed("interactive"),
+		NonInteractive: nonInteractive, NonInteractiveSet: flags.Changed("non-interactive"),
 		StructuredOutput: jsonOutput || markdownOutput || prettyOutput || (templateSet && templateFlag != "default"),
 	}, nil
 }
@@ -382,6 +396,12 @@ func configureRootWithDefaults(rootCmd *cobra.Command, defaultQuiet bool) {
 	rootCmd.PersistentFlags().String("color", string(colorAuto), "When to colorize output: auto, always, or never")
 	rootCmd.PersistentFlags().String("hyperlinks", string(hyperlinksAuto), "When to emit OSC 8 terminal hyperlinks: auto, always, or never")
 	rootCmd.PersistentFlags().String("graphics", string(graphicsAuto), "Terminal graphics protocol for avatars: auto, kitty, or none")
+	rootCmd.PersistentFlags().String("pager", "", "Pager command for terminal output (false, cat, or empty to disable)")
+	rootCmd.PersistentFlags().String("diff-pager", "", "Pager command for diff output (defaults to pager)")
+	rootCmd.PersistentFlags().Bool("no-pager", false, "Disable output paging (overrides pager and diff-pager)")
+	rootCmd.PersistentFlags().String("editor", "", "Editor command for composing drafts")
+	rootCmd.PersistentFlags().String("interactive", "auto", "Interactive mode: auto, always, or never")
+	rootCmd.PersistentFlags().Bool("non-interactive", false, "Disable interactive prompts and editor launches (shorthand for --interactive never)")
 }
 
 func completeStaticValues(values ...string) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {

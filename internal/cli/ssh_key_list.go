@@ -27,7 +27,7 @@ Without a handle, tg lists keys on your account.`,
 			if err != nil {
 				return err
 			}
-			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.SSHKeyListResult) error {
+			return outputWithMarkdownPaged(cmd, result, func(w io.Writer, result *app.SSHKeyListResult) error {
 				err := renderSSHKeyListMarkdown(w, result.Items)
 				renderCommandRecordWarnings(cmd, result.Warnings)
 				return err

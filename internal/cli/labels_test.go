@@ -15,6 +15,7 @@ import (
 )
 
 type labelEditRecorder struct {
+	view        *app.ViewResult
 	target      app.Target
 	rkey        string
 	title, body *string
@@ -28,6 +29,17 @@ type labelEditRecorder struct {
 func (recorder *labelEditRecorder) TargetFromCWD(context.Context) (app.Target, error) {
 	recorder.cwdCalls++
 	return app.Target{Handle: "alice.test", Repo: "project"}, nil
+}
+
+func (recorder *labelEditRecorder) ViewIssue(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error) {
+	if recorder.view != nil {
+		return recorder.view, nil
+	}
+	return &app.ViewResult{Rkey: "ticket", CID: "snapshot-cid", Title: "Current title", Body: "Current body"}, nil
+}
+
+func (recorder *labelEditRecorder) ViewPull(ctx context.Context, target app.Target, rkey string, opts ...app.ViewOptions) (*app.ViewResult, error) {
+	return recorder.ViewIssue(ctx, target, rkey, opts...)
 }
 
 func (recorder *labelEditRecorder) EditIssue(_ context.Context, input app.EditTicketInput) (*app.UpdatedRecordResult, error) {

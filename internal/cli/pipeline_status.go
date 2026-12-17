@@ -76,7 +76,7 @@ func runPipelineStatuses(cmd *cobra.Command, service pipelineStatusService, targ
 	if err != nil {
 		return err
 	}
-	if err = output(cmd, statuses, func(result *app.PipelineStatusesResult) {
+	if err = outputPaged(cmd, statuses, func(result *app.PipelineStatusesResult) {
 		renderPipelineStatuses(cmd.OutOrStdout(), result)
 	}); err != nil {
 		return err
@@ -92,7 +92,7 @@ func runPipelineBranchStatus(cmd *cobra.Command, service pipelineStatusService, 
 	if err != nil {
 		return err
 	}
-	if err = output(cmd, status.Pipeline, func(pipeline *app.Pipeline) {
+	if err = outputPaged(cmd, status.Pipeline, func(pipeline *app.Pipeline) {
 		renderPipelineDetail(cmd.OutOrStdout(), pipeline)
 	}); err != nil {
 		return err

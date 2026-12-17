@@ -43,6 +43,18 @@ protocol = "ssh"
 # Fine-grained diagnostic log filter (e.g. "debug", "app=debug,http=trace,indigo=warn").
 # log = ""
 
+# Pager command for human terminal output (string, argv array, or false/""/"cat" to disable).
+# pager = ["less", "-FRX"]
+
+# Pager command for diff output (such as tg pr diff). Inherits pager when omitted.
+# diff-pager = "delta"
+
+# Editor command for composing drafts (string or argv array). Falls back to VISUAL, EDITOR, then nano.
+# editor = "nvim"
+
+# Interactive mode: "auto" (default), "always", or "never".
+# interactive = "auto"
+
 # Write retry, backoff, and attestation failure handling.
 # [write]
 # Maximum attempts per write step (1 disables retries; max 10).

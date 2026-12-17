@@ -37,6 +37,7 @@ func TestIssueCreatePassesRepeatableAttachments(t *testing.T) {
 }
 
 func TestIssueCreateEditorWorkflowPassesAttachments(t *testing.T) {
+	setInteractiveTerminal(t)
 	pathLog := filepath.Join(t.TempDir(), "path")
 	t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Bug report\n\nSee ![clip](demo.mp4)\n", 0))
 	service := &testIssueCreateService{}
@@ -217,6 +218,14 @@ type attachEditRecorder struct {
 
 func (*attachEditRecorder) TargetFromCWD(context.Context) (app.Target, error) {
 	return app.Target{Handle: "alice.test", Repo: "project"}, nil
+}
+
+func (*attachEditRecorder) ViewIssue(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error) {
+	return &app.ViewResult{}, nil
+}
+
+func (*attachEditRecorder) ViewPull(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error) {
+	return &app.ViewResult{}, nil
 }
 
 func (r *attachEditRecorder) EditIssue(_ context.Context, input app.EditTicketInput) (*app.UpdatedRecordResult, error) {

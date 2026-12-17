@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -24,8 +26,8 @@ type commentDraft struct {
 	Path string
 }
 
-func editCommentDraft(ctx context.Context, input io.Reader, output, errorOutput io.Writer) (commentDraft, error) {
-	edited, err := editDraft(ctx, "comment", "tg-comment-*.md", commentDraftTemplate, input, output, errorOutput)
+func editCommentDraftWithEditor(ctx context.Context, spec programSpec, input io.Reader, output, errorOutput io.Writer) (commentDraft, error) {
+	edited, err := editDraftWithEditor(ctx, spec, "comment", "tg-comment-*.md", commentDraftTemplate, input, output, errorOutput)
 	if err != nil {
 		return commentDraft{}, err
 	}
@@ -37,12 +39,12 @@ func editCommentDraft(ctx context.Context, input io.Reader, output, errorOutput 
 	return commentDraft{Body: body, Path: edited.Path}, nil
 }
 
-func editExistingCommentDraft(ctx context.Context, currentBody string, input io.Reader, output, errorOutput io.Writer) (commentDraft, error) {
+func editExistingCommentDraftWithEditor(ctx context.Context, spec programSpec, currentBody string, input io.Reader, output, errorOutput io.Writer) (commentDraft, error) {
 	normalized := strings.ReplaceAll(currentBody, "\r\n", "\n")
 	sentinel := uniqueCommentEditSentinel(normalized)
 	template := strings.TrimRight(normalized, "\n") + "\n" + sentinel + "\n" +
 		"<!-- Edit the comment above. Clearing the body cancels the edit. -->\n"
-	edited, err := editDraft(ctx, "comment", "tg-comment-*.md", template, input, output, errorOutput)
+	edited, err := editDraftWithEditor(ctx, spec, "comment", "tg-comment-*.md", template, input, output, errorOutput)
 	if err != nil {
 		return commentDraft{}, err
 	}
@@ -87,4 +89,14 @@ func commentSubmissionError(err error, draft commentDraft) error {
 		return err
 	}
 	return fmt.Errorf("%w; draft saved to %s", err, draft.Path)
+}
+
+func editCommentFromCommand(cmd *cobra.Command) (commentDraft, error) {
+	ui := uiSettingsFromCommand(cmd)
+	return editCommentDraftWithEditor(cmd.Context(), ui.Editor, cmd.InOrStdin(), editorOutputWriter(cmd), cmd.ErrOrStderr())
+}
+
+func editExistingCommentFromCommand(cmd *cobra.Command, currentBody string) (commentDraft, error) {
+	ui := uiSettingsFromCommand(cmd)
+	return editExistingCommentDraftWithEditor(cmd.Context(), ui.Editor, currentBody, cmd.InOrStdin(), editorOutputWriter(cmd), cmd.ErrOrStderr())
 }

@@ -107,7 +107,7 @@ func runPRView(cmd *cobra.Command, args []string, service prViewService, flags p
 	if err != nil {
 		return err
 	}
-	return output(cmd, view, func(view *app.ViewResult) {
+	return outputPaged(cmd, view, func(view *app.ViewResult) {
 		out := cmd.OutOrStdout()
 		fetcher, _ := service.(avatarFetcher)
 		avatars := loadAvatarsForWriter(ctx, fetcher, out, ticketViewAvatarDIDs(view, flags.showComments))

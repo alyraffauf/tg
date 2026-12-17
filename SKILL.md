@@ -5,7 +5,7 @@ description: Use the tg CLI for Tangled tasks, including repositories, remote Gi
 
 # tg
 
-Use `tg` for Tangled operations. Consult `tg <command> --help` for other flags. Prefer boolean `--json` for structured results (or `--markdown` for raw Markdown). Pass `--quiet` to suppress status messages and warnings, or `--verbose` (repeatable / `=1..3`), `--debug`, and `TG_LOG` for redacted diagnostic logs on stderr (`-v` and `--version` print the version; `-q` on list commands is `--query`).
+Use `tg` for Tangled operations. Consult `tg <command> --help` for other flags. Prefer boolean `--json` for structured results (or `--markdown` for raw Markdown). For scripts and non-interactive automation, pass `--non-interactive` (or set `TG_INTERACTIVE=never`) and `--no-pager` (structured output already bypasses the pager). Pass `--quiet` to suppress status messages and warnings, or `--verbose` (repeatable / `=1..3`), `--debug`, and `TG_LOG` for redacted diagnostic logs on stderr (`-v` and `--version` print the version; `-q` on list commands is `--query`).
 
 Replace the example repository with the task's target (`handle/repo` or a bare repository DID `did:plc:...`). Replace `<key>` with an issue or PR record key (with optional leading `#`), a Tangled web URL (such as `https://tangled.org/aly.gg/tg/issues/122` or `https://tangled.org/aly.gg/tg/pulls/123/latest`), or an `org.tangled.track.ticket` `at://` URI. When passing a Tangled web URL or `at://` URI, `--repo` is optional (and conflicting `--repo` values are rejected). Web URLs identify the repository and record key from their path and always target the configured Tangled backend (`--appview` / `--via`).
 

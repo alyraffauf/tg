@@ -126,6 +126,9 @@ class TGRunner:
             "TG_UI_HYPERLINKS": "never",
             "TG_GRAPHICS": "none",
             "TG_UI_GRAPHICS": "none",
+            "TG_INTERACTIVE": "never",
+            "TG_PAGER": "",
+            "TG_DIFF_PAGER": "",
         }
 
         try:

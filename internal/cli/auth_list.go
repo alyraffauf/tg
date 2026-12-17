@@ -18,7 +18,7 @@ func newAuthListCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, results, func(items []app.AuthAccountResult) {
+			return outputPaged(cmd, results, func(items []app.AuthAccountResult) {
 				renderAuthAccountList(cmd.OutOrStdout(), items)
 			})
 		},

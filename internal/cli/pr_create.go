@@ -51,8 +51,10 @@ Use --fill to populate the title and body from the last commit on the source
 branch. Explicit --title, --body, or --body-file flags override the filled
 values.
 
-Without title, body, or --fill flags, tg opens $EDITOR. Write the title on the
-first line, leave the second line blank, and write the body below it.
+Without title, body, or --fill flags, tg opens your configured editor (editor
+config, TG_EDITOR, VISUAL, or EDITOR). Write the title on the first line, leave
+the second line blank, and write the body below it. Set --non-interactive or
+TG_INTERACTIVE=never to disable opening an editor.
 
 Pass --label (repeatable) to apply repository labels by exact name, key, or
 definition AT-URI.
@@ -157,6 +159,11 @@ func resolvePRCreateBody(cmd *cobra.Command, opts prCreateOptions) (string, bool
 	if !titleChanged && !opts.fill && !openEditor {
 		return "", false, false, false, errors.New("provide --title or --fill when --body or --body-file is used")
 	}
+	if openEditor {
+		if err = requireInteractiveEditor(cmd, "provide --title (and optionally --body or --body-file)"); err != nil {
+			return "", false, false, false, err
+		}
+	}
 	return body, titleChanged, bodyChanged, openEditor, nil
 }
 
@@ -172,7 +179,8 @@ func parseOptionalTarget(repository string) (app.Target, bool, error) {
 }
 
 func editPRCreateDraft(cmd *cobra.Command) (titledDraft, bool, error) {
-	draft, err := editTitledDraft(cmd.Context(), "pull request", "tg-pull-request-*.md", titledDraftTemplate, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	ui := uiSettingsFromCommand(cmd)
+	draft, err := editTitledDraftWithEditor(cmd.Context(), ui.Editor, "pull request", "tg-pull-request-*.md", titledDraftTemplate, cmd.InOrStdin(), editorOutputWriter(cmd), cmd.ErrOrStderr())
 	if errors.Is(err, errTitledDraftCanceled) {
 		if !isQuiet(cmd) {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Pull request creation canceled.")

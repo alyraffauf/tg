@@ -88,6 +88,37 @@ async def test_configuration_cwd_and_stdin(fake_tg: FakeTG, tmp_path: Path) -> N
     ]
     assert request["cwd"] == str(tmp_path)
     assert request["stdin"] == "héllo\n"
+    assert request["env"] == {
+        "TG_COLOR": "never",
+        "TG_UI_COLOR": "never",
+        "TG_HYPERLINKS": "never",
+        "TG_UI_HYPERLINKS": "never",
+        "TG_GRAPHICS": "none",
+        "TG_UI_GRAPHICS": "none",
+        "TG_INTERACTIVE": "never",
+        "TG_PAGER": "",
+        "TG_DIFF_PAGER": "",
+    }
+
+
+async def test_runner_forces_noninteractive_and_disables_pagers(
+    fake_tg: FakeTG, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TG_INTERACTIVE", "always")
+    monkeypatch.setenv("TG_PAGER", "less -R")
+    monkeypatch.setenv("TG_DIFF_PAGER", "delta")
+    await fake_tg.runner().run_json(["auth", "status"], UpdatedRecordResult)
+    assert fake_tg.requests[0]["env"] == {
+        "TG_COLOR": "never",
+        "TG_UI_COLOR": "never",
+        "TG_HYPERLINKS": "never",
+        "TG_UI_HYPERLINKS": "never",
+        "TG_GRAPHICS": "none",
+        "TG_UI_GRAPHICS": "none",
+        "TG_INTERACTIVE": "never",
+        "TG_PAGER": "",
+        "TG_DIFF_PAGER": "",
+    }
 
 
 def test_config_from_env_parses_layered_files_and_overrides(
@@ -238,4 +269,7 @@ async def test_runner_disables_terminal_decorations(
         "TG_UI_HYPERLINKS": "never",
         "TG_GRAPHICS": "none",
         "TG_UI_GRAPHICS": "none",
+        "TG_INTERACTIVE": "never",
+        "TG_PAGER": "",
+        "TG_DIFF_PAGER": "",
     }

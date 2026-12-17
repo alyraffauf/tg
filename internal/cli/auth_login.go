@@ -75,7 +75,7 @@ func runAuthLoginPassword(cmd *cobra.Command, service *app.Service, identifier, 
 	}
 	did, err := service.LoginWithPasswordWithFactor(cmd.Context(), identifier, password, flags.authFactorToken, opts)
 	if errors.Is(err, app.ErrAuthFactorTokenRequired) && strings.TrimSpace(flags.authFactorToken) == "" {
-		if flags.passwordStdin {
+		if flags.passwordStdin || !canPrompt(cmd) {
 			return errors.New("two-factor authentication code required; re-run with --auth-factor-token <code>")
 		}
 		code, promptErr := promptAuthFactorToken(cmd.InOrStdin(), cmd.ErrOrStderr())
@@ -104,6 +104,9 @@ func promptAuthFactorToken(reader io.Reader, writer io.Writer) (string, error) {
 }
 
 func runAuthLoginOAuth(cmd *cobra.Command, service *app.Service, identifier string, flags authLoginFlags) error {
+	if uiSettingsFromCommand(cmd).Interactive == interactiveNever {
+		return errors.New("OAuth login requires an interactive session; pass an app password or --password-stdin")
+	}
 	var finishOnce sync.Once
 	var finishDID string
 	var finishErr error
@@ -175,7 +178,7 @@ func waitForOAuthLogin(
 	// Offer the paste prompt up front when --no-browser is set, or over SSH on
 	// a terminal where a browser on the user's own machine cannot reach the
 	// callback server on this host.
-	if noBrowser || (isSSHSession() && isTerminalInput(cmd.InOrStdin())) {
+	if noBrowser || (isSSHSession() && canPrompt(cmd)) {
 		_, _ = fmt.Fprintln(promptOut, "If the page fails to load after authorizing, copy the full URL from your browser's address bar and paste it here.")
 		promptForCallback()
 	}
@@ -185,6 +188,9 @@ func waitForOAuthLogin(
 		case browserErr := <-browserResult:
 			browserResult = nil
 			if browserErr != nil && !prompting {
+				if !canPrompt(cmd) {
+					return fmt.Errorf("could not open browser (%w) and standard input is not interactive; run in an interactive terminal to paste the callback URL, or pass an app password or --password-stdin", browserErr)
+				}
 				_, _ = fmt.Fprintln(promptOut, "Could not open browser. Open the URL above, then after authorizing copy the full callback URL from your browser's address bar and paste it here.")
 				promptForCallback()
 			}

@@ -242,6 +242,7 @@ func TestCommentEditFlagsAttachmentsAndExclusivity(t *testing.T) {
 }
 
 func TestCommentEditEditorFlow(t *testing.T) {
+	setInteractiveTerminal(t)
 	t.Run("edits current body and removes draft on success", func(t *testing.T) {
 		pathLog := filepath.Join(t.TempDir(), "path")
 		t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Edited in editor\n", 0))

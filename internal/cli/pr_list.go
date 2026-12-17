@@ -36,7 +36,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 				return err
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true})
-			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.ItemListResult) error {
+			return outputWithMarkdownPaged(cmd, result, func(w io.Writer, result *app.ItemListResult) error {
 				err := renderItemListMarkdown(w, result.Items, columns, "No pull requests found.")
 				renderCommandRecordWarnings(cmd, result.Warnings)
 				return err

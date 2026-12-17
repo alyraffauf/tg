@@ -200,6 +200,12 @@ func TestParseFlagSettings(t *testing.T) {
 		"--write-backoff", "constant",
 		"--write-retry-delay", "500ms",
 		"--on-attest-failure", "rollback",
+		"--pager", "less -R",
+		"--diff-pager", "delta",
+		"--no-pager",
+		"--editor", "code --wait",
+		"--interactive", "never",
+		"--non-interactive",
 		"--", "--account", "ignored", "--config-file", "ignored.toml", "--config-set", "knot=ignored",
 	})
 	if err != nil {
@@ -240,6 +246,12 @@ func TestParseFlagSettings(t *testing.T) {
 	if flags.OnAttestFailure != "rollback" || !flags.OnAttestFailureSet {
 		t.Fatalf("unexpected on-attest-failure settings: %+v", flags)
 	}
+	if flags.Pager != "less -R" || !flags.PagerSet || flags.DiffPager != "delta" || !flags.DiffPagerSet || !flags.NoPager || !flags.NoPagerSet {
+		t.Fatalf("unexpected pager settings: %+v", flags)
+	}
+	if flags.Editor != "code --wait" || !flags.EditorSet || flags.Interactive != "never" || !flags.InteractiveSet || !flags.NonInteractive || !flags.NonInteractiveSet {
+		t.Fatalf("unexpected editor/interactive settings: %+v", flags)
+	}
 }
 
 func TestParseFlagSettingsRejectsMissingValue(t *testing.T) {
@@ -249,13 +261,14 @@ func TestParseFlagSettingsRejectsMissingValue(t *testing.T) {
 }
 
 func TestCommandValuesDoNotChangeGlobalSettings(t *testing.T) {
-	for _, value := range []string{"--config", "--config-file", "--config-set", "--account", "--appview", "--web-url", "--foster-knot", "--request-timeout", "--write-retries", "--write-backoff", "--write-retry-delay", "--on-attest-failure"} {
+	for _, value := range []string{"--config", "--config-file", "--config-set", "--account", "--appview", "--web-url", "--foster-knot", "--request-timeout", "--write-retries", "--write-backoff", "--write-retry-delay", "--on-attest-failure", "--pager", "--diff-pager", "--no-pager", "--editor", "--interactive", "--non-interactive"} {
 		t.Run(value, func(t *testing.T) {
 			flags, err := parseFlagSettings([]string{"issue", "edit", "key", "--title", value, "--help"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if flags.ConfigSet || len(flags.ConfigFiles) > 0 || len(flags.ConfigOverrides) > 0 || flags.AccountSet || flags.AppviewSet || flags.WebURLSet || flags.FosterKnotSet || flags.RequestTimeoutSet || flags.WriteRetriesSet || flags.WriteBackoffSet || flags.WriteRetryDelaySet || flags.OnAttestFailureSet {
+			if flags.ConfigSet || len(flags.ConfigFiles) > 0 || len(flags.ConfigOverrides) > 0 || flags.AccountSet || flags.AppviewSet || flags.WebURLSet || flags.FosterKnotSet || flags.RequestTimeoutSet || flags.WriteRetriesSet || flags.WriteBackoffSet || flags.WriteRetryDelaySet || flags.OnAttestFailureSet ||
+				flags.PagerSet || flags.DiffPagerSet || flags.NoPagerSet || flags.EditorSet || flags.InteractiveSet || flags.NonInteractiveSet {
 				t.Fatalf("command value changed settings: %+v", flags)
 			}
 		})
@@ -392,6 +405,32 @@ func TestAttestationSubcommandAliases(t *testing.T) {
 				t.Fatalf("auth attestations %s --help produced empty help", alias)
 			}
 		})
+	}
+}
+
+func TestExecuteWithRejectsInvalidUIFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"--interactive=bogus", "--version"},
+		{"--interactive=always", "--non-interactive", "--version"},
+		{"--editor=", "--version"},
+		{"--pager=less 'open", "--version"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var stderr bytes.Buffer
+			err := ExecuteWith(args, nil, &bytes.Buffer{}, &stderr)
+			if err == nil || stderr.Len() == 0 {
+				t.Fatalf("ExecuteWith(%v) error=%v stderr=%q", args, err, stderr.String())
+			}
+		})
+	}
+}
+
+func TestExecuteWithNonInteractiveBlocksEditorLaunch(t *testing.T) {
+	setInteractiveTerminal(t)
+	var stderr bytes.Buffer
+	err := ExecuteWith([]string{"--non-interactive", "issue", "create", "--repo", "alice.example/project"}, nil, &bytes.Buffer{}, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "non-interactive mode") {
+		t.Fatalf("ExecuteWith() error=%v stderr=%q", err, stderr.String())
 	}
 }
 

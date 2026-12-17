@@ -153,6 +153,7 @@ func TestIssueAndPRCreateForwardAssignFlag(t *testing.T) {
 	})
 
 	t.Run("issue editor", func(t *testing.T) {
+		setInteractiveTerminal(t)
 		pathLog := filepath.Join(t.TempDir(), "path")
 		t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Bug\n\nDetails\n", 0))
 		service := &testIssueCreateService{}
@@ -198,6 +199,7 @@ func TestIssueAndPRCreateForwardAssignFlag(t *testing.T) {
 	})
 
 	t.Run("pr editor", func(t *testing.T) {
+		setInteractiveTerminal(t)
 		pathLog := filepath.Join(t.TempDir(), "path")
 		t.Setenv("EDITOR", writeDraftEditor(t, pathLog, "Fix PR\n\nDetails\n", 0))
 		service := &testPullCreateService{}

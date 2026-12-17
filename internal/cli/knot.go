@@ -35,7 +35,7 @@ func newKnotInfoCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, info, func(result *app.KnotInfoResult) {
+			return outputPaged(cmd, info, func(result *app.KnotInfoResult) {
 				renderKnotInfo(cmd.OutOrStdout(), result)
 			})
 		},
@@ -66,7 +66,7 @@ func newKnotMembersCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, members, func(result *app.KnotMemberListResult) {
+			return outputPaged(cmd, members, func(result *app.KnotMemberListResult) {
 				renderKnotMembers(cmd.OutOrStdout(), result)
 			})
 		},

@@ -101,3 +101,41 @@ func outputStatus[T any](cmd *cobra.Command, data T, human func(T)) error {
 		human(value)
 	})
 }
+
+// outputPaged dispatches structured data like output, piping human-readable
+// terminal output through the configured pager when enabled.
+//
+//nolint:forbidigo // generic output boundary forwards domain values to JSON/Markdown/human renderers
+func outputPaged[T any](cmd *cobra.Command, data T, human func(T)) error {
+	return outputWithMarkdownPaged(cmd, data, nil, human)
+}
+
+// outputWithMarkdownPaged dispatches JSON, raw Markdown, template, or paged human output.
+//
+//nolint:forbidigo // generic output boundary forwards domain values to JSON/Markdown/template/human renderers
+func outputWithMarkdownPaged[T any](cmd *cobra.Command, data T, markdown func(io.Writer, T) error, human func(T)) error {
+	mode, err := resolveOutputMode(cmd)
+	if err != nil {
+		return err
+	}
+	if mode.kind != outputHuman {
+		return outputWithMarkdown(cmd, data, markdown, human)
+	}
+	origOut := cmd.OutOrStdout()
+	ui := uiSettingsFromCommand(cmd)
+	if !ui.Pager.Enabled() || !isTerminalWriter(origOut) {
+		return outputWithMarkdown(cmd, data, markdown, human)
+	}
+	//nolint:forbidigo // generic type assertion checks optional MutationWarnings interface
+	if result, ok := any(data).(interface{ MutationWarnings() []string }); ok {
+		renderWarnings(commandWarningWriter(cmd), result.MutationWarnings())
+	}
+	buf := newTerminalBuffer(origOut)
+	cmd.SetOut(buf)
+	defer cmd.SetOut(origOut)
+	if human != nil {
+		human(data)
+	}
+	cmd.SetOut(origOut)
+	return writePaged(cmd.Context(), ui.Pager, buf.Bytes(), origOut, cmd.ErrOrStderr())
+}

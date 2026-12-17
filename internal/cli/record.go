@@ -37,7 +37,7 @@ func newRecordGetCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(record *app.RecordResult) {
+			return outputPaged(cmd, result, func(record *app.RecordResult) {
 				renderRecordResult(cmd.OutOrStdout(), record)
 			})
 		},
@@ -65,7 +65,7 @@ func newRecordListCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(list *app.RecordListResult) {
+			return outputPaged(cmd, result, func(list *app.RecordListResult) {
 				renderRecordListResult(cmd.OutOrStdout(), list)
 			})
 		},
@@ -93,7 +93,7 @@ func newRecordHistoryCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(history *app.RecordHistoryResult) {
+			return outputPaged(cmd, result, func(history *app.RecordHistoryResult) {
 				renderRecordHistory(cmd.OutOrStdout(), history)
 			})
 		},

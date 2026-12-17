@@ -75,7 +75,7 @@ Without --repo, tg uses the repository from the comment URI/URL or the origin re
 			if err != nil {
 				return err
 			}
-			return output(cmd, view, func(view *app.CommentViewResult) {
+			return outputPaged(cmd, view, func(view *app.CommentViewResult) {
 				renderCommentView(cmd.OutOrStdout(), view)
 			})
 		},
@@ -150,8 +150,10 @@ func newCommentEditCommand(service commentEditService) *cobra.Command {
 		Long: `Edit the body, attachments, or commit pin of a comment.
 
 Pass a record key, an at:// URI, or a Tangled URL ending in #comment-<rkey>.
-Without --body, --body-file, --attach, --revision, or --unpin, tg opens $EDITOR
-with the current comment body.
+Without --body, --body-file, --attach, --revision, or --unpin, tg opens your
+configured editor (editor config, TG_EDITOR, VISUAL, or EDITOR) with the current
+comment body. Set --non-interactive or TG_INTERACTIVE=never to disable opening
+an editor.
 
 Local Markdown images (maximum 1,000,000 bytes) and MP4 videos (maximum
 5,000,000 bytes) are uploaded to the repository's Knot. Pass --attach to upload
@@ -260,12 +262,15 @@ func runCommentEditInEditor(
 	commentArg, expectedCID string,
 	explicitAttachmentsOnly bool,
 ) error {
+	if err := requireInteractiveEditor(cmd, "provide --body, --body-file, --attach, --revision, or --unpin"); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	current, err := service.ViewComment(ctx, target, commentArg)
 	if err != nil {
 		return err
 	}
-	draft, err := editExistingCommentDraft(ctx, current.Body, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+	draft, err := editExistingCommentFromCommand(cmd, current.Body)
 	if errors.Is(err, errCommentEditCanceled) {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Comment edit canceled.")
 		return nil

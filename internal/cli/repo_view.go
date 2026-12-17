@@ -58,7 +58,7 @@ func newRepoViewCommand(service repoViewService) *cobra.Command {
 				meta.readme = loadRepoReadme(ctx, service, target, cmd.ErrOrStderr())
 			}
 			setTemplateMeta(cmd, meta)
-			return outputWithMarkdown(cmd, item, func(w io.Writer, item *app.RepoItem) error {
+			return outputWithMarkdownPaged(cmd, item, func(w io.Writer, item *app.RepoItem) error {
 				readme := loadRepoReadme(ctx, service, target, commandWarningWriter(cmd))
 				return renderRepoViewMarkdown(w, item, readme)
 			}, func(item *app.RepoItem) {

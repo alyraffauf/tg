@@ -27,6 +27,9 @@ request = {
             "TG_UI_HYPERLINKS",
             "TG_GRAPHICS",
             "TG_UI_GRAPHICS",
+            "TG_INTERACTIVE",
+            "TG_PAGER",
+            "TG_DIFF_PAGER",
         )
     },
 }
