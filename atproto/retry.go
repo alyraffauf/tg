@@ -2,10 +2,14 @@ package atproto
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
+	"math"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,7 +40,7 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		base = http.DefaultTransport
 	}
 	if !isRetryableRequest(req) {
-		return base.RoundTrip(req)
+		return roundTripObserved(base, req)
 	}
 	delays := t.Delays
 	if len(delays) == 0 {
@@ -80,6 +84,122 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 type noHTTPRetryKey struct{}
 
+type writeAttemptMetaKey struct{}
+
+// WriteAttemptMeta captures low-level HTTP transport facts for a single write
+// attempt so callers can tell whether the request positively failed before
+// leaving this machine and whether the server sent a Retry-After header.
+type WriteAttemptMeta struct {
+	mu               sync.Mutex
+	failedBeforeSend bool
+	sent             bool
+	retryAfter       string
+}
+
+// WithWriteAttemptMeta returns a context instrumented with httptrace and
+// RetryTransport hooks that disable transport-level GET retries (giving the
+// caller single ownership of retry budgets and Retry-After) and record whether
+// the request positively failed before dispatch or wrote bytes to the wire.
+func WithWriteAttemptMeta(ctx context.Context) (context.Context, *WriteAttemptMeta) {
+	meta := &WriteAttemptMeta{}
+	trace := &httptrace.ClientTrace{
+		DNSDone: func(info httptrace.DNSDoneInfo) {
+			if info.Err != nil {
+				meta.markFailedBeforeSend()
+			}
+		},
+		ConnectDone: func(_, _ string, err error) {
+			if err != nil {
+				meta.markFailedBeforeSend()
+			}
+		},
+		TLSHandshakeDone: func(_ tls.ConnectionState, err error) {
+			if err != nil {
+				meta.markFailedBeforeSend()
+			}
+		},
+		WroteHeaders: func() { meta.markSent() },
+		WroteRequest: func(httptrace.WroteRequestInfo) { meta.markSent() },
+	}
+	ctx = httptrace.WithClientTrace(ctx, trace)
+	ctx = context.WithValue(ctx, noHTTPRetryKey{}, true)
+	ctx = context.WithValue(ctx, writeAttemptMetaKey{}, meta)
+	return ctx, meta
+}
+
+// FailedBeforeSend reports whether httptrace positively observed a DNS,
+// connect, or TLS failure before any request bytes were written to the wire.
+func (m *WriteAttemptMeta) FailedBeforeSend() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.failedBeforeSend && !m.sent
+}
+
+// Sent reports whether request headers or body bytes were written to the wire
+// or a response was received.
+func (m *WriteAttemptMeta) Sent() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sent
+}
+
+// RetryAfter returns the raw Retry-After response header captured for this
+// attempt, if any.
+func (m *WriteAttemptMeta) RetryAfter() string {
+	if m == nil {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.retryAfter
+}
+
+func (m *WriteAttemptMeta) markFailedBeforeSend() {
+	m.mu.Lock()
+	if !m.sent {
+		m.failedBeforeSend = true
+	}
+	m.mu.Unlock()
+}
+
+func (m *WriteAttemptMeta) markSent() {
+	m.mu.Lock()
+	m.sent = true
+	m.failedBeforeSend = false
+	m.mu.Unlock()
+}
+
+func (m *WriteAttemptMeta) recordResponse(retryAfter string) {
+	m.mu.Lock()
+	m.sent = true
+	m.failedBeforeSend = false
+	m.retryAfter = retryAfter
+	m.mu.Unlock()
+}
+
+func writeAttemptMetaFromContext(ctx context.Context) *WriteAttemptMeta {
+	if ctx == nil {
+		return nil
+	}
+	meta, _ := ctx.Value(writeAttemptMetaKey{}).(*WriteAttemptMeta)
+	return meta
+}
+
+func roundTripObserved(base http.RoundTripper, req *http.Request) (*http.Response, error) {
+	meta := writeAttemptMetaFromContext(req.Context())
+	resp, err := base.RoundTrip(req)
+	if meta != nil && resp != nil {
+		meta.recordResponse(resp.Header.Get("Retry-After"))
+	}
+	return resp, err
+}
+
 // WithoutHTTPRetry returns a shallow clone of req whose context disables
 // automatic RetryTransport retries (for example, when carrying a single-use
 // bearer token).
@@ -107,7 +227,7 @@ func isRetryableStatus(code int) bool {
 // retryDelay returns how long to wait before the next attempt, or ok=false
 // when the server's Retry-After asks to wait longer than maxWait.
 func retryDelay(header string, fallback, maxWait time.Duration, now time.Time) (time.Duration, bool) {
-	if parsed, ok := parseRetryAfter(header, now); ok {
+	if parsed, ok := ParseRetryAfter(header, now); ok {
 		if parsed > maxWait {
 			return 0, false
 		}
@@ -119,12 +239,18 @@ func retryDelay(header string, fallback, maxWait time.Duration, now time.Time) (
 	return fallback, true
 }
 
-func parseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
+// ParseRetryAfter parses an HTTP Retry-After header value (either non-negative
+// delta-seconds or an HTTP-date) relative to now.
+func ParseRetryAfter(raw string, now time.Time) (time.Duration, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return 0, false
 	}
 	if secs, err := strconv.ParseInt(trimmed, 10, 64); err == nil && secs >= 0 {
+		const maxSecs = math.MaxInt64 / int64(time.Second)
+		if secs > maxSecs {
+			return time.Duration(math.MaxInt64), true
+		}
 		return time.Duration(secs) * time.Second, true
 	}
 	if at, err := http.ParseTime(trimmed); err == nil {

@@ -1429,7 +1429,7 @@ async def delete_ssh_key(rkey: RecordKey) -> DeletedRecordResult:
 
 @mcp.tool(annotations=READ_ONLY)
 async def list_pending_attestations() -> AttestationListResult:
-    """List saved knot changes awaiting an attestation from the active account."""
+    """List deferred knot changes awaiting an attestation from the active account."""
     return await runner.run_json(
         ["auth", "attestations", "list"], AttestationListResult
     )
@@ -1437,7 +1437,7 @@ async def list_pending_attestations() -> AttestationListResult:
 
 @mcp.tool(annotations={**WRITE, "idempotentHint": True})
 async def retry_pending_attestations() -> AttestationRetryResult:
-    """Retry queued attestations without repeating the original knot mutations."""
+    """Flush queued attestations without repeating the original knot mutations."""
     return await runner.run_json(
         ["auth", "attestations", "retry"], AttestationRetryResult
     )

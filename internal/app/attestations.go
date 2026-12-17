@@ -61,70 +61,169 @@ func (s *Service) attestationDir(actor string) (string, error) {
 	return filepath.Join(root, hex.EncodeToString(digest[:])), nil
 }
 
-func (s *Service) queueAttestation(ctx context.Context, pds pdsClient, actor string, receipt knot.Receipt, private bool) error {
-	dir, err := s.attestationDir(actor)
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
+func newAttestationEntry(receipt knot.Receipt, private bool) (AttestationEntry, error) {
 	var clock [2]byte
-	if _, err = rand.Read(clock[:]); err != nil {
-		return err
+	if _, err := rand.Read(clock[:]); err != nil {
+		return AttestationEntry{}, err
 	}
-	entry := AttestationEntry{Rkey: string(syntax.NewTIDNow(uint(clock[0])<<2 | uint(clock[1]&3))), Change: receipt.Change, Private: private, CreatedAt: nowString()}
+	entry := AttestationEntry{
+		Rkey:      string(syntax.NewTIDNow(uint(clock[0])<<2 | uint(clock[1]&3))),
+		Change:    receipt.Change,
+		Private:   private,
+		CreatedAt: nowString(),
+	}
 	entry.Subject.URI = receipt.URI
 	entry.Subject.CID = receipt.CID
+	return entry, nil
+}
+
+func (s *Service) writePendingAttestation(actor string, entry AttestationEntry) (string, error) {
+	return s.persistPendingAttestation(actor, entry, false)
+}
+
+func (s *Service) replacePendingAttestation(actor string, entry AttestationEntry) (string, error) {
+	return s.persistPendingAttestation(actor, entry, true)
+}
+
+func (s *Service) persistPendingAttestation(actor string, entry AttestationEntry, overwrite bool) (string, error) {
+	dir, err := s.attestationDir(actor)
+	if err != nil {
+		return "", err
+	}
+	if err = os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
 	data, err := json.Marshal(entry)
 	if err != nil {
-		return err
+		return "", err
 	}
 	file, err := os.CreateTemp(dir, ".pending-")
 	if err != nil {
-		return err
+		return "", err
 	}
 	temporary := file.Name()
 	defer func() { _ = os.Remove(temporary) }()
 	if err = file.Chmod(0o600); err != nil {
 		_ = file.Close()
-		return err
+		return "", err
 	}
 	if _, err = file.Write(data); err != nil {
 		_ = file.Close()
-		return err
+		return "", err
 	}
 	if err = file.Sync(); err != nil {
 		_ = file.Close()
-		return err
+		return "", err
 	}
 	if err = file.Close(); err != nil {
-		return err
+		return "", err
 	}
 	path := filepath.Join(dir, entry.Rkey+".json")
-	if err = os.Link(temporary, path); err != nil {
-		return err
+	if overwrite {
+		if err = os.Rename(temporary, path); err != nil {
+			return "", err
+		}
+	} else {
+		if err = os.Link(temporary, path); err != nil {
+			return "", err
+		}
 	}
 	if err = fsutil.SyncDir(dir); err != nil {
-		return err
+		return "", err
 	}
-	return s.attestEntry(ctx, pds, actor, entry, path)
+	return path, nil
 }
 
-func (s *Service) attestEntry(ctx context.Context, pds pdsClient, actor string, entry AttestationEntry, path string) error {
+func (s *Service) putAttestationOnce(ctx context.Context, pds pdsClient, actor string, entry AttestationEntry) (string, bool, error) {
 	record := map[string]any{"$type": tangled.AttestationCollection, "subject": entry.Subject, "createdAt": entry.CreatedAt}
 	if entry.Change != "" {
 		record["change"] = entry.Change
 	}
+	attemptCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
 	if entry.Private {
 		// Private repository attestations must stay in Pocket and never touch the public PDS.
-		if err := s.putPocketRecord(ctx, pds, tangled.AttestationCollection, entry.Rkey, record); err != nil {
-			return err
+		tokenCtx, tokenMeta := atproto.WithWriteAttemptMeta(attemptCtx)
+		token, err := pds.GetServiceAuth(tokenCtx, tangled.DefaultPocketAudience, "com.bad-example.pocket.putRecord")
+		if err != nil {
+			return tokenMeta.RetryAfter(), true, wrapPrivateAuthError("could not authorize writing to Pocket", err)
 		}
+		rpcCtx, meta := atproto.WithWriteAttemptMeta(attemptCtx)
+		if err = s.appview.PutPocketRecord(rpcCtx, token, tangled.AttestationCollection, entry.Rkey, record); err != nil {
+			return meta.RetryAfter(), errorNeverReachedServer(err, meta), err
+		}
+		return "", false, nil
+	}
+	rpcCtx, meta := atproto.WithWriteAttemptMeta(attemptCtx)
+	if _, _, err := pds.PutRecord(rpcCtx, atproto.PutRecordInput{Repo: actor, Collection: tangled.AttestationCollection, Rkey: entry.Rkey, Record: record}); err != nil {
+		return meta.RetryAfter(), errorNeverReachedServer(err, meta), err
+	}
+	return "", false, nil
+}
+
+func (s *Service) putAttestationWithOutcome(ctx context.Context, pds pdsClient, actor string, entry AttestationEntry, policy WritePolicy) (bool, error) {
+	anyAmbiguous := false
+	err := s.retryWrite(
+		ctx,
+		policy.Attempts,
+		policy,
+		func(error, bool) bool { return true },
+		func(int) (string, bool, error) {
+			retryAfter, neverReached, putErr := s.putAttestationOnce(ctx, pds, actor, entry)
+			if putErr != nil && !neverReached && !isDefiniteRejection(putErr) {
+				anyAmbiguous = true
+			}
+			return retryAfter, neverReached, putErr
+		},
+	)
+	return !anyAmbiguous, err
+}
+
+func (s *Service) verifyAttestationLanded(ctx context.Context, pds pdsClient, actor string, entry AttestationEntry) (landed, absent bool) {
+	readCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+	defer cancel()
+	var raw []byte
+	if entry.Private {
+		found, err := s.getPocketRecord(readCtx, pds, tangled.AttestationCollection, entry.Rkey)
+		if err != nil {
+			return false, isRecordNotFound(err)
+		}
+		if found == nil {
+			return false, false
+		}
+		raw = found.Value
 	} else {
-		if _, _, err := pds.PutRecord(ctx, atproto.PutRecordInput{Repo: actor, Collection: tangled.AttestationCollection, Rkey: entry.Rkey, Record: record}); err != nil {
-			return err
+		found, err := pds.GetRecord(readCtx, actor, tangled.AttestationCollection, entry.Rkey)
+		if err != nil {
+			return false, isRecordNotFound(err)
 		}
+		if found == nil {
+			return false, false
+		}
+		var marshalErr error
+		raw, marshalErr = json.Marshal(found.Value)
+		if marshalErr != nil {
+			return false, false
+		}
+	}
+	var decoded struct {
+		Subject struct {
+			URI string `json:"uri"`
+			CID string `json:"cid"`
+		} `json:"subject"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return false, false
+	}
+	if decoded.Subject.URI == entry.Subject.URI && decoded.Subject.CID == entry.Subject.CID {
+		return true, false
+	}
+	return false, false
+}
+
+func (s *Service) attestEntry(ctx context.Context, pds pdsClient, actor string, entry AttestationEntry, path string) error {
+	if _, err := s.putAttestationWithOutcome(ctx, pds, actor, entry, s.writePolicy()); err != nil {
+		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

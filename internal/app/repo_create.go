@@ -321,7 +321,7 @@ func (s *Service) applyInitialContributionPolicy(
 	if in.Private {
 		repo.Manifest.Visibility = "private"
 	}
-	policyWarnings, err := s.editManifest(ctx, repo, func(record map[string]any) error {
+	policyWarnings, err := s.editManifest(ctx, repo, false, func(record map[string]any) error {
 		record["contributionPolicy"] = in.ContributionPolicy
 		return nil
 	})

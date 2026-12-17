@@ -6,7 +6,7 @@ description: Config file, environment variables, and flags.
 `tg` resolves configuration values from the following sources, in increasing
 precedence (later sources override earlier ones):
 
-1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`.
+1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`. Under `[write]`, `retries` is `1`, `backoff` is `exponential`, `retry-delay` is `250ms`, and `on-attest-failure` is `defer`.
 2. **Primary config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`), replaced when `--config` or `TG_CONFIG` is set
 3. **Checkout Git config** — `tangled.user` in `.git/config` (account pinning only, set via `tg auth setup-git --account`)
 4. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
@@ -31,6 +31,12 @@ knot = "knot.example.com"
 ssh-port = 2222
 protocol = "ssh"
 request-timeout = "30s"
+
+[write]
+retries = 1
+backoff = "exponential"
+retry-delay = "250ms"
+on-attest-failure = "defer"
 ```
 
 `web-url` sets the base URL for generated Tangled web links, such as `tg browse`
@@ -63,6 +69,39 @@ a private repository uses a direct remote. Public HTTPS clones that fall back to
 `request-timeout` sets the Go duration deadline (such as `60s` or `2m`) for
 network requests and atproto identity resolution. Increase it on slow or
 high-latency connections.
+
+The `[write]` section controls bounded retries, backoff, and attestation
+failure handling for knot writes, merges, and attestations:
+
+- `retries` sets the maximum attempts per write step (`1` disables retries;
+  bounded to `1`–`10`). Non-idempotent creates, patch submissions, and merges
+  are retried only on positive pre-execution failures (such as dial/DNS/TLS
+  errors before sending, HTTP `429 RateLimitExceeded`, or HTTP `503 Overloaded`
+  / `Warming`) to prevent duplicate writes; ambiguous failures (including proxy
+  `503`s or cancellations after dispatch) return an error without retrying.
+  CAS-guarded `putRecord` edits verify that an earlier attempt actually landed
+  with the active account as editor before resolving a swap conflict, and
+  attestations reuse the same deterministic TID record key across retries.
+- `backoff` selects how delays between retries grow: `exponential` (default,
+  jittered and capped at `8s`, or at `retry-delay` when `retry-delay` exceeds
+  `8s`), `constant`, or `none`. Server `Retry-After` headers are honored up to
+  `30s` (longer waits fail fast).
+- `retry-delay` sets the initial delay before the first retry, accepted as a Go
+  duration (such as `"250ms"`) or integer milliseconds (such as `250`, matching
+  the official `tangled` CLI). Bounded to `0s`–`30s`.
+- `on-attest-failure` chooses what happens when a knot write succeeds but
+  writing its PDS or Pocket attestation fails after retries:
+  - `defer` (default): persist the receipt to disk immediately and queue the
+    attestation for `tg auth attestations retry` (alias `flush`).
+  - `rollback`: read back the attestation key on ambiguous failures before
+    undoing, then undo the knot write when safe (delete created records/patches
+    or restore the pre-edit snapshot for atomic `putRecord` edits, retrying
+    rollback at least twice) and return an error. Irreversible or
+    side-effecting manifest changes (such as publishing a private repository or
+    changing `contributionPolicy`/`spindle`) skip rollback and queue a
+    recoverable pending attestation instead.
+  - `keep`: keep the knot write without queuing the attestation, emitting a
+    warning.
 
 Replace the primary config file location with `--config /path/to/config.toml`.
 
@@ -98,42 +137,50 @@ flags such as `--appview` or `--request-timeout` still take precedence over
 
 ## Environment variables
 
-| Variable             | Config key        | Purpose                                                                     |
-| -------------------- | ----------------- | --------------------------------------------------------------------------- |
-| `TG_CONFIG`          | —                 | Path to primary config file                                                 |
-| `TG_CONFIG_FILES`    | —                 | OS path-list of additional TOML config files layered after `TG_*` variables |
-| `TG_CONFIG_ITEMS`    | —                 | Newline-separated `KEY=VALUE` overrides layered after `--config-file`       |
-| `TG_APPVIEW`         | `appview`         | Appview host URL                                                            |
-| `TG_WEB_URL`         | `web-url`         | Base URL for generated web links                                            |
-| `TG_ACCOUNT`         | `account`         | Account handle or DID                                                       |
-| `TG_ACT_AS`          | `act-as`          | Organization handle or DID to act on behalf of                              |
-| `TG_READ_AUTH`       | `read-auth`       | Bobbin read auth mode (`viewer`, `proxied`, `signed`, or `none`)            |
-| `TG_ANONYMOUS`       | `anonymous`       | Read publicly without viewer auth (shorthand for `read-auth = "none"`)      |
-| `TG_VIA`             | `via`             | Repository read source (`bobbin` or `knot`)                                 |
-| `TG_JETSTREAM`       | `jetstream`       | Jetstream WebSocket URL (empty string disables Jetstream in `pr watch`)     |
-| `TG_FOSTER_KNOT`     | `foster-knot`     | Foster knot origin for legacy social history reads                          |
-| `TG_KNOT`            | `knot`            | Knot host for repo creation                                                 |
-| `TG_SSH_PORT`        | `ssh-port`        | SSH port for an explicitly selected Knot                                    |
-| `TG_PROTOCOL`        | `protocol`        | Clone URL protocol (`ssh` or `https`)                                       |
-| `TG_REQUEST_TIMEOUT` | `request-timeout` | Timeout for network requests and handle resolution                          |
+| Variable                     | Config key                | Purpose                                                                     |
+| ---------------------------- | ------------------------- | --------------------------------------------------------------------------- |
+| `TG_CONFIG`                  | —                         | Path to primary config file                                                 |
+| `TG_CONFIG_FILES`            | —                         | OS path-list of additional TOML config files layered after `TG_*` variables |
+| `TG_CONFIG_ITEMS`            | —                         | Newline-separated `KEY=VALUE` overrides layered after `--config-file`       |
+| `TG_APPVIEW`                 | `appview`                 | Appview host URL                                                            |
+| `TG_WEB_URL`                 | `web-url`                 | Base URL for generated web links                                            |
+| `TG_ACCOUNT`                 | `account`                 | Account handle or DID                                                       |
+| `TG_ACT_AS`                  | `act-as`                  | Organization handle or DID to act on behalf of                              |
+| `TG_READ_AUTH`               | `read-auth`               | Bobbin read auth mode (`viewer`, `proxied`, `signed`, or `none`)            |
+| `TG_ANONYMOUS`               | `anonymous`               | Read publicly without viewer auth (shorthand for `read-auth = "none"`)      |
+| `TG_VIA`                     | `via`                     | Repository read source (`bobbin` or `knot`)                                 |
+| `TG_JETSTREAM`               | `jetstream`               | Jetstream WebSocket URL (empty string disables Jetstream in `pr watch`)     |
+| `TG_FOSTER_KNOT`             | `foster-knot`             | Foster knot origin for legacy social history reads                          |
+| `TG_KNOT`                    | `knot`                    | Knot host for repo creation                                                 |
+| `TG_SSH_PORT`                | `ssh-port`                | SSH port for an explicitly selected Knot                                    |
+| `TG_PROTOCOL`                | `protocol`                | Clone URL protocol (`ssh` or `https`)                                       |
+| `TG_REQUEST_TIMEOUT`         | `request-timeout`         | Timeout for network requests and handle resolution                          |
+| `TG_WRITE_RETRIES`           | `write.retries`           | Maximum attempts per write step (`1`–`10`; `1` disables retries)            |
+| `TG_WRITE_BACKOFF`           | `write.backoff`           | Retry backoff strategy (`none`, `constant`, or `exponential`)               |
+| `TG_WRITE_RETRY_DELAY`       | `write.retry-delay`       | Initial retry delay (`250ms` or integer milliseconds such as `250`)         |
+| `TG_WRITE_ON_ATTEST_FAILURE` | `write.on-attest-failure` | Attestation failure policy (`defer`, `rollback`, or `keep`)                 |
 
 ## Flags
 
-| Flag                | Purpose                                                                        |
-| ------------------- | ------------------------------------------------------------------------------ |
-| `--config`          | Path to primary config file                                                    |
-| `--config-file`     | Additional TOML config file layered after primary config (repeatable)          |
-| `--config-set`      | Per-command `KEY=VALUE` config override (repeatable)                           |
-| `--appview`         | Appview host URL (overrides config files, env vars, and `--config-set`)        |
-| `--web-url`         | Base URL for generated web links (overrides config files, env, `--config-set`) |
-| `--account`         | Account handle or DID for this command                                         |
-| `--act-as`          | Organization handle or DID to act on behalf of for this command                |
-| `--read-auth`       | Bobbin read auth mode: `viewer`, `proxied`, `signed`, or `none`                |
-| `--anonymous`       | Read Bobbin publicly without viewer authentication (`--read-auth none`)        |
-| `--via`             | Repository read source: `bobbin` (default) or `knot`                           |
-| `--jetstream`       | Jetstream WebSocket URL (empty to force polling in `pr watch`)                 |
-| `--foster-knot`     | Foster knot origin for legacy social history reads                             |
-| `--request-timeout` | Timeout for network requests and identity resolution (e.g. `60s`)              |
+| Flag                  | Purpose                                                                           |
+| --------------------- | --------------------------------------------------------------------------------- |
+| `--config`            | Path to primary config file                                                       |
+| `--config-file`       | Additional TOML config file layered after primary config (repeatable)             |
+| `--config-set`        | Per-command `KEY=VALUE` config override (repeatable)                              |
+| `--appview`           | Appview host URL (overrides config files, env vars, and `--config-set`)           |
+| `--web-url`           | Base URL for generated web links (overrides config files, env, `--config-set`)    |
+| `--account`           | Account handle or DID for this command                                            |
+| `--act-as`            | Organization handle or DID to act on behalf of for this command                   |
+| `--read-auth`         | Bobbin read auth mode: `viewer`, `proxied`, `signed`, or `none`                   |
+| `--anonymous`         | Read Bobbin publicly without viewer authentication (`--read-auth none`)           |
+| `--via`               | Repository read source: `bobbin` (default) or `knot`                              |
+| `--jetstream`         | Jetstream WebSocket URL (empty to force polling in `pr watch`)                    |
+| `--foster-knot`       | Foster knot origin for legacy social history reads                                |
+| `--request-timeout`   | Timeout for network requests and identity resolution (e.g. `60s`)                 |
+| `--write-retries`     | Maximum attempts per write step (`1`–`10`; `1` disables retries)                  |
+| `--write-backoff`     | Retry backoff strategy for writes: `none`, `constant`, or `exponential`           |
+| `--write-retry-delay` | Initial delay before retrying a write (e.g. `250ms`)                              |
+| `--on-attest-failure` | Action when write attestation fails after retries: `defer`, `rollback`, or `keep` |
 
 ## Repository creation host
 

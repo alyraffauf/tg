@@ -30,3 +30,14 @@ protocol = "ssh"
 
 # Knot selected for repository creation. Omit to use knot1.tangled.sh.
 # knot = "knot.example"
+
+# Write retry, backoff, and attestation failure handling.
+# [write]
+# Maximum attempts per write step (1 disables retries; max 10).
+# retries = 1
+# Backoff strategy between retries: "exponential" (default), "constant", or "none".
+# backoff = "exponential"
+# Initial delay before the first retry (duration string like "250ms" or milliseconds integer like 250).
+# retry-delay = "250ms"
+# What to do when attestation fails after retries: "defer" (default), "rollback", or "keep".
+# on-attest-failure = "defer"

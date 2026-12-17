@@ -66,22 +66,52 @@ func (s *Service) EditRepo(ctx context.Context, t Target, in EditRepoInput) (*Re
 		return nil, err
 	}
 
-	warnings, err := s.applyRepoManifestEdits(ctx, repo, in, normalizedSpindle, publishing)
+	warnings, err := s.applyAndFinalizeRepoEdit(ctx, pds, actor, repo, key, repoDID, in, normalizedSpindle, publishing, publishState)
 	if err != nil {
 		return nil, err
 	}
-
-	postWarnings, err := s.finalizeRepoEdit(ctx, pds, actor, repo, key, repoDID, normalizedSpindle, publishing, publishState)
-	if err != nil {
-		return nil, err
-	}
-	warnings = append(warnings, postWarnings...)
 
 	result := &RepoEditResult{URI: repo.URI, Warnings: warnings}
 	if in.Description != nil {
 		result.Description = *in.Description
 	}
 	return result, nil
+}
+
+func (s *Service) applyAndFinalizeRepoEdit(
+	ctx context.Context,
+	pds pdsClient,
+	actor string,
+	repo *tangled.Repo,
+	key, repoDID string,
+	in EditRepoInput,
+	normalizedSpindle *string,
+	publishing bool,
+	publishState publishDeclarationState,
+) ([]string, error) {
+	warnings, err := s.applyRepoManifestEdits(ctx, repo, in, normalizedSpindle, publishing)
+	var publishAttestErr error
+	if err != nil {
+		_, rollbackFailed := errors.AsType[*AttestationRollbackFailedError](err)
+		if !publishing || !rollbackFailed {
+			return nil, err
+		}
+		// Publication is irreversible on the knot: finish the public
+		// declaration transition before surfacing the attestation error.
+		publishAttestErr = err
+	}
+
+	postWarnings, err := s.finalizeRepoEdit(ctx, pds, actor, repo, key, repoDID, normalizedSpindle, publishing, publishState)
+	if err != nil {
+		if publishAttestErr != nil {
+			return nil, fmt.Errorf("%w; %w", err, publishAttestErr)
+		}
+		return nil, err
+	}
+	if publishAttestErr != nil {
+		return nil, publishAttestErr
+	}
+	return append(warnings, postWarnings...), nil
 }
 
 func (s *Service) preparePublishState(
@@ -239,7 +269,11 @@ func (s *Service) applyRepoManifestEdits(
 	if !hasMetadataEdits && (!publishing || !repo.IsPrivate()) {
 		return nil, nil
 	}
-	return s.editManifest(ctx, repo, func(record map[string]any) error {
+	// Only pure metadata manifest edits have atomic CAS protection on the knot;
+	// publication is irreversible and contributionPolicy/spindle mutate the
+	// knot's meta-registry before checking the manifest swap CID.
+	allowRollback := !publishing && in.ContributionPolicy == nil && normalizedSpindle == nil
+	return s.editManifest(ctx, repo, allowRollback, func(record map[string]any) error {
 		return applyRepoManifestFields(record, in, normalizedSpindle, publishing && repo.IsPrivate())
 	})
 }
@@ -432,7 +466,7 @@ func validateContributionPolicy(policy string) error {
 	return nil
 }
 
-func (s *Service) editManifest(ctx context.Context, repo *tangled.Repo, mutate func(map[string]any) error) ([]string, error) {
+func (s *Service) editManifest(ctx context.Context, repo *tangled.Repo, allowRollback bool, mutate func(map[string]any) error) ([]string, error) {
 	reader, err := s.knotReader(ctx, repo)
 	if err != nil {
 		return nil, err
@@ -448,10 +482,18 @@ func (s *Service) editManifest(ctx context.Context, repo *tangled.Repo, mutate f
 	if err != nil {
 		return nil, err
 	}
+	var undo socialUndo
+	if allowRollback {
+		previousRecord, cloneErr := cloneRecordWithoutEditor(record)
+		if cloneErr != nil {
+			return nil, cloneErr
+		}
+		undo = socialUndo{kind: undoRestore, collection: tangled.RepoCollection, rkey: "self", previousRecord: previousRecord}
+	}
 	if err = mutate(record); err != nil {
 		return nil, err
 	}
-	_, warnings, err := s.socialProcedure(ctx, repo, "com.atproto.repo.putRecord", map[string]any{"collection": tangled.RepoCollection, "rkey": "self", "swapRecord": found.CID.String(), "record": record})
+	_, warnings, err := s.socialProcedureWithUndo(ctx, repo, "com.atproto.repo.putRecord", map[string]any{"collection": tangled.RepoCollection, "rkey": "self", "swapRecord": found.CID.String(), "record": record}, undo)
 	return warnings, err
 }
 

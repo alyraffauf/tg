@@ -267,11 +267,15 @@ func isPermissionError(err error) bool {
 }
 
 func (s *Service) getPocketDeclaration(ctx context.Context, pds pdsClient, rkey string) (*tangled.PocketRecord, error) {
+	return s.getPocketRecord(ctx, pds, tangled.DeclarationCollection, rkey)
+}
+
+func (s *Service) getPocketRecord(ctx context.Context, pds pdsClient, collection, rkey string) (*tangled.PocketRecord, error) {
 	token, err := pds.GetServiceAuth(ctx, tangled.DefaultPocketAudience, "com.bad-example.pocket.getRecord")
 	if err != nil {
 		return nil, wrapPrivateAuthError("could not authorize reading from Pocket", err)
 	}
-	return s.appview.GetPocketRecord(ctx, token, tangled.DeclarationCollection, rkey)
+	return s.appview.GetPocketRecord(ctx, token, collection, rkey)
 }
 
 func (s *Service) putPocketRecord(ctx context.Context, pds pdsClient, collection, rkey string, record any) error {

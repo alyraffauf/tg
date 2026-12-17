@@ -33,8 +33,11 @@ Point your MCP client at the checkout:
 | `TGMCP_TIMEOUT_SECONDS`  | Command timeout, defaults to 30 seconds                                                      |
 | `TGMCP_MAX_OUTPUT_BYTES` | Maximum stdout per command, defaults to 128 MiB. Stderr diagnostics are truncated at 64 KiB. |
 
-The server inherits tg's environment and credentials. Local Git tools need
-absolute paths on the server's filesystem.
+The server inherits tg's environment and credentials, including write retry,
+backoff, and attestation failure settings (`TG_WRITE_RETRIES`,
+`TG_WRITE_BACKOFF`, `TG_WRITE_RETRY_DELAY`, `TG_WRITE_ON_ATTEST_FAILURE`, or
+`[write]` in `TGMCP_CONFIG`). Local Git tools need absolute paths on the
+server's filesystem.
 
 ## Development
 

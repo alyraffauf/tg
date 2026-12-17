@@ -133,6 +133,10 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		renderError(errorOutput, err)
 		return err
 	}
+	if err = service.SetWritePolicy(settings.Write); err != nil {
+		renderError(errorOutput, err)
+		return err
+	}
 	root := newRootWithAccount(service, settings.Knot, settings.SSHPort, settings.Protocol, settings.Account, settings.AccountExplicit)
 	root.SetArgs(arguments)
 	root.SetIn(input)
@@ -193,6 +197,10 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	via, _ := flags.GetString("via")
 	jetstream, _ := flags.GetString("jetstream")
 	requestTimeout, _ := flags.GetDuration("request-timeout")
+	writeRetries, _ := flags.GetInt("write-retries")
+	writeBackoff, _ := flags.GetString("write-backoff")
+	writeRetryDelay, _ := flags.GetDuration("write-retry-delay")
+	onAttestFailure, _ := flags.GetString("on-attest-failure")
 	jsonOutput, _ := flags.GetBool("json")
 	markdownOutput, _ := flags.GetBool("markdown")
 	prettyOutput, _ := command.Flags().GetBool("pretty")
@@ -211,6 +219,10 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		Via: via, ViaSet: flags.Changed("via"),
 		Jetstream: jetstream, JetstreamSet: flags.Changed("jetstream"),
 		RequestTimeout: requestTimeout, RequestTimeoutSet: flags.Changed("request-timeout"),
+		WriteRetries: writeRetries, WriteRetriesSet: flags.Changed("write-retries"),
+		WriteBackoff: writeBackoff, WriteBackoffSet: flags.Changed("write-backoff"),
+		WriteRetryDelay: writeRetryDelay, WriteRetryDelaySet: flags.Changed("write-retry-delay"),
+		OnAttestFailure: onAttestFailure, OnAttestFailureSet: flags.Changed("on-attest-failure"),
 		StructuredOutput: jsonOutput || markdownOutput || prettyOutput,
 	}, nil
 }
@@ -231,4 +243,8 @@ func configureRoot(rootCmd *cobra.Command) {
 	rootCmd.PersistentFlags().String("read-auth", "viewer", "Bobbin read auth mode: viewer, proxied, signed, or none")
 	rootCmd.PersistentFlags().Bool("anonymous", false, "Read Bobbin publicly without viewer authentication (shorthand for --read-auth none)")
 	rootCmd.PersistentFlags().Duration("request-timeout", app.DefaultRequestTimeout, "Timeout for network requests and identity resolution")
+	rootCmd.PersistentFlags().Int("write-retries", app.DefaultWriteAttempts, "Maximum attempts per write step (1 disables retries; max 10)")
+	rootCmd.PersistentFlags().String("write-backoff", string(app.DefaultWriteBackoff), "Retry backoff strategy for writes: none, constant, or exponential")
+	rootCmd.PersistentFlags().Duration("write-retry-delay", app.DefaultWriteRetryDelay, "Initial delay before retrying a write (e.g. 250ms)")
+	rootCmd.PersistentFlags().String("on-attest-failure", string(app.DefaultOnAttestFailure), "Action when write attestation fails after retries: defer, rollback, or keep")
 }

@@ -3,6 +3,8 @@ package atproto
 import (
 	"context"
 	"io"
+	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -151,5 +153,105 @@ func TestRetryTransportSkipsWithoutHTTPRetry(t *testing.T) {
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests || attempts.Load() != 1 {
 		t.Fatalf("status=%d attempts=%d, want 429/1", resp.StatusCode, attempts.Load())
+	}
+}
+
+func TestWriteAttemptMetaCapturesRetryAfterAndSentOnPOST(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Retry-After", "3")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	client := &http.Client{Transport: &RetryTransport{Base: server.Client().Transport}}
+	ctx, meta := WithWriteAttemptMeta(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, strings.NewReader(`{"ok":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("Post() error = %v", err)
+	}
+	_ = resp.Body.Close()
+
+	if attempts.Load() != 1 {
+		t.Fatalf("attempts = %d, want 1 (POST must not auto-retry)", attempts.Load())
+	}
+	if !meta.Sent() || meta.FailedBeforeSend() || meta.RetryAfter() != "3" {
+		t.Fatalf("meta = (failedBeforeSend=%v sent=%v retryAfter=%q), want (false, true, \"3\")", meta.FailedBeforeSend(), meta.Sent(), meta.RetryAfter())
+	}
+}
+
+func TestWriteAttemptMetaDisablesInnerGETRetryAndCapturesRetryAfter(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+
+	client := &http.Client{
+		Transport: &RetryTransport{
+			Base: server.Client().Transport,
+			Sleep: func(context.Context, time.Duration) error {
+				t.Fatal("inner RetryTransport must not retry GET inside WriteAttemptMeta")
+				return nil
+			},
+		},
+	}
+	ctx, meta := WithWriteAttemptMeta(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("Get() error = %v", err)
+	}
+	_ = resp.Body.Close()
+
+	if attempts.Load() != 1 || meta.RetryAfter() != "60" {
+		t.Fatalf("attempts=%d retryAfter=%q, want 1 and \"60\"", attempts.Load(), meta.RetryAfter())
+	}
+}
+
+func TestWriteAttemptMetaMarksUnsentOnDialRefusal(t *testing.T) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if closeErr := ln.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+
+	client := &http.Client{Transport: &RetryTransport{Base: http.DefaultTransport}}
+	ctx, meta := WithWriteAttemptMeta(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/xrpc/test", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("expected dial refusal error")
+	}
+	if !meta.FailedBeforeSend() || meta.Sent() {
+		t.Fatalf("meta = (failedBeforeSend=%v sent=%v), want (true, false)", meta.FailedBeforeSend(), meta.Sent())
+	}
+}
+
+func TestParseRetryAfterOverflowClamps(t *testing.T) {
+	got, ok := ParseRetryAfter("999999999999999999", time.Now())
+	if !ok || got != time.Duration(math.MaxInt64) {
+		t.Fatalf("ParseRetryAfter(overflow) = (%v, %v), want (%v, true)", got, ok, time.Duration(math.MaxInt64))
+	}
+	if _, ok := retryDelay("999999999999999999", 250*time.Millisecond, 30*time.Second, time.Now()); ok {
+		t.Fatal("retryDelay(overflow) = ok, want false")
 	}
 }
