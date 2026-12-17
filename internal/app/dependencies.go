@@ -91,6 +91,10 @@ type gitClient interface {
 	ResolvePullBase(context.Context, string, string) (gitutil.PullBase, error)
 	DefaultPullBase(context.Context, string) (gitutil.PullBase, error)
 	DetectRepoCandidatesFromCWD(context.Context) ([]gitutil.RepoContext, error)
+	EnsureGitRepository(context.Context) error
+	ConfigureGitAuth(context.Context, gitutil.ConfigureGitAuthParams) error
+	CheckHTTPSPushRemotes(context.Context, string) (gitutil.PushRemoteStatus, error)
+	PinnedAccount(context.Context) (string, error)
 }
 
 type knotClient interface {

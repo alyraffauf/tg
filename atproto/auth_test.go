@@ -842,3 +842,74 @@ func TestNewAuthManagerUsesDefaultHTTPClient(t *testing.T) {
 		t.Fatalf("NewAuthManager() = %+v", manager)
 	}
 }
+
+func TestPinnedAccountPrecedenceAndErrors(t *testing.T) {
+	store := testKeyringStore(newFakeKeyring())
+	ctx := context.Background()
+	first := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+	second := mustDID(t, "did:plc:111122223333444455556666")
+	if err := store.SavePasswordSession(ctx, atclient.PasswordSessionData{AccountDID: first, Host: "https://pds.example", AccessToken: "first-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetAccountHandle(first.String(), "first.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SavePasswordSession(ctx, atclient.PasswordSessionData{AccountDID: second, Host: "https://pds.example", AccessToken: "second-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetAccountHandle(second.String(), "second.example"); err != nil {
+		t.Fatal(err)
+	}
+
+	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	manager.SetPinnedAccount(second.String())
+	if !manager.IsPinnedAccount() {
+		t.Fatal("IsPinnedAccount() = false, want true")
+	}
+	got, err := manager.CurrentDID(ctx)
+	if err != nil {
+		t.Fatalf("CurrentDID(pinned) error = %v", err)
+	}
+	if got != second {
+		t.Fatalf("CurrentDID(pinned) = %q, want %q", got, second)
+	}
+
+	// Explicit SetAccount overrides SetPinnedAccount.
+	manager.SetAccount("@first.example")
+	if manager.IsPinnedAccount() {
+		t.Fatal("IsPinnedAccount() = true while explicit account is set")
+	}
+	got, err = manager.CurrentDID(ctx)
+	if err != nil {
+		t.Fatalf("CurrentDID(explicit) error = %v", err)
+	}
+	if got != first {
+		t.Fatalf("CurrentDID(explicit) = %q, want %q", got, first)
+	}
+
+	// Missing pinned account surfaces PinnedAccountNotLoggedInError with known handles.
+	manager.SetAccount("")
+	manager.SetPinnedAccount("did:plc:missing000000000000000000")
+	_, err = manager.CurrentDID(ctx)
+	pinnedErr, ok := errors.AsType[*PinnedAccountNotLoggedInError](err)
+	if !ok {
+		t.Fatalf("CurrentDID(missing pin) error = %v, want *PinnedAccountNotLoggedInError", err)
+	}
+	if !strings.Contains(pinnedErr.Error(), "first.example") || !strings.Contains(pinnedErr.Error(), "tangled.user") {
+		t.Fatalf("unexpected error message: %q", pinnedErr.Error())
+	}
+
+	// PeekViewerAuthReady falls back to anonymous rather than failing public reads.
+	readyDID, err := manager.PeekViewerAuthReady(ctx)
+	if err != nil || readyDID != "" {
+		t.Fatalf("PeekViewerAuthReady(missing pin) = %q, %v; want empty, nil", readyDID, err)
+	}
+
+	// LogoutAll succeeds even when a missing account is pinned.
+	if err = manager.LogoutAll(ctx); err != nil {
+		t.Fatalf("LogoutAll(missing pin) error = %v", err)
+	}
+	if manager.PinnedAccountSelector() != "did:plc:missing000000000000000000" {
+		t.Fatalf("LogoutAll did not restore pinnedSelector: %q", manager.PinnedAccountSelector())
+	}
+}

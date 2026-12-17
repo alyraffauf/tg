@@ -37,13 +37,73 @@ printf '%s\n' "$ATPROTO_APP_PASSWORD" | tg auth login alice.example.com --passwo
 Multiple accounts can be stored at once. Logging in adds or replaces that
 account and selects it as the default.
 
-- `tg auth list` — list stored accounts
+- `tg auth list` — list stored accounts (marking the active account and any checkout-pinned account)
 - `tg auth switch <handle-or-did>` — select the default account
-- `tg auth status` — show the active account (and controller account when acting as an organization)
+- `tg auth status` — show the active account (including whether it is pinned in this checkout, or the controller account when acting as an organization)
+- `tg auth setup-git` — configure local Git HTTPS credentials and optionally pin an account to this checkout
 - `tg auth logout` — remove the selected account (`--all` removes every account)
 
 Use `--account <handle-or-did>` (or `TG_ACCOUNT`) for a one-command override of
-the default account.
+the default or checkout-pinned account.
+
+## HTTPS Git credentials & per-checkout account pinning
+
+To push to a Tangled repository over HTTPS without managing SSH keys, run
+`tg auth setup-git` inside the checkout:
+
+```bash
+tg auth setup-git
+git push origin main
+```
+
+This writes `credential.https://<knot>.helper` and
+`credential.https://<knot>.useHttpPath = true` in the repository's local Git
+config (and also configures `https://tangled.org` for public repositories on
+the default Knot or checkouts using hosted `https://tangled.org/...` remotes),
+clearing any inherited credential helpers for those hosts and configuring
+`!tg auth git-credential`. On each push, `tg` verifies the repository (using the
+request path when pushing to non-default remotes) and requests a fresh
+short-lived `org.tangled.git.receivePack` service-auth token from your PDS
+without storing it. If your Tangled remote currently pushes over SSH, `tg`
+prints a warning with the HTTPS `git remote set-url` command.
+
+If you use multiple accounts, pass `--account` (or `TG_ACCOUNT`) to pin a
+logged-in account to the current checkout:
+
+```bash
+cd ~/code/personal-project
+tg auth setup-git --account alice.tngl.sh
+
+cd ~/code/work-project
+tg auth setup-git --account alice.work.example.com
+```
+
+This stores the account's canonical DID under `tangled.user` in the
+repository's local Git config (shared with the official `tangled` CLI). Because
+`tg` reads and writes `tangled.user` using Git's `--local` config, the pin is
+shared across linked worktrees of the same clone. Subsequent `tg` commands and
+HTTPS pushes automatically use the pinned account.
+
+Account selection precedence (highest to lowest):
+
+1. `--account` flag
+2. `TG_ACCOUNT` environment variable
+3. `.git/config` `tangled.user` (per-checkout pin)
+4. `account` in `$XDG_CONFIG_HOME/tg/config.toml`
+5. Active account selected by `tg auth login` or `tg auth switch`
+
+To unpin an account from a checkout, run:
+
+```bash
+git config --local --unset tangled.user
+```
+
+If the checkout has no Tangled remote yet (or has multiple remotes), specify
+the repository explicitly with `-R`/`--repo`:
+
+```bash
+tg auth setup-git --repo alice.example/project --account alice.example
+```
 
 To act on behalf of a stored organization account while remembering your personal
 controller account:

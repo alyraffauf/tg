@@ -22,19 +22,20 @@ const (
 // config resolves values with the following precedence (highest to lowest):
 // command-line flags, environment variables prefixed TG_, config file, defaults.
 type settings struct {
-	FosterKnot     string
-	Via            string
-	Jetstream      string
-	Appview        string
-	WebURL         string
-	Account        string
-	ActAs          string
-	ReadAuth       string
-	Anonymous      bool
-	Knot           string
-	SSHPort        string
-	Protocol       string
-	RequestTimeout time.Duration
+	FosterKnot      string
+	Via             string
+	Jetstream       string
+	Appview         string
+	WebURL          string
+	Account         string
+	AccountExplicit bool
+	ActAs           string
+	ReadAuth        string
+	Anonymous       bool
+	Knot            string
+	SSHPort         string
+	Protocol        string
+	RequestTimeout  time.Duration
 }
 
 type flagSettings struct {
@@ -129,6 +130,10 @@ func loadConfig(flags flagSettings) (settings, error) {
 	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
 		resolved.Jetstream = value
 	}
+	if value, present := os.LookupEnv("TG_ACCOUNT"); present && strings.TrimSpace(value) != "" {
+		resolved.Account = value
+		resolved.AccountExplicit = true
+	}
 	return applyFlagSettings(resolved, flags), nil
 }
 
@@ -182,6 +187,7 @@ func applyFlagSettings(resolved settings, flags flagSettings) settings {
 	}
 	if flags.AccountSet {
 		resolved.Account = flags.Account
+		resolved.AccountExplicit = true
 	}
 	if flags.ActAsSet {
 		resolved.ActAs = flags.ActAs

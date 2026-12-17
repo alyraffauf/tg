@@ -2,6 +2,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -140,6 +141,29 @@ func (s *Service) SetOAuthCallbackURL(callbackURL string) {
 func (s *Service) SetAccount(selector string) {
 	s.auth.SetAccount(selector)
 	s.clearViewerTokenCache()
+}
+
+// SetPinnedAccount configures the per-checkout pinned account (from git config
+// tangled.user). Explicit SetAccount calls take precedence over it.
+func (s *Service) SetPinnedAccount(selector string) {
+	s.auth.SetPinnedAccount(selector)
+	s.clearViewerTokenCache()
+}
+
+// ApplyPinnedAccount reads tangled.user from the current Git checkout's local
+// config and applies it as the service's pinned account when present. Errors
+// reading local Git config are ignored so commands outside a repository or
+// with broken Git configs keep working.
+func (s *Service) ApplyPinnedAccount(ctx context.Context) string {
+	if s.git == nil {
+		return ""
+	}
+	pinned, err := s.git.PinnedAccount(ctx)
+	if err != nil || pinned == "" {
+		return ""
+	}
+	s.SetPinnedAccount(pinned)
+	return pinned
 }
 
 // SetActAs temporarily delegates operations in this process to orgSelector

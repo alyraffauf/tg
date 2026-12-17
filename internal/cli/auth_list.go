@@ -28,11 +28,20 @@ func newAuthListCommand(service *app.Service) *cobra.Command {
 func renderAuthAccountList(writer io.Writer, items []app.AuthAccountResult) {
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
-		active := ""
-		if item.Active {
-			active = "✓"
-		}
-		rows = append(rows, []string{active, item.Handle, item.DID, item.Method})
+		rows = append(rows, []string{formatAuthAccountActive(item), item.Handle, item.DID, item.Method})
 	}
 	renderTable(writer, []string{"ACTIVE", "HANDLE", "DID", "METHOD"}, rows, "No accounts.")
+}
+
+func formatAuthAccountActive(item app.AuthAccountResult) string {
+	switch {
+	case item.Active && item.Pinned:
+		return "✓ (pinned)"
+	case item.Active:
+		return "✓"
+	case item.Pinned:
+		return "pinned"
+	default:
+		return ""
+	}
 }

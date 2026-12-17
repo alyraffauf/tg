@@ -446,6 +446,7 @@ type AuthStatusResult struct {
 	Status           string `json:"status,omitempty"`
 	DID              string `json:"did,omitempty"`
 	Handle           string `json:"handle,omitempty"`
+	Pinned           bool   `json:"pinned,omitempty"`
 	ControllerDID    string `json:"controllerDid,omitempty"`
 	ControllerHandle string `json:"controllerHandle,omitempty"`
 }
@@ -470,10 +471,26 @@ type AuthLogoutResult struct {
 
 // AuthAccountResult is one account in an account listing or switch.
 type AuthAccountResult struct {
-	Active bool   `json:"active"`
-	DID    string `json:"did"`
-	Handle string `json:"handle"`
-	Method string `json:"method"`
+	Active   bool     `json:"active"`
+	Pinned   bool     `json:"pinned,omitempty"`
+	DID      string   `json:"did"`
+	Handle   string   `json:"handle"`
+	Method   string   `json:"method"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// AuthSetupGitResult is returned by `tg auth setup-git`.
+type AuthSetupGitResult struct {
+	Repo               string   `json:"repo"`
+	Knot               string   `json:"knot"`
+	CredentialConfig   string   `json:"credentialConfig"`
+	UseHTTPPathConfig  string   `json:"useHttpPathConfig,omitempty"`
+	CredentialConfigs  []string `json:"credentialConfigs,omitempty"`
+	UseHTTPPathConfigs []string `json:"useHttpPathConfigs,omitempty"`
+	Helper             string   `json:"helper"`
+	PinnedDID          string   `json:"pinnedDid,omitempty"`
+	PinnedHandle       string   `json:"pinnedHandle,omitempty"`
+	Warnings           []string `json:"warnings,omitempty"`
 }
 
 // GitCredentialResult contains credentials for a Git HTTPS request.
@@ -536,6 +553,10 @@ func (r *RepoDefaultBranchResult) MutationWarnings() []string { return r.Warning
 func (r *RepoForkResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *PRCreateResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *AuthAccountResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *AuthSetupGitResult) MutationWarnings() []string { return r.Warnings }
 
 // MutationWarnings lets the CLI print read degradations, such as label
 // definitions that could not be resolved, with the same warning path.

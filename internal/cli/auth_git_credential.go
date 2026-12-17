@@ -17,9 +17,11 @@ func newAuthGitCredentialCommand(service *app.Service) *cobra.Command {
 		Short: "Authenticate HTTPS pushes from Git",
 		Long: `Use tg as a Git credential helper for HTTPS pushes.
 
-Configure Git to call tg for tangled.org:
+Run "tg auth setup-git" inside a checkout to configure Git automatically for
+the repository's Knot, or configure it manually:
 
-    git config --global credential."https://tangled.org".helper "!tg auth git-credential"
+    git config --local --replace-all credential.https://<knot>.helper ""
+    git config --local --add credential.https://<knot>.helper "!tg auth git-credential"
 
 Then use an HTTPS remote:
 
@@ -33,6 +35,9 @@ token.`,
 			case "get":
 				return gitCredentialGet(cmd, service)
 			case "store", "erase":
+				if in := cmd.InOrStdin(); in != nil {
+					_, _ = io.Copy(io.Discard, in)
+				}
 				return nil
 			default:
 				return fmt.Errorf("unknown git-credential operation %q (want get, store, or erase)", args[0])
@@ -51,6 +56,8 @@ func gitCredentialGet(cmd *cobra.Command, service *app.Service) error {
 	}
 	credentials, err := service.GitCredential(cmd.Context(), credentialAttributes["host"], credentialAttributes["path"])
 	if err != nil {
+		// Tell Git not to fall through to interactive prompts or other helpers.
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "quit=1")
 		return err
 	}
 	if !credentials.MatchesRequestedHost {
