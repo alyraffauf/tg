@@ -415,6 +415,29 @@ type RepoDefaultBranchResult struct {
 	Branch   string   `json:"branch"`
 }
 
+// RepoDefaultRemoteCandidate describes a Git remote candidate in the current
+// checkout that can be persisted as the preferred remote for repository detection.
+type RepoDefaultRemoteCandidate struct {
+	Remote    string `json:"remote"`
+	Target    string `json:"target"`
+	Host      string `json:"host"`
+	URL       string `json:"url"`
+	Preferred bool   `json:"preferred"`
+}
+
+// RepoDefaultRemoteResult reports the checkout's preferred Git remote after
+// inspecting, setting, or unsetting it.
+type RepoDefaultRemoteResult struct {
+	Action     string                       `json:"action"`
+	Remote     string                       `json:"remote,omitempty"`
+	Target     string                       `json:"target,omitempty"`
+	Host       string                       `json:"host,omitempty"`
+	URL        string                       `json:"url,omitempty"`
+	Cleared    []string                     `json:"cleared,omitempty"`
+	Candidates []RepoDefaultRemoteCandidate `json:"candidates,omitzero"`
+	Warnings   []string                     `json:"warnings,omitempty"`
+}
+
 // RepoForkResult is returned by repository forking. A failed fork can still
 // return a result when the Knot repository exists; Declared reports whether
 // the owner declaration was written.
@@ -579,6 +602,7 @@ func (r *RepoCloneResult) MutationWarnings() []string { return r.Warnings }
 func (r *RepoEditResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *RepoDefaultBranchResult) MutationWarnings() []string { return r.Warnings }
+func (r *RepoDefaultRemoteResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *RepoForkResult) MutationWarnings() []string { return r.Warnings }
 

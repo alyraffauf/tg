@@ -140,6 +140,30 @@ flags such as `--appview` or `--request-timeout` still take precedence over
 Repository creation uses `knot1.tangled.sh` by default. Select another host with
 `knot` in your config, `TG_KNOT`, or `tg repo create --knot`.
 
+## Preferred Git remote
+
+Inside a Git checkout, `tg` detects the Tangled repository from your Git
+remotes, checking `origin` first. When a checkout has multiple Tangled remotes
+(for example, a fork on `origin` and the canonical repository on `upstream`),
+you can persist a preferred remote per checkout:
+
+```bash
+# Inspect the current preference and candidate Tangled remotes
+tg repo set-default
+
+# Persist a preferred remote for this checkout
+tg repo set-default upstream
+
+# Clear the persisted preference
+tg repo set-default --unset
+```
+
+The choice is stored in local Git config (`.git/config`, which is shared across
+linked worktrees) as `remote.<name>.tangled-resolved = base`, matching the
+official `tangled` CLI. When set, repository auto-detection uses only that
+remote (passing an explicit `handle/repo`, repository DID, or `--repo` flag
+still overrides it).
+
 ## Shell completions
 
 Put the relevant `tg completion` command in your shell config to source the

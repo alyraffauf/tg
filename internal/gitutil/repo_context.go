@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -65,38 +64,39 @@ func repositoryDIDRemoteURL(remote repositoryDIDRemote) (string, error) {
 // RepoContext holds an untrusted repository candidate parsed from a git remote
 // URL. KnotHost is empty for Tangled's hosted Git endpoint; otherwise callers
 // must verify it against the repository record before trusting the candidate.
+// PreferredRemote is populated when the candidate came from a checkout's
+// persisted preferred Git remote (remote.<name>.tangled-resolved).
 type RepoContext struct {
-	KnotHost string
-	Handle   string
-	Repo     string
-	RepoDID  string
+	KnotHost        string
+	Handle          string
+	Repo            string
+	RepoDID         string
+	PreferredRemote string
 }
 
 // DetectRepoCandidatesFromCWD scans the git remotes in the current directory
-// for hosted Tangled URLs and untrusted custom-Knot SSH or HTTPS candidates,
-// checking the default remote first.
+// for hosted Tangled URLs and untrusted custom-Knot SSH or HTTPS candidates.
+// When a preferred remote is configured via remote.<name>.tangled-resolved,
+// only that remote is used; otherwise the default remote is checked first.
 func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext, error) {
 	remotes, err := c.gitLines(ctx, "remote")
 	if err != nil {
 		return nil, fmt.Errorf("list git remotes: %w", err)
 	}
-
-	var resolveSSH func(*url.URL) string
-	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
-		// A custom transport can use a different configuration. Never run it
-		// just to identify the repository.
-		command, cmdErr := c.gitOptionalLines(ctx, "config", "--get", "core.sshCommand")
-		if cmdErr != nil {
-			return nil, cmdErr
-		}
-		if len(command) == 0 {
-			aliases := make(sshAliases)
-			resolveSSH = func(u *url.URL) string { return aliases.hostname(ctx, u) }
-		}
+	preferred, _, err := c.readEffectivePreferredRemotes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resolveSSH, err := c.newSSHAliasResolver(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(preferred) > 0 {
+		return c.detectPreferredRepoCandidates(ctx, remotes, preferred, resolveSSH)
 	}
 	var candidates []RepoContext
 	for _, name := range originFirst(remotes) {
-		remoteURLs, urlErr := c.gitLines(ctx, "remote", "get-url", "--all", name)
+		remoteURLs, urlErr := c.remoteURLs(ctx, name)
 		if urlErr != nil {
 			return nil, fmt.Errorf("get URLs for remote %q: %w", name, urlErr)
 		}
@@ -117,6 +117,36 @@ func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext
 	}
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("no Tangled remote candidate found among %d remote(s) %q or the current branch's remote settings; pass the repository as handle/repo", len(remotes), remotes)
+	}
+	return candidates, nil
+}
+
+func (c *Client) detectPreferredRepoCandidates(ctx context.Context, remotes, preferred []string, resolveSSH func(*url.URL) string) ([]RepoContext, error) {
+	ordered := orderPreferredNames(preferred, remotes)
+	var existing []string
+	for _, name := range ordered {
+		if slices.Contains(remotes, name) {
+			existing = append(existing, name)
+		}
+	}
+	if len(existing) == 0 {
+		return nil, fmt.Errorf("preferred Git remote %q does not exist in this checkout; run \"tg repo set-default --unset\" or choose another remote with \"tg repo set-default <remote>\"", ordered[0])
+	}
+	var candidates []RepoContext
+	for _, name := range existing {
+		remoteURLs, urlErr := c.remoteURLs(ctx, name)
+		if urlErr != nil {
+			return nil, fmt.Errorf("get URLs for remote %q: %w", name, urlErr)
+		}
+		for _, raw := range remoteURLs {
+			if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok {
+				candidate.PreferredRemote = name
+				candidates = append(candidates, *candidate)
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("preferred Git remote %q has no Tangled repository URL; run \"tg repo set-default --unset\" or choose another remote with \"tg repo set-default <remote>\"", existing[0])
 	}
 	return candidates, nil
 }

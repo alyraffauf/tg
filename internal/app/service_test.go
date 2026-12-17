@@ -255,6 +255,13 @@ type testGit struct {
 	pushRemoteStatus   gitutil.PushRemoteStatus
 	checkPushErr       error
 	pinnedAccount      string
+	remoteInspection   gitutil.RemoteInspection
+	inspectRemotesErr  error
+	setPreferredInput  string
+	setPreferredClear  []string
+	setPreferredErr    error
+	unsetPreferredRes  gitutil.PreferredRemoteClear
+	unsetPreferredErr  error
 }
 
 func (g *testGit) CloneRepo(_ context.Context, input gitutil.CloneRepoParams) error {
@@ -332,6 +339,19 @@ func (g *testGit) CheckHTTPSPushRemotes(context.Context, string) (gitutil.PushRe
 
 func (g *testGit) PinnedAccount(context.Context) (string, error) {
 	return g.pinnedAccount, g.pinnedErr
+}
+
+func (g *testGit) InspectRemotes(context.Context) (gitutil.RemoteInspection, error) {
+	return g.remoteInspection, g.inspectRemotesErr
+}
+
+func (g *testGit) SetPreferredRemote(_ context.Context, remote string) ([]string, error) {
+	g.setPreferredInput = remote
+	return g.setPreferredClear, g.setPreferredErr
+}
+
+func (g *testGit) UnsetPreferredRemote(context.Context) (gitutil.PreferredRemoteClear, error) {
+	return g.unsetPreferredRes, g.unsetPreferredErr
 }
 
 type testKnotFactory struct {

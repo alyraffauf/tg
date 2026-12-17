@@ -344,6 +344,25 @@ class RepoDefaultBranchResult(TGOutput):
     branch: str
 
 
+class RepoDefaultRemoteCandidate(TGOutput):
+    remote: str
+    target: str
+    host: str
+    url: str
+    preferred: bool = False
+
+
+class RepoDefaultRemoteResult(TGOutput):
+    action: Literal["inspect", "set", "unset"]
+    remote: str = ""
+    target: str = ""
+    host: str = ""
+    url: str = ""
+    cleared: list[str] = Field(default_factory=list)
+    candidates: list[RepoDefaultRemoteCandidate] | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
 class RepoForkResult(TGOutput):
     repo_did: str = ""
     declared: bool = Field(

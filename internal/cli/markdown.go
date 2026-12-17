@@ -176,6 +176,8 @@ func renderRepoMarkdownValue(writer io.Writer, data any) (bool, error) {
 			{"URI", markdownCode(v.URI)},
 			{"Default Branch", markdownCode(v.Branch)},
 		})
+	case *app.RepoDefaultRemoteResult:
+		return true, renderRepoDefaultRemoteMarkdown(writer, v)
 	case *app.RepoForkResult:
 		return true, renderRepoForkMarkdown(writer, v)
 	case *app.RepoPermissionsResult:
@@ -256,6 +258,53 @@ func renderRepoEditMarkdown(writer io.Writer, result *app.RepoEditResult) error 
 		fields = append(fields, detailField{"Description", escapeMarkdownInline(result.Description)})
 	}
 	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderRepoDefaultRemoteMarkdown(writer io.Writer, result *app.RepoDefaultRemoteResult) error {
+	switch result.Action {
+	case app.DefaultRemoteActionSet:
+		fields := []detailField{{"Remote", markdownCode(result.Remote)}}
+		if result.Target != "" {
+			fields = append(fields, detailField{"Repository", escapeMarkdownInline(result.Target)})
+		}
+		if result.Host != "" {
+			fields = append(fields, detailField{"Host", markdownCode(result.Host)})
+		}
+		if result.URL != "" {
+			fields = append(fields, detailField{"URL", markdownCode(result.URL)})
+		}
+		if len(result.Cleared) > 0 {
+			fields = append(fields, detailField{"Cleared", joinMarkdownCodeList(result.Cleared)})
+		}
+		return renderMarkdownFields(writer, "", fields)
+	case app.DefaultRemoteActionUnset:
+		if len(result.Cleared) == 0 {
+			_, err := io.WriteString(writer, "No preferred Git remote was set.\n")
+			return err
+		}
+		return renderMarkdownFields(writer, "", []detailField{
+			{"Unset", joinMarkdownCodeList(result.Cleared)},
+		})
+	default:
+		if len(result.Candidates) == 0 {
+			_, err := io.WriteString(writer, "_No Git remotes point to a Tangled repository._\n")
+			return err
+		}
+		rows := make([][]string, 0, len(result.Candidates))
+		for _, candidate := range result.Candidates {
+			preferred := ""
+			if candidate.Preferred {
+				preferred = "✓"
+			}
+			rows = append(rows, []string{
+				preferred,
+				markdownCodeTableCell(candidate.Remote),
+				escapeMarkdownTableProse(candidate.Target),
+				markdownCodeTableCell(candidate.Host),
+			})
+		}
+		return renderMarkdownRawTable(writer, []string{"Default", "Remote", "Repository", "Host"}, rows)
+	}
 }
 
 func renderPipelineCancelMarkdown(writer io.Writer, result *app.PipelineCancelResult) error {

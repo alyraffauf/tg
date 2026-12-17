@@ -54,7 +54,7 @@ tg pr create --title "Add feature" --base main
 tg pr merge <rkey>                  # merge commit (default; pass --rebase for previous rebase default or --squash)
 ```
 
-Inside a cloned Tangled repository, `tg` detects the target from Git remotes, checking `origin` first. It recognizes remotes that identify a repository by `handle/repo` or by repository DID. Hosted Tangled remotes support SSH, Git, HTTP, and HTTPS URLs. Custom Knot remotes support SSH and HTTPS URLs, and `tg` verifies a custom Knot against the repository record before accepting it.
+Inside a cloned Tangled repository, `tg` detects the target from Git remotes, checking `origin` first unless you choose a preferred remote for the checkout with `tg repo set-default <remote>` (stored in local Git config as `remote.<name>.tangled-resolved`, compatible with the official `tangled` CLI). It recognizes remotes that identify a repository by `handle/repo` or by repository DID. Hosted Tangled remotes support SSH, Git, HTTP, and HTTPS URLs. Custom Knot remotes support SSH and HTTPS URLs, and `tg` verifies a custom Knot against the repository record before accepting it.
 
 When a repository record contains a repository DID, `tg` writes that DID into new Git remotes. Automatically selected Knots use the `tangled.org` proxy. An explicitly configured Knot uses a direct remote and its configured SSH port. DID remotes stay valid after handle changes, repository renames, and transfers. If `tg` cannot resolve the repository record for an SSH clone, it creates a `handle/repo` remote and prints the resolution error as a warning.
 

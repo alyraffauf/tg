@@ -65,7 +65,7 @@ func newRootWithAccount(service *app.Service, defaultKnot, defaultSSHPort, defau
 	rootCmd.AddCommand(pull)
 
 	repo := newRepoCommand(service)
-	repo.AddCommand(newRepoViewCommand(service), newRepoCloneCommand(service, defaultProtocol), newRepoCreateCommand(service.CreateRepo, defaultKnot, defaultSSHPort, defaultProtocol), newRepoListCommand(service), newRepoSearchCommand(service), newRepoEditCommand(service), newRepoSetDefaultBranchCommand(service), newRepoDeleteCommand(service), newRepoForkCommand(service), newRepoCollaboratorsCommand(service), newRepoPermissionsCommand(service), newRepoTreeCommand(service), newRepoBlobCommand(service), newRepoCommitsCommand(service), newRepoBranchesCommand(service), newRepoArchiveCommand(service))
+	repo.AddCommand(newRepoViewCommand(service), newRepoCloneCommand(service, defaultProtocol), newRepoCreateCommand(service.CreateRepo, defaultKnot, defaultSSHPort, defaultProtocol), newRepoListCommand(service), newRepoSearchCommand(service), newRepoEditCommand(service), newRepoSetDefaultCommand(service), newRepoSetDefaultBranchCommand(service), newRepoDeleteCommand(service), newRepoForkCommand(service), newRepoCollaboratorsCommand(service), newRepoPermissionsCommand(service), newRepoTreeCommand(service), newRepoBlobCommand(service), newRepoCommitsCommand(service), newRepoBranchesCommand(service), newRepoArchiveCommand(service))
 	rootCmd.AddCommand(repo)
 
 	pipeline := newPipelineCommand(service)

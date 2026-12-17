@@ -281,7 +281,7 @@ func styleTableCellValue(columnHeader, raw, plain string, theme uiTheme) string 
 	}
 
 	switch columnName {
-	case "title", "account", "name", "filename", "workflow", "handle", "branch", "collaborator", "editor", "month":
+	case "title", "account", "name", "filename", "workflow", "handle", "branch", "collaborator", "editor", "month", "remote":
 		return theme.bold.Render(plain)
 	case "subject", "trigger", "description":
 		return theme.title.Render(plain)
@@ -291,7 +291,7 @@ func styleTableCellValue(columnHeader, raw, plain string, theme uiTheme) string 
 		return theme.commitHash.Render(plain)
 	case "change":
 		return theme.symlink.Render(plain)
-	case "did", "method", "knot", "author", "added by", "type", "endpoint", "key", "cid",
+	case "did", "method", "knot", "host", "author", "added by", "type", "endpoint", "key", "cid",
 		"updated", "created", "added", "date", "committed", "started", "finished", "effective", "size", "age", "last commit":
 		return styleMutedOrDash(raw, plain, theme)
 	case "commits", "commit repos", "issues", "prs", "repos":
@@ -308,7 +308,7 @@ func styleSemanticTableCell(columnName, raw, plain string, theme uiTheme) (strin
 	trimmed := strings.TrimSpace(raw)
 	value := strings.ToLower(trimmed)
 	switch columnName {
-	case "active":
+	case "active", "default":
 		if trimmed == "✓" {
 			return theme.active.Render(plain), true
 		}

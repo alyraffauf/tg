@@ -40,7 +40,9 @@ When creating a repository, set metadata, CI, or the default branch at creation 
 
 When editing a repository with `tg repo edit`, use `--topic` (repeatable) to replace all topics, `--no-topics` to remove all topics, or `--add-topic`/`--remove-topic` to update topics incrementally.
 
-Run the repository-scoped recipes below inside a checkout (tg detects the repository from Git remotes, checking `origin` first), or supply the target explicitly:
+Run the repository-scoped recipes below inside a checkout (tg detects the repository from Git remotes, honoring any preferred remote set via `tg repo set-default <remote>` or checking `origin` first), or supply the target explicitly:
+
+- Persist, inspect, or unset a checkout's preferred Git remote: `tg repo set-default --json`, `tg repo set-default upstream --json`, `tg repo set-default --unset --json`.
 
 - List/status/spindle commands take a positional target: `tg issue list alice.example.com/project --state open --json`, `tg pr list alice.example.com/project --json`, `tg pipeline status alice.example.com/project --json`.
 - Single-item and write commands accept `--repo`: `tg pr view <key> --repo alice.example.com/project --json`, `tg issue create 'Title' --repo alice.example.com/project --body '...' --json`.

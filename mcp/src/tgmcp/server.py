@@ -50,6 +50,7 @@ from tgmcp.models import (
     RepoCloneResult,
     RepoCreateResult,
     RepoDefaultBranchResult,
+    RepoDefaultRemoteResult,
     RepoDeleteResult,
     RepoEditResult,
     RepoForkResult,
@@ -1213,6 +1214,45 @@ async def set_repo_default_branch(
     """Set a repository's default branch."""
     return await runner.run_json(
         ["repo", "set-default-branch", "--", branch, repo], RepoDefaultBranchResult
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def inspect_repo_default_remote(
+    working_directory: AbsolutePath,
+) -> RepoDefaultRemoteResult:
+    """Inspect the checkout's preferred Git remote and candidate Tangled remotes."""
+    return await runner.run_json(
+        ["repo", "set-default"],
+        RepoDefaultRemoteResult,
+        working_directory=working_directory,
+    )
+
+
+@mcp.tool(annotations={**WRITE, "idempotentHint": True})
+async def set_repo_default_remote(
+    working_directory: AbsolutePath,
+    remote: NonEmptyText | None = None,
+    unset: bool = False,
+) -> RepoDefaultRemoteResult:
+    """Persist or unset the preferred Git remote for repository detection in a checkout.
+
+    Provide remote to persist a remote name in local Git config
+    (remote.<name>.tangled-resolved), or set unset=True to clear it.
+    """
+    if unset and remote is not None:
+        raise ToolError("Provide either remote or unset=True, not both")
+    if not unset and remote is None:
+        raise ToolError(
+            "Provide remote to persist a preferred Git remote, or unset=True to clear it"
+        )
+    arguments = (
+        ["repo", "set-default", "--unset"]
+        if unset
+        else ["repo", "set-default", "--", remote]
+    )
+    return await runner.run_json(
+        arguments, RepoDefaultRemoteResult, working_directory=working_directory
     )
 
 

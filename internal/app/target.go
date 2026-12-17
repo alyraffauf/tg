@@ -91,6 +91,9 @@ func (s *Service) targetFromCWD(ctx context.Context, resolveHosted bool) (Target
 		}
 		return target, repo, nil
 	}
+	if len(candidates) > 0 && candidates[0].PreferredRemote != "" {
+		return Target{}, nil, fmt.Errorf("preferred Git remote %q does not match a Tangled repository record: %s; run \"tg repo set-default --unset\" or pass the repository as handle/repo", candidates[0].PreferredRemote, strings.Join(failures, "; "))
+	}
 	return Target{}, nil, fmt.Errorf("no Git remote matches a Tangled repository record: %s; pass the repository as handle/repo", strings.Join(failures, "; "))
 }
 

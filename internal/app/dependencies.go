@@ -97,6 +97,9 @@ type gitClient interface {
 	ConfigureGitAuth(context.Context, gitutil.ConfigureGitAuthParams) error
 	CheckHTTPSPushRemotes(context.Context, string) (gitutil.PushRemoteStatus, error)
 	PinnedAccount(context.Context) (string, error)
+	InspectRemotes(context.Context) (gitutil.RemoteInspection, error)
+	SetPreferredRemote(context.Context, string) ([]string, error)
+	UnsetPreferredRemote(context.Context) (gitutil.PreferredRemoteClear, error)
 }
 
 type knotClient interface {

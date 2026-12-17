@@ -893,7 +893,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 71
+    assert len(tools) == 73
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -2851,3 +2851,92 @@ async def test_comment_on_pull_request_commit_pin_with_attachments(
         "--",
         "key",
     ]
+
+
+async def test_repo_default_remote_tools(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    checkout = str(tmp_path)
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "action": "inspect",
+                "remote": "upstream",
+                "target": "tangled.org/core",
+                "host": "tangled.org",
+                "url": "https://tangled.org/tangled.org/core",
+                "candidates": [
+                    {
+                        "remote": "upstream",
+                        "target": "tangled.org/core",
+                        "host": "tangled.org",
+                        "url": "https://tangled.org/tangled.org/core",
+                        "preferred": True,
+                    }
+                ],
+            }
+        )
+    )
+    inspected = await client.call_tool(
+        "inspect_repo_default_remote", {"working_directory": checkout}
+    )
+    assert inspected.structured_content is not None
+    assert inspected.structured_content["remote"] == "upstream"
+    assert inspected.structured_content["candidates"][0]["preferred"] is True
+    assert fake_tg.requests[0]["arguments"] == ["--json", "repo", "set-default"]
+    assert fake_tg.requests[0]["cwd"] == checkout
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "action": "set",
+                "remote": "upstream",
+                "target": "tangled.org/core",
+                "host": "tangled.org",
+                "url": "https://tangled.org/tangled.org/core",
+                "cleared": ["origin"],
+            }
+        )
+    )
+    persisted = await client.call_tool(
+        "set_repo_default_remote",
+        {"working_directory": checkout, "remote": "upstream"},
+    )
+    assert persisted.structured_content is not None
+    assert persisted.structured_content["cleared"] == ["origin"]
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "repo",
+        "set-default",
+        "--",
+        "upstream",
+    ]
+    assert fake_tg.requests[1]["cwd"] == checkout
+
+    fake_tg.configure(stdout=json.dumps({"action": "unset", "cleared": ["upstream"]}))
+    cleared = await client.call_tool(
+        "set_repo_default_remote",
+        {"working_directory": checkout, "unset": True},
+    )
+    assert cleared.structured_content is not None
+    assert cleared.structured_content["action"] == "unset"
+    assert cleared.structured_content["cleared"] == ["upstream"]
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "repo",
+        "set-default",
+        "--unset",
+    ]
+    assert fake_tg.requests[2]["cwd"] == checkout
+
+    with pytest.raises(ToolError, match="not both"):
+        await client.call_tool(
+            "set_repo_default_remote",
+            {"working_directory": checkout, "remote": "upstream", "unset": True},
+        )
+    with pytest.raises(ToolError, match="Provide remote"):
+        await client.call_tool(
+            "set_repo_default_remote", {"working_directory": checkout}
+        )
+    assert len(fake_tg.requests) == 3
