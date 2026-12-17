@@ -27,8 +27,9 @@ brackets, such as `![Layout](<screenshots/mobile layout.png>)`.
 
 `tg` validates every local image before uploading. Each image must be at most
 1,000,000 bytes. Images upload to the target repository's knot, and `tg` replaces
-the local references with hosted URLs while preserving their placement, alt
-text, and titles. Repeated references to the same file upload once.
+the local references with hosted URLs built from `--web-url` (defaulting to
+`https://tangled.org`) while preserving their placement, alt text, and titles.
+Repeated references to the same file upload once.
 
 Reference-style Markdown images also work. Remote URLs, code examples, and HTML
 `<img>` tags are left unchanged. The source Markdown file is never rewritten.

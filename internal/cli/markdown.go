@@ -118,8 +118,18 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 		return true, renderUpdatedRecordMarkdown(writer, *v)
 	case app.UpdatedRecordResult:
 		return true, renderUpdatedRecordMarkdown(writer, v)
+	case *app.PRUpdateResult:
+		return true, renderPRUpdateMarkdown(writer, *v)
+	case app.PRUpdateResult:
+		return true, renderPRUpdateMarkdown(writer, v)
 	case *app.DeletedRecordResult:
 		return true, renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.Rkey)}})
+	case *app.TicketDeleteResult:
+		fields := []detailField{{"Deleted", markdownCode(v.Rkey)}}
+		if v.URI != "" {
+			fields = append(fields, detailField{"URI", markdownCode(v.URI)})
+		}
+		return true, renderMarkdownFields(writer, "", fields)
 	case *app.StateResult:
 		return true, renderStateResultMarkdown(writer, v)
 	case *app.MergePullResult:
@@ -410,6 +420,20 @@ func renderPRCreateMarkdown(writer io.Writer, created *app.PRCreateResult) error
 
 func renderUpdatedRecordMarkdown(writer io.Writer, result app.UpdatedRecordResult) error {
 	fields := []detailField{{"Rkey", markdownCode(result.Rkey)}}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	if result.CID != "" {
+		fields = append(fields, detailField{"CID", markdownCode(result.CID)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderPRUpdateMarkdown(writer io.Writer, result app.PRUpdateResult) error {
+	fields := []detailField{
+		{"Rkey", markdownCode(result.Rkey)},
+		{"Version", strconv.Itoa(result.Version)},
+	}
 	if result.URI != "" {
 		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
 	}
@@ -1284,6 +1308,12 @@ func renderInspectMarkdownValue(writer io.Writer, data any) (bool, error) {
 		return true, renderGitBranchesMarkdown(writer, v)
 	case *app.GitArchiveResult:
 		return true, renderGitArchiveMarkdown(writer, v)
+	case *app.SkillShowResult:
+		_, err := io.WriteString(writer, v.Content)
+		return true, err
+	case *app.SkillPathResult:
+		_, err := io.WriteString(writer, markdownCode(v.Path)+"\n")
+		return true, err
 	default:
 		return false, nil
 	}

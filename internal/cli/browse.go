@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os/exec"
 	"runtime"
 
@@ -12,11 +11,17 @@ import (
 	"github.com/alyraffauf/tg/internal/app"
 )
 
+var openBrowseURL = openURL
+
 func newBrowseCommand(service *app.Service) *cobra.Command {
 	return &cobra.Command{
 		Use:   "browse [handle/repo]",
 		Short: "Open a repository in your browser",
-		Args:  cobra.MaximumNArgs(1),
+		Long: `Open a repository in your browser.
+
+Uses --web-url (or TG_WEB_URL / web-url in config.toml) as the base URL,
+defaulting to ` + app.DefaultWebURL + `.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target, err := resolveTarget(cmd.Context(), args, service)
 			if err != nil {
@@ -30,7 +35,7 @@ func newBrowseCommand(service *app.Service) *cobra.Command {
 			stderr := cmd.ErrOrStderr()
 			theme := themeFor(stderr)
 			_ = writeStyledWithCaps(stderr, theme.caps, fmt.Sprintf("Opening %s in your browser.\n", renderHyperlink(theme, repoURL)))
-			if err := openURL(cmd.Context(), repoURL); err != nil {
+			if err := openBrowseURL(cmd.Context(), repoURL); err != nil {
 				return fmt.Errorf("open browser: %w", err)
 			}
 			return nil
@@ -40,6 +45,7 @@ func newBrowseCommand(service *app.Service) *cobra.Command {
 
 type browseRepoViewer interface {
 	ViewRepo(context.Context, app.Target) (*app.RepoItem, error)
+	RepoWebURL(handle, name string) string
 }
 
 func resolveBrowseURL(ctx context.Context, service browseRepoViewer, target app.Target) (string, error) {
@@ -54,7 +60,7 @@ func resolveBrowseURL(ctx context.Context, service browseRepoViewer, target app.
 	if handle == "" || name == "" {
 		return "", fmt.Errorf("cannot build browse URL for %q: missing repository owner or name", target.String())
 	}
-	return "https://tangled.org/" + url.PathEscape(handle) + "/" + url.PathEscape(name), nil
+	return service.RepoWebURL(handle, name), nil
 }
 
 // openURL passes the URL as an argument instead of through a shell.

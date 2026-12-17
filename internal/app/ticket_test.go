@@ -41,7 +41,7 @@ func TestTicketOperationsUseDirectLookupAndRejectUnexpectedRecords(t *testing.T)
 			return err
 		}},
 		{"update pull", true, func(ctx context.Context, s *Service) error {
-			_, err := s.UpdatePullRound(ctx, UpdatePullRoundInput{Target: migrationTarget(), Rkey: key})
+			_, err := s.UpdatePullRound(ctx, UpdatePullRoundInput{Target: migrationTarget(), Rkey: key, SourceBranch: "feature"})
 			return err
 		}},
 		{"merge pull", true, func(ctx context.Context, s *Service) error {

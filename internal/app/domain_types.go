@@ -297,9 +297,25 @@ type DeletedRecordResult struct {
 	Rkey string `json:"rkey"`
 }
 
+// TicketDeleteResult is returned by deleting an issue or pull request.
+type TicketDeleteResult struct {
+	Rkey     string   `json:"rkey"`
+	URI      string   `json:"uri"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
 type UpdatedRecordResult struct {
 	CID      string   `json:"cid,omitempty"`
 	URI      string   `json:"uri,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+	Rkey     string   `json:"rkey"`
+}
+
+// PRUpdateResult is returned by submitting a new patch round for a pull request.
+type PRUpdateResult struct {
+	CID      string   `json:"cid,omitempty"`
+	URI      string   `json:"uri,omitempty"`
+	Version  int      `json:"version"`
 	Warnings []string `json:"warnings,omitempty"`
 	Rkey     string   `json:"rkey"`
 }
@@ -500,7 +516,11 @@ type PipelineLogEvent struct {
 
 func (r *CreatedRecordResult) MutationWarnings() []string { return r.Warnings }
 
+func (r *TicketDeleteResult) MutationWarnings() []string { return r.Warnings }
+
 func (r *UpdatedRecordResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *PRUpdateResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *StateResult) MutationWarnings() []string { return r.Warnings }
 
@@ -861,4 +881,18 @@ type StreamEvent struct {
 	Active     *bool           `json:"active,omitempty"`
 	Status     string          `json:"status,omitempty"`
 	Record     json.RawMessage `json:"record,omitempty"`
+}
+
+// SkillShowResult holds the bundled agent skill content for this version of tg.
+type SkillShowResult struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Content string `json:"content"`
+}
+
+// SkillPathResult holds the on-disk path of the materialized agent skill.
+type SkillPathResult struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Path    string `json:"path"`
 }

@@ -331,6 +331,7 @@ async def test_string_uses_utf8_stdin(client: Client, fake_tg: FakeTG) -> None:
 async def test_git_tool_uses_cwd(
     client: Client, fake_tg: FakeTG, tmp_path: Path
 ) -> None:
+    fake_tg.configure(stdout='{"rkey":"key","uri":"at://example/p1","version":1}')
     await client.call_tool(
         "update_pull_request",
         {
@@ -350,6 +351,109 @@ async def test_git_tool_uses_cwd(
         "--",
         "key",
     ]
+
+
+async def test_update_pull_request_supports_after_source_branch_and_full_shas(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout='{"rkey":"key","uri":"at://example/p1","cid":"bafy","version":1}'
+    )
+    base_sha = "a" * 40
+    head_sha = "b" * 64
+    result = await client.call_tool(
+        "update_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "base": base_sha,
+            "head": head_sha,
+            "source_repo": "bob.example/fork",
+            "source_branch": "fix-crash",
+            "after": 0,
+        },
+    )
+    assert result.structured_content is not None
+    assert result.structured_content["version"] == 1
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "update",
+        "--repo=alice.example/repo",
+        f"--base={base_sha}",
+        f"--head={head_sha}",
+        "--source-repo=bob.example/fork",
+        "--source-branch=fix-crash",
+        "--after=0",
+        "--",
+        "key",
+    ]
+
+
+async def test_update_pull_request_without_working_directory_allows_published_tip(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(stdout='{"rkey":"key","uri":"at://example/p1","version":2}')
+    await client.call_tool(
+        "update_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "source_branch": "fix-crash",
+            "after": 1,
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "update",
+        "--repo=alice.example/repo",
+        "--source-branch=fix-crash",
+        "--after=1",
+        "--",
+        "key",
+    ]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"head": "HEAD"},
+        {"base": "HEAD~1"},
+    ],
+)
+async def test_update_pull_request_requires_working_directory_for_local_revisions(
+    client: Client, fake_tg: FakeTG, extra: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError, match="working_directory"):
+        await client.call_tool(
+            "update_pull_request",
+            {"repo": "alice.example/repo", "rkey": "key", **extra},
+        )
+    assert fake_tg.requests == []
+
+
+@pytest.mark.parametrize("bad_after", [-1, False, True, "0"])
+async def test_update_pull_request_rejects_invalid_after(
+    client: Client, fake_tg: FakeTG, bad_after: Any
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "update_pull_request",
+            {"repo": "alice.example/repo", "rkey": "key", "after": bad_after},
+        )
+    assert fake_tg.requests == []
+
+
+async def test_update_pull_request_requires_version_in_cli_output(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(stdout='{"rkey":"key","uri":"at://example/p1"}')
+    with pytest.raises(ToolError, match="did not match PRUpdateResult"):
+        await client.call_tool(
+            "update_pull_request",
+            {"repo": "alice.example/repo", "rkey": "key"},
+        )
 
 
 @pytest.mark.parametrize(
@@ -407,6 +511,81 @@ async def test_delete_repo_confirms_cli_deletion(
         "--",
         "alice.example/repo",
     ]
+
+
+async def test_delete_issue_confirms_cli_deletion_and_passes_expected_cid(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "42",
+                "uri": "at://did:plc:repo/org.tangled.track.ticket/42",
+                "warnings": ["Bobbin has not confirmed indexing"],
+            }
+        )
+    )
+    result = await client.call_tool(
+        "delete_issue",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "42",
+            "expected_cid": "bafycid",
+        },
+    )
+    assert result.structured_content == {
+        "rkey": "42",
+        "uri": "at://did:plc:repo/org.tangled.track.ticket/42",
+        "warnings": ["Bobbin has not confirmed indexing"],
+    }
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "delete",
+        "--repo",
+        "alice.example/repo",
+        "--yes",
+        "--expected-cid=bafycid",
+        "--",
+        "42",
+    ]
+
+
+async def test_delete_issue_omits_expected_cid_when_unset_and_rejects_blank(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout='{"rkey":"42","uri":"at://did:plc:repo/org.tangled.track.ticket/42"}'
+    )
+    result = await client.call_tool(
+        "delete_issue", {"repo": "alice.example/repo", "rkey": "42"}
+    )
+    assert result.structured_content == {
+        "rkey": "42",
+        "uri": "at://did:plc:repo/org.tangled.track.ticket/42",
+        "warnings": [],
+    }
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "delete",
+        "--repo",
+        "alice.example/repo",
+        "--yes",
+        "--",
+        "42",
+    ]
+
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "delete_issue",
+            {"repo": "alice.example/repo", "rkey": "42", "expected_cid": "   "},
+        )
+    assert len(fake_tg.requests) == 1
+
+    fake_tg.configure(stdout='{"rkey":"str1"}')
+    deleted_string = await client.call_tool("delete_string", {"rkey": "str1"})
+    assert deleted_string.structured_content == {"rkey": "str1"}
 
 
 @pytest.mark.parametrize(
@@ -495,21 +674,25 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 67
+    assert len(tools) == 68
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
     read = tools["view_repo"].annotations
     write = tools["create_issue"].annotations
     delete = tools["delete_repo"].annotations
+    delete_issue = tools["delete_issue"].annotations
     merge = tools["merge_pull_request"].annotations
     assert read is not None and write is not None
-    assert delete is not None and merge is not None
+    assert delete is not None and delete_issue is not None and merge is not None
     assert read.read_only_hint is True
     assert read.idempotent_hint is True
     assert write.read_only_hint is False
     assert write.idempotent_hint is False
     assert delete.destructive_hint is True
+    assert delete_issue.destructive_hint is True
+    assert delete_issue.read_only_hint is False
+    assert delete_issue.idempotent_hint is False
     assert merge.destructive_hint is True
     manual_merge = tools["mark_pull_request_merged"].annotations
     assert manual_merge is not None
@@ -1601,3 +1784,90 @@ async def test_remote_git_read_tools(client: Client, fake_tg: FakeTG) -> None:
     branches = await client.call_tool("repo_branches", {"repo": "alice.example/repo"})
     assert branches.structured_content is not None
     assert branches.structured_content["defaultBranch"] == "main"
+
+
+async def test_edit_repo_topics_replace_clear_and_incremental(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    payload = json.dumps(
+        {
+            "uri": "at://did:plc:repo/org.tangled.repo.manifest/self",
+            "description": "",
+        }
+    )
+
+    fake_tg.configure(stdout=payload)
+    await client.call_tool(
+        "edit_repo",
+        {
+            "repo": "alice.example/repo",
+            "topics": ["go", "one,two", 'say "hi"'],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "repo",
+        "edit",
+        "--topic=go",
+        "--topic=one,two",
+        '--topic=say "hi"',
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(stdout=payload)
+    await client.call_tool("edit_repo", {"repo": "alice.example/repo", "topics": []})
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "repo",
+        "edit",
+        "--no-topics",
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(stdout=payload)
+    await client.call_tool(
+        "edit_repo",
+        {
+            "repo": "alice.example/repo",
+            "add_topics": ["go", "one,two"],
+            "remove_topics": ["old"],
+        },
+    )
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "repo",
+        "edit",
+        "--add-topic=go",
+        "--add-topic=one,two",
+        "--remove-topic=old",
+        "--",
+        "alice.example/repo",
+    ]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"repo": "alice.example/repo"},
+        {"repo": "alice.example/repo", "topics": ["go"], "add_topics": ["cli"]},
+        {"repo": "alice.example/repo", "topics": ["go"], "remove_topics": ["cli"]},
+        {"repo": "alice.example/repo", "topics": ["go"], "add_labels": ["cli"]},
+        {"repo": "alice.example/repo", "topics": ["go"], "remove_labels": ["cli"]},
+        {"repo": "alice.example/repo", "topics": [], "add_topics": ["cli"]},
+        {"repo": "alice.example/repo", "topics": [], "remove_labels": ["cli"]},
+        {"repo": "alice.example/repo", "topics": ["   "]},
+        {"repo": "alice.example/repo", "topics": ["go\x00bad"]},
+        {"repo": "alice.example/repo", "add_topics": ["go\x00bad"]},
+        {"repo": "alice.example/repo", "remove_topics": ["go\x00bad"]},
+        {"repo": "alice.example/repo", "add_labels": ["go\x00bad"]},
+        {"repo": "alice.example/repo", "remove_labels": ["go\x00bad"]},
+    ],
+)
+async def test_edit_repo_topics_validation_errors(
+    client: Client, fake_tg: FakeTG, arguments: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool("edit_repo", arguments)
+    assert fake_tg.requests == []

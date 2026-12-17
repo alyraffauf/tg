@@ -33,6 +33,7 @@ type appviewClient interface {
 	ListPatches(context.Context, string) ([]tangled.Patch, error)
 	FormatPatch(context.Context, string, string, string) ([]byte, error)
 	GetRef(context.Context, string, string) (string, error)
+	GetMergeBase(context.Context, []string, string, string) (string, error)
 	Merge(context.Context, string, any) error
 	GetRepo(context.Context, string) (*tangled.Repo, error)
 	GetRepoByDID(context.Context, string) (*tangled.Repo, error)

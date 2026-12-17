@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import Field
+from pydantic import Field, StrictInt
 
 from tgmcp.models import (
     ActorActivityResult,
@@ -36,6 +36,7 @@ from tgmcp.models import (
     PipelineTriggerResult,
     PRCheckoutResult,
     PRCreateResult,
+    PRUpdateResult,
     PullDiffResult,
     PullWatchResult,
     RecordHistoryResult,
@@ -60,6 +61,7 @@ from tgmcp.models import (
     StateResult,
     StringListResult,
     StringViewResult,
+    TicketDeleteResult,
     UpdatedRecordResult,
     ViewResult,
 )
@@ -95,6 +97,14 @@ type RecordKey = Annotated[
 ]
 type Account = Annotated[str, Field(description="Account handle or DID", min_length=1)]
 type ResultLimit = Annotated[int, Field(gt=0, le=2**63 - 1)]
+type PatchVersion = Annotated[
+    StrictInt,
+    Field(
+        description="0-based patch version index (0 is the initial patch)",
+        ge=0,
+        le=2**63 - 1,
+    ),
+]
 type SortOrder = Literal["asc", "desc"]
 type TicketSort = Literal["created", "relevance"]
 type RecordTitle = Annotated[
@@ -106,6 +116,13 @@ type CommentBody = Annotated[
 type LabelName = Annotated[
     str,
     Field(description="Exact label name defined on the repository", min_length=1),
+]
+type TopicName = Annotated[
+    str,
+    Field(
+        description="Repository topic name (1-50 UTF-8 bytes)",
+        pattern=r"^[^\x00]*\S[^\x00]*$",
+    ),
 ]
 
 
@@ -345,6 +362,40 @@ async def reopen_issue(
             rkey,
         ],
         StateResult,
+    )
+
+
+@mcp.tool(annotations={**WRITE, "destructiveHint": True})
+async def delete_issue(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    expected_cid: Annotated[
+        str,
+        Field(
+            description="Reject deletion unless the issue's current CID matches",
+            pattern=r"\S",
+        ),
+    ]
+    | None = None,
+) -> TicketDeleteResult:
+    """Permanently delete an issue from a repository.
+
+    Only repository owners and collaborators can delete issues. Prefer
+    close_issue or complete_issue unless permanent deletion is intended.
+    Pass expected_cid from view_issue to reject deletion if the issue changed.
+    """
+    return await runner.run_json(
+        [
+            "issue",
+            "delete",
+            "--repo",
+            repo,
+            "--yes",
+            *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
+            "--",
+            rkey,
+        ],
+        TicketDeleteResult,
     )
 
 
@@ -899,6 +950,9 @@ async def edit_repo(
     website: str | None = None,
     spindle: str | None = None,
     visibility: Literal["public", "private"] | None = None,
+    topics: list[TopicName] | None = None,
+    add_topics: list[TopicName] | None = None,
+    remove_topics: list[TopicName] | None = None,
     add_labels: list[NonEmptyText] | None = None,
     remove_labels: list[NonEmptyText] | None = None,
     contribution_policy: Literal["anyone", "members", "collaborators"] | None = None,
@@ -907,14 +961,27 @@ async def edit_repo(
 
     Omit or pass null to leave a field unchanged. Pass an empty string to clear
     description, website, or spindle.
+    Pass topics to replace all repository topics, or pass an empty list ([]) to
+    clear all topics. Cannot combine topics with add_topics, remove_topics,
+    add_labels, or remove_labels.
     Omit visibility to keep the current visibility. Set it to public to publish
     a private repository. Use private only for a repository that is already
     private. Publishing a private repository is permanent. By default,
     publishing lets anyone contribute. Set contribution_policy to choose a
     different policy.
-    Here add_labels and remove_labels change repository topics. They do not
+    Use add_topics and remove_topics (or legacy aliases add_labels and
+    remove_labels) to add or remove individual repository topics. They do not
     change the labels applied to issues or pull requests.
     """
+    has_incremental_topics = bool(
+        add_topics or remove_topics or add_labels or remove_labels
+    )
+    if topics is not None and has_incremental_topics:
+        raise ToolError(
+            "Cannot combine topics with add_topics, remove_topics, add_labels, or remove_labels"
+        )
+    if any("\x00" in value for value in (add_labels or []) + (remove_labels or [])):
+        raise ToolError("Topic values cannot contain NUL characters")
     flags = optional_flags(
         description=description,
         website=website,
@@ -922,11 +989,19 @@ async def edit_repo(
         visibility=visibility,
         contribution_policy=contribution_policy,
     )
+    if topics is not None:
+        if topics:
+            flags += repeated_flags("topic", topics)
+        else:
+            flags.append("--no-topics")
+    flags += repeated_flags("add-topic", add_topics) + repeated_flags(
+        "remove-topic", remove_topics
+    )
     flags += list_flag("add-label", add_labels) + list_flag(
         "remove-label", remove_labels
     )
     if not flags:
-        raise ToolError("Provide a repository field or label to update")
+        raise ToolError("Provide a repository field or topic to update")
     return await runner.run_json(["repo", "edit", *flags, "--", repo], RepoEditResult)
 
 
@@ -1004,26 +1079,52 @@ async def create_pull_request(
 async def update_pull_request(
     repo: RepoTarget,
     rkey: RecordKey,
-    working_directory: AbsolutePath,
+    working_directory: AbsolutePath | None = None,
     base: NonEmptyText | None = None,
     head: NonEmptyText | None = None,
     source_repo: RepoTarget | None = None,
-) -> UpdatedRecordResult:
+    source_branch: NonEmptyText | None = None,
+    after: PatchVersion | None = None,
+) -> PRUpdateResult:
     """Submit published commits as a new patch round for a PR.
 
-    Use the source checkout as working_directory.
-    Fetch the target remote first; base selects a branch, and tg uses its published tip.
-    Use edit_pull_request for title or body changes.
+    base and head accept full 40- or 64-character commit SHAs or local Git
+    revisions (local revisions require working_directory). Omit head to use
+    the published tip of source_branch (defaulting to the latest round's
+    source branch). Omit base to compute the merge base with the PR's target
+    branch. Set after to perform a client-side pre-submit snapshot check
+    against the expected 0-based latest patch version. Use edit_pull_request
+    for title or body changes.
     """
+    if working_directory is None:
+        for name, revision in (("base", base), ("head", head)):
+            if (
+                revision is not None
+                and re.fullmatch(
+                    r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", revision.strip()
+                )
+                is None
+            ):
+                raise ToolError(
+                    f"Provide an absolute working_directory containing a checkout to "
+                    f"resolve {name}, or pass a full 40- or 64-character commit SHA"
+                )
     arguments = [
         "pr",
         "update",
-        *optional_flags(repo=repo, base=base, head=head, source_repo=source_repo),
+        *optional_flags(
+            repo=repo,
+            base=base,
+            head=head,
+            source_repo=source_repo,
+            source_branch=source_branch,
+            after=after,
+        ),
         "--",
         rkey,
     ]
     return await runner.run_json(
-        arguments, UpdatedRecordResult, working_directory=working_directory
+        arguments, PRUpdateResult, working_directory=working_directory
     )
 
 

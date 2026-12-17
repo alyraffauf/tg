@@ -319,3 +319,49 @@ func TestLoadConfigJetstreamPrecedence(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigWebURLPrecedence(t *testing.T) {
+	tests := []struct {
+		name  string
+		cfg   string
+		env   string
+		flags flagSettings
+		want  string
+	}{
+		{name: "default", want: app.DefaultWebURL},
+		{name: "config", cfg: "web-url = \"https://cfg.example\"\n", want: "https://cfg.example"},
+		{name: "environment over config", cfg: "web-url = \"https://cfg.example\"\n", env: "https://env.example", want: "https://env.example"},
+		{
+			name:  "flag over environment and config",
+			cfg:   "web-url = \"https://cfg.example\"\n",
+			env:   "https://env.example",
+			flags: flagSettings{WebURL: "https://flag.example", WebURLSet: true},
+			want:  "https://flag.example",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			xdg := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("TG_WEB_URL", tt.env)
+			if tt.cfg != "" {
+				configDir := filepath.Join(xdg, "tg")
+				if err := os.MkdirAll(configDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(tt.cfg), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got, err := loadConfig(tt.flags)
+			if err != nil {
+				t.Fatalf("loadConfig() error = %v", err)
+			}
+			if got.WebURL != tt.want {
+				t.Fatalf("WebURL = %q, want %q", got.WebURL, tt.want)
+			}
+		})
+	}
+}

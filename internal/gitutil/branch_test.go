@@ -103,21 +103,29 @@ func TestDefaultPullBaseUsesOriginHead(t *testing.T) {
 	}
 }
 
-func TestResolveCommitHandlesRevisionsAndRejectsFlagInjection(t *testing.T) {
+func TestResolveCommitHandlesRevisionsAndRejectsOptions(t *testing.T) {
 	repoDir := newPullBaseTestRepo(t)
-	head := gitOutputForTest(t, repoDir, "rev-parse", "HEAD")
+	rootCommit := gitOutputForTest(t, repoDir, "rev-parse", "HEAD")
+	commitTestFile(t, repoDir, "second.txt", "second\n", "second")
+	secondCommit := gitOutputForTest(t, repoDir, "rev-parse", "HEAD")
 
 	client := NewClient(nil, nil)
-	got, err := client.ResolveCommit(context.Background(), repoDir, "HEAD")
-	if err != nil || got != head {
-		t.Fatalf("ResolveCommit(HEAD) = (%q, %v), want %q", got, err, head)
+	gotHead, err := client.ResolveCommit(t.Context(), repoDir, "HEAD")
+	if err != nil || gotHead != secondCommit {
+		t.Fatalf("ResolveCommit(HEAD) = (%q, %v), want %q", gotHead, err, secondCommit)
 	}
-	short, err := client.ResolveCommit(context.Background(), repoDir, head[:7])
-	if err != nil || short != head {
-		t.Fatalf("ResolveCommit(short) = (%q, %v), want %q", short, err, head)
+	gotShort, err := client.ResolveCommit(t.Context(), repoDir, secondCommit[:7])
+	if err != nil || gotShort != secondCommit {
+		t.Fatalf("ResolveCommit(short) = (%q, %v), want %q", gotShort, err, secondCommit)
 	}
-	if _, err := client.ResolveCommit(context.Background(), repoDir, "--all"); err == nil {
-		t.Fatal("ResolveCommit(--all) succeeded, want error")
+	gotParent, err := client.ResolveCommit(t.Context(), repoDir, "HEAD~1")
+	if err != nil || gotParent != rootCommit {
+		t.Fatalf("ResolveCommit(HEAD~1) = (%q, %v), want %q", gotParent, err, rootCommit)
+	}
+	for _, bad := range []string{"", "   ", "--all", "-q"} {
+		if _, err := client.ResolveCommit(t.Context(), repoDir, bad); err == nil {
+			t.Fatalf("ResolveCommit(%q) succeeded, want error", bad)
+		}
 	}
 }
 

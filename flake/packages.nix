@@ -26,6 +26,8 @@
       root = ../.;
       fileset = lib.fileset.unions [
         ../.golangci.yml
+        ../SKILL.md
+        ../skill.go
         ../go.mod
         ../go.sum
         ../atproto

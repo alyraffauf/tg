@@ -26,7 +26,9 @@ type Service struct {
 	fosterKnot           string
 	readVia              string
 	jetstreamURL         string
+	webURL               string
 	attestationDirectory string
+	skillDirectory       string
 	appviewHost          string
 	readAuthMode         tangled.ReadAuthMode
 	viewerMu             sync.Mutex

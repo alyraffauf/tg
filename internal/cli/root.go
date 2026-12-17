@@ -52,7 +52,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 	rootCmd.AddCommand(auth)
 
 	issue := newIssueCommand(service)
-	issue.AddCommand(newIssueListCommand(service), newIssueViewCommand(service), newIssueCreateCommand(service), newIssueCommentCommand(service), newIssueCloseCommand(service), newIssueCompleteCommand(service), newIssueReopenCommand(service), newIssueEditCommand(service))
+	issue.AddCommand(newIssueListCommand(service), newIssueViewCommand(service), newIssueCreateCommand(service), newIssueCommentCommand(service), newIssueCloseCommand(service), newIssueCompleteCommand(service), newIssueReopenCommand(service), newIssueEditCommand(service), newIssueDeleteCommand(service))
 	rootCmd.AddCommand(issue)
 
 	pull := newPRCommand(service)
@@ -73,7 +73,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 
 	stringsCmd := newStringCommand(service)
 	stringsCmd.AddCommand(newStringCreateCommand(service), newStringListCommand(service), newStringViewCommand(service), newStringDeleteCommand(service))
-	rootCmd.AddCommand(stringsCmd, newActorCommand(service), newKnotCommand(service), newIdentityCommand(service), newRecordCommand(service), newStreamCommand(service), newBrowseCommand(service), newCompletionCommand(service), newManCommand(service))
+	rootCmd.AddCommand(stringsCmd, newActorCommand(service), newKnotCommand(service), newIdentityCommand(service), newRecordCommand(service), newStreamCommand(service), newBrowseCommand(service), newSkillCommand(service), newCompletionCommand(service), newManCommand(service))
 	return rootCmd
 }
 
@@ -117,6 +117,10 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		return err
 	}
 	if err = service.SetReadVia(settings.Via); err != nil {
+		renderError(errorOutput, err)
+		return err
+	}
+	if err = service.SetWebURL(settings.WebURL); err != nil {
 		renderError(errorOutput, err)
 		return err
 	}
@@ -169,6 +173,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	flags := root.PersistentFlags()
 	config, _ := flags.GetString("config")
 	appview, _ := flags.GetString("appview")
+	webURL, _ := flags.GetString("web-url")
 	account, _ := flags.GetString("account")
 	actAs, _ := flags.GetString("act-as")
 	readAuth, _ := flags.GetString("read-auth")
@@ -182,6 +187,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	return flagSettings{
 		ConfigPath: config, ConfigSet: flags.Changed("config"),
 		Appview: appview, AppviewSet: flags.Changed("appview"),
+		WebURL: webURL, WebURLSet: flags.Changed("web-url"),
 		Account: account, AccountSet: flags.Changed("account"),
 		ActAs: actAs, ActAsSet: flags.Changed("act-as"),
 		ReadAuth: readAuth, ReadAuthSet: flags.Changed("read-auth"),
@@ -202,6 +208,7 @@ func configureRoot(rootCmd *cobra.Command) {
 	rootCmd.PersistentFlags().String("via", "bobbin", "Repository read source: bobbin (default) or knot (direct repo DID reads without Bobbin)")
 	rootCmd.PersistentFlags().String("jetstream", app.DefaultJetstream, "Jetstream WebSocket URL for live public PR watch (empty to poll)")
 	rootCmd.PersistentFlags().String("appview", defaultAppview, "Appview URL")
+	rootCmd.PersistentFlags().String("web-url", app.DefaultWebURL, "Base URL for generated web links")
 	rootCmd.PersistentFlags().String("account", "", "Account handle or DID")
 	rootCmd.PersistentFlags().String("act-as", "", "Organization handle or DID to act on behalf of for this command")
 	rootCmd.PersistentFlags().String("read-auth", "viewer", "Bobbin read auth mode: viewer, proxied, signed, or none")

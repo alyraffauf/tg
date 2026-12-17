@@ -11,7 +11,7 @@
 - **Repositories and pipelines.** Clone by `handle/repo` or repository DID, browse remote Git trees, blobs, commits, branches, and archives without cloning, inspect collaborators and permissions, manage forks, labels, strings, and SSH keys, and inspect Spindle pipelines, batch commit statuses, health, and live logs.
 - **Actors, knots, records, and streaming.** Inspect profiles and activity graphs, classify identities, check knot health and members, read directly from Knots (`--via knot`), verify record edit history and PDS attestations, and stream live Jetstream events (`tg stream`).
 - **Structured output.** Pass `--json` for highlighted terminal JSON (or plain JSON when piped) and `--markdown` for raw GitHub-flavored Markdown on any command.
-- **Agent integration.** Expose Tangled tools to coding agents through the [tgmcp](mcp/README.md) MCP server or the included [agent skill](SKILL.md).
+- **Agent integration.** Expose Tangled tools to coding agents through the [tgmcp](mcp/README.md) MCP server or the bundled [agent skill](SKILL.md) (`tg skill show`, `tg skill path`).
 
 ## Install
 
@@ -64,7 +64,7 @@ The [tgmcp package](mcp/README.md) exposes Tangled tools to MCP clients. Run it 
 
 ## Documentation
 
-- [Agent skill](SKILL.md) for using `tg` with a coding agent
+- [Agent skill](SKILL.md) for using `tg` with a coding agent (also bundled in the binary via `tg skill show` and `tg skill path`)
 - [Command reference](https://tgcli.wisp.place/reference/commands/tg/), also available via `tg <command> --help` and the man pages installed by the Nix package (`man tg`, `man tg-issue-list`)
 - [Authentication](https://tgcli.wisp.place/cookbooks/authentication/) covering OAuth and app-password login, multiple accounts, and keyring token storage
 - [Configuration](https://tgcli.wisp.place/cookbooks/configuration/) covering the config file, environment variables, and flags

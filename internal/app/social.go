@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -179,7 +180,7 @@ func (s *Service) editTicket(ctx context.Context, input ticketEditInput) (*Updat
 	if err != nil {
 		return nil, err
 	}
-	record, swapCID, err := s.loadEditableTicketRecord(ctx, repo, input)
+	record, swapCID, err := s.loadTicketRecordForMutation(ctx, repo, input.Rkey, input.ExpectedCID, input.Pull)
 	if err != nil {
 		return nil, err
 	}
@@ -228,20 +229,25 @@ func (s *Service) applyOptionalTicketLabels(ctx context.Context, repoDID string,
 	return warnings, !labelsChanged && !input.hasFieldEdits(), nil
 }
 
-func (s *Service) loadEditableTicketRecord(ctx context.Context, repo *tangled.Repo, input ticketEditInput) (map[string]any, string, error) {
+func (s *Service) loadTicketRecordForMutation(ctx context.Context, repo *tangled.Repo, rkey, expectedCID string, pull bool) (map[string]any, string, error) {
 	reader, err := s.knotReader(ctx, repo)
 	if err != nil {
 		return nil, "", err
 	}
-	found, err := reader.GetRecord(ctx, stringValue(repo.Value.RepoDid), tangled.IssueCollection, input.Rkey)
+	repoDID := stringValue(repo.Value.RepoDid)
+	found, err := reader.GetRecord(ctx, repoDID, tangled.IssueCollection, rkey)
 	if err != nil {
 		return nil, "", err
+	}
+	expectedURI := "at://" + repoDID + "/" + tangled.IssueCollection + "/" + rkey
+	if found.URI != expectedURI {
+		return nil, "", errors.New("knot returned a missing or mismatched ticket URI")
 	}
 	if found.CID == nil {
 		return nil, "", errors.New("knot response omitted record CID")
 	}
 	swapCID := found.CID.String()
-	if input.ExpectedCID != "" && swapCID != input.ExpectedCID {
+	if expectedCID != "" && swapCID != expectedCID {
 		return nil, "", errors.New("ticket changed since the expected CID; read it before retrying")
 	}
 	data, err := json.Marshal(found.Value)
@@ -255,8 +261,15 @@ func (s *Service) loadEditableTicketRecord(ctx context.Context, repo *tangled.Re
 	if record["$type"] != tangled.IssueCollection {
 		return nil, "", errors.New("record is not a ticket")
 	}
-	targetBranch, _ := record["targetBranch"].(string)
-	if (targetBranch != "") != input.Pull {
+	var isPull bool
+	if rawBranch, ok := record["targetBranch"]; ok && rawBranch != nil {
+		branch, ok := rawBranch.(string)
+		if !ok {
+			return nil, "", errors.New("ticket has invalid targetBranch field")
+		}
+		isPull = branch != ""
+	}
+	if isPull != pull {
 		return nil, "", errors.New("ticket is not the requested resource kind")
 	}
 	return record, swapCID, nil
@@ -329,6 +342,79 @@ func ticketRecord(title, body, target string) tangled.Ticket {
 		record.Body = &tangled.Markdown{Type: "org.tangled.markup.markdown", Text: body}
 	}
 	return record
+}
+
+type ticketDeleteInput struct {
+	ExpectedCID string
+	Target      Target
+	Rkey        string
+	Pull        bool
+}
+
+const deleteAwaitTimeout = 5 * time.Second
+
+func (s *Service) deleteTicket(ctx context.Context, input ticketDeleteInput) (*TicketDeleteResult, error) {
+	if _, err := syntax.ParseRecordKey(input.Rkey); err != nil {
+		return nil, fmt.Errorf("invalid record key %q: %w", input.Rkey, err)
+	}
+	repo, err := s.resolveNativeSocialRepo(ctx, input.Target)
+	if err != nil {
+		return nil, err
+	}
+	if repo.DeclarationURI != "" {
+		if err = s.verifyRepositoryClaim(ctx, repo); err != nil {
+			return nil, err
+		}
+	}
+	_, swapCID, err := s.loadTicketRecordForMutation(ctx, repo, input.Rkey, input.ExpectedCID, input.Pull)
+	if err != nil {
+		return nil, err
+	}
+	pds, _, err := s.authenticatedPDS(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repoDID := stringValue(repo.Value.RepoDid)
+	method := "com.atproto.repo.deleteRecord"
+	token, err := pds.GetServiceAuth(ctx, repoDID, method)
+	if err != nil {
+		return nil, fmt.Errorf("authorize %s; renew OAuth grants with tg auth login if needed: %w", method, err)
+	}
+	deleteInput := map[string]any{
+		"repo":       repoDID,
+		"collection": tangled.IssueCollection,
+		"rkey":       input.Rkey,
+		"swapRecord": swapCID,
+	}
+	if err = s.knot.New(repo.Value.Knot, token).Procedure(ctx, method, deleteInput, nil); err != nil {
+		if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && apiErr.StatusCode == http.StatusForbidden {
+			kind := "an issue"
+			if input.Pull {
+				kind = "a pull request"
+			}
+			return nil, fmt.Errorf("only a repository owner or collaborator can delete %s: %w", kind, err)
+		}
+		return nil, err
+	}
+	uri := "at://" + repoDID + "/" + tangled.IssueCollection + "/" + input.Rkey
+	warnings := s.awaitDelete(ctx, uri)
+	return &TicketDeleteResult{Rkey: input.Rkey, URI: uri, Warnings: warnings}, nil
+}
+
+func (s *Service) awaitDelete(ctx context.Context, uri string) []string {
+	if s.appview == nil {
+		return nil
+	}
+	// The deletion has succeeded. Bound follow-up indexing wait tightly so
+	// callers (including MCP with its 30s command timeout) still receive the
+	// confirmed deletion and warning when Bobbin is slow or unavailable.
+	timeout := min(s.requestTimeout(), deleteAwaitTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := s.appview.AwaitRecord(ctx, uri, ""); err != nil {
+		return []string{fmt.Sprintf("deleted %s, but Bobbin has not confirmed indexing: %v", uri, err)}
+	}
+	return nil
 }
 
 func (s *Service) eraseSocial(ctx context.Context, repo *tangled.Repo, receipt knot.Receipt) error {

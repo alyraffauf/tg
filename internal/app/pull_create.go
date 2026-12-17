@@ -138,7 +138,15 @@ func (s *Service) verifyPublishedPullSource(ctx context.Context, source *tangled
 }
 
 func (s *Service) submitPullPatch(ctx context.Context, repo *tangled.Repo, ticket string, change pullRange) (*knot.Receipt, []string, error) {
-	patch := map[string]any{"ticket": extractRKey(ticket), "base": map[string]string{"oid": change.Base}, "head": map[string]string{"oid": change.Head}, "sourceRepo": change.SourceRepo, "sourceBranch": change.SourceBranch}
+	patch := map[string]any{
+		"ticket":     extractRKey(ticket),
+		"base":       map[string]string{"oid": change.Base},
+		"head":       map[string]string{"oid": change.Head},
+		"sourceRepo": change.SourceRepo,
+	}
+	if change.SourceBranch != "" {
+		patch["sourceBranch"] = change.SourceBranch
+	}
 	receipt, warnings, err := s.socialProcedure(ctx, repo, "org.tangled.review.submitPatch", map[string]any{"patch": patch})
 	return receipt, warnings, err
 }
