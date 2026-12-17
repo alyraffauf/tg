@@ -186,13 +186,27 @@ type PipelineCancelResult struct {
 	CancellationRequested bool     `json:"cancellationRequested"`
 }
 
+// PipelineTriggerInput is one key/value workflow input passed to a manual pipeline trigger.
+type PipelineTriggerInput struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// PipelineTriggerOptions configures optional parameters for manual pipeline triggers.
+type PipelineTriggerOptions struct {
+	Ref    string
+	Inputs []PipelineTriggerInput
+}
+
 // PipelineTriggerResult describes the pipelines scheduled by a manual trigger.
 type PipelineTriggerResult struct {
-	Pipeline  string   `json:"pipeline"`
-	Pipelines []string `json:"pipelines,omitempty"`
-	Message   string   `json:"message,omitempty"`
-	Commit    string   `json:"commit"`
-	Workflows []string `json:"workflows,omitempty"`
+	Pipeline  string                 `json:"pipeline"`
+	Pipelines []string               `json:"pipelines,omitempty"`
+	Message   string                 `json:"message,omitempty"`
+	Commit    string                 `json:"commit"`
+	Ref       string                 `json:"ref,omitempty"`
+	Workflows []string               `json:"workflows,omitempty"`
+	Inputs    []PipelineTriggerInput `json:"inputs,omitempty"`
 }
 
 type PipelineApproveResult struct {

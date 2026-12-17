@@ -102,7 +102,7 @@ Issue edits, PR edits, and PR updates accept `--repo` or detect the repository f
 
 ## Inspect CI and Spindles
 
-Filter pipelines, batch-check commits, inspect the configured Spindle, or stream logs:
+Filter pipelines, batch-check commits, inspect the configured Spindle, stream logs, or trigger manual runs:
 
 ```bash
 tg pipeline list --commit <40-char-sha> --trigger push --limit 10 --json
@@ -110,6 +110,7 @@ tg pipeline status --commit <sha1> --commit <sha2> --json
 tg pipeline spindle --json
 tg pipeline view <id> --json
 tg pipeline logs <id> --json
+tg pipeline trigger <revision> --ref main -w deploy.yml -i ENVIRONMENT=staging --json
 ```
 
 Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Use `tg pipeline status --json` for that pipeline. Failed or timed-out workflows produce output and an unsuccessful exit.

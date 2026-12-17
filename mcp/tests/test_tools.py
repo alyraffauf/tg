@@ -831,6 +831,102 @@ async def test_trigger_pipeline_preserves_all_scheduled_pipelines(
     assert result.structured_content["message"] == "Started verification"
 
 
+async def test_trigger_pipeline_passes_explicit_ref_and_repeatable_inputs(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    commit = "a" * 40
+    inputs = [
+        {"key": "ENVIRONMENT", "value": "staging"},
+        {"key": "TAGS", "value": "alpha,beta=gamma"},
+        {"key": "ENVIRONMENT", "value": "production"},
+    ]
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "pipeline": "first",
+                "pipelines": ["first"],
+                "commit": commit,
+                "ref": "refs/tags/v1.0.0",
+                "workflows": ["deploy.yml"],
+                "inputs": inputs,
+            }
+        )
+    )
+    result = await client.call_tool(
+        "trigger_pipeline",
+        {
+            "repo": "alice.example/repo",
+            "revision": commit,
+            "ref": "refs/tags/v1.0.0",
+            "workflows": ["deploy.yml"],
+            "inputs": inputs,
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pipeline",
+        "trigger",
+        "--repo=alice.example/repo",
+        "--ref=refs/tags/v1.0.0",
+        "--workflow=deploy.yml",
+        "--input=ENVIRONMENT=staging",
+        "--input=TAGS=alpha,beta=gamma",
+        "--input=ENVIRONMENT=production",
+        "--",
+        commit,
+    ]
+    assert result.structured_content is not None
+    assert result.structured_content["ref"] == "refs/tags/v1.0.0"
+    assert result.structured_content["inputs"] == inputs
+
+
+async def test_trigger_pipeline_trims_explicit_ref(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    commit = "a" * 40
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "pipeline": "first",
+                "pipelines": ["first"],
+                "commit": commit,
+                "ref": "refs/heads/main",
+            }
+        )
+    )
+    await client.call_tool(
+        "trigger_pipeline",
+        {"repo": "alice.example/repo", "revision": commit, "ref": " main "},
+    )
+    assert "--ref=main" in fake_tg.requests[0]["arguments"]
+
+
+@pytest.mark.parametrize(
+    "bad_args",
+    [
+        {"ref": "   "},
+        {"ref": "bad ref"},
+        {"ref": "bad\u00a0ref"},
+        {"ref": "/main"},
+        {"ref": "refs/heads/"},
+        {"inputs": [{"key": "", "value": "x"}]},
+        {"inputs": [{"key": "A=B", "value": "x"}]},
+        {"inputs": [{"key": "BAD KEY", "value": "x"}]},
+        {"inputs": [{"key": "A\u00a0B", "value": "x"}]},
+        {"inputs": [{"key": "KEY", "value": "bad\x00val"}]},
+    ],
+)
+async def test_trigger_pipeline_rejects_invalid_ref_or_inputs(
+    client: Client, fake_tg: FakeTG, bad_args: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "trigger_pipeline",
+            {"repo": "alice.example/repo", "revision": "a" * 40, **bad_args},
+        )
+    assert fake_tg.requests == []
+
+
 async def test_record_manual_merge_updates_status(
     client: Client, fake_tg: FakeTG
 ) -> None:

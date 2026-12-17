@@ -264,6 +264,9 @@ func renderPipelineCancelMarkdown(writer io.Writer, result *app.PipelineCancelRe
 
 func renderPipelineTriggerMarkdown(writer io.Writer, result *app.PipelineTriggerResult) error {
 	fields := []detailField{{"Commit", markdownCode(result.Commit)}}
+	if result.Ref != "" {
+		fields = append(fields, detailField{"Ref", markdownCode(result.Ref)})
+	}
 	if result.Pipeline != "" {
 		fields = append(fields, detailField{"Pipeline", markdownCode(result.Pipeline)})
 	}
@@ -272,6 +275,13 @@ func renderPipelineTriggerMarkdown(writer io.Writer, result *app.PipelineTrigger
 	}
 	if len(result.Workflows) > 0 {
 		fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(result.Workflows)})
+	}
+	if len(result.Inputs) > 0 {
+		pairs := make([]string, 0, len(result.Inputs))
+		for _, input := range result.Inputs {
+			pairs = append(pairs, input.Key+"="+input.Value)
+		}
+		fields = append(fields, detailField{"Inputs", joinMarkdownCodeList(pairs)})
 	}
 	if result.Message != "" {
 		fields = append(fields, detailField{"Message", escapeMarkdownInline(result.Message)})

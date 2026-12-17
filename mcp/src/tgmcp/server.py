@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from tgmcp.models import (
     ActorActivityResult,
@@ -1141,14 +1141,68 @@ async def checkout_pull_request(
     )
 
 
+type PipelineRef = Annotated[
+    str,
+    Field(
+        description="Explicit branch or tag ref the commit came from, such as main or refs/tags/v1",
+        min_length=1,
+    ),
+]
+
+
+def normalize_pipeline_ref(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    trimmed = raw.strip()
+    if (
+        not trimmed
+        or trimmed.startswith("/")
+        or trimmed.endswith("/")
+        or any(ch.isspace() or ch == "\x00" for ch in trimmed)
+    ):
+        raise ToolError(f"Invalid ref {raw!r}")
+    return trimmed
+
+
+class PipelineInputArg(BaseModel):
+    """One repeatable key/value workflow input for trigger_pipeline."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    key: Annotated[
+        str,
+        Field(
+            description="Input name exposed to workflows as TANGLED_INPUT_<KEY>",
+            min_length=1,
+            pattern=r"^[^\s=\x00]+$",
+        ),
+    ]
+    value: Annotated[str, Field(description="Input value")]
+
+    @field_validator("value")
+    @classmethod
+    def _reject_nul(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Input value cannot contain NUL bytes")
+        return value
+
+
 @mcp.tool(annotations=WRITE)
 async def trigger_pipeline(
     repo: RepoTarget,
     revision: NonEmptyText,
+    ref: PipelineRef | None = None,
     workflows: list[NonEmptyText] | None = None,
+    inputs: list[PipelineInputArg] | None = None,
     working_directory: AbsolutePath | None = None,
 ) -> PipelineTriggerResult:
-    """Start CI for a commit or branch. Branch names need a local checkout."""
+    """Start CI for a commit or branch. Branch names need a local checkout.
+
+    Pass ref (such as main or refs/tags/v1) to attach an explicit branch or tag
+    ref. Pass inputs as repeatable {key, value} entries exposed to workflows as
+    TANGLED_INPUT_<KEY>.
+    """
+    normalized_ref = normalize_pipeline_ref(ref)
     if (
         working_directory is None
         and re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", revision) is None
@@ -1160,8 +1214,12 @@ async def trigger_pipeline(
     arguments = [
         "pipeline",
         "trigger",
-        *optional_flags(repo=repo),
+        *optional_flags(repo=repo, ref=normalized_ref),
         *list_flag("workflow", workflows),
+        *repeated_flags(
+            "input",
+            [f"{entry.key}={entry.value}" for entry in inputs] if inputs else None,
+        ),
         "--",
         revision,
     ]

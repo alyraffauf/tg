@@ -463,12 +463,19 @@ class PipelineCancelResult(TGOutput):
     cancellation_requested: bool
 
 
+class PipelineTriggerInput(TGOutput):
+    key: str
+    value: str
+
+
 class PipelineTriggerResult(TGOutput):
     pipeline: str
     pipelines: list[str] = Field(default_factory=list)
     message: str = ""
     commit: str
+    ref: str = ""
     workflows: list[str] = Field(default_factory=list)
+    inputs: list[PipelineTriggerInput] = Field(default_factory=list)
 
 
 class PipelineLogControl(TGOutput):
