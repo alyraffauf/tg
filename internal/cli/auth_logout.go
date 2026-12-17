@@ -16,6 +16,9 @@ func newAuthLogoutCommand(service *app.Service) *cobra.Command {
 		Short: "Log out of an account",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.AuthLogoutResult{}); err != nil {
+				return err
+			}
 			result, err := service.Logout(cmd.Context(), logoutAll)
 			if err != nil {
 				return err

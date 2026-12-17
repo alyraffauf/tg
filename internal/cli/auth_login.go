@@ -43,6 +43,9 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightSlottedTemplate(cmd, slotAuthStatus, "Login"); err != nil {
+				return err
+			}
 			identifier := strings.TrimPrefix(args[0], "@")
 			password, usePassword, err := loginPassword(args, flags.passwordStdin, cmd.InOrStdin())
 			if err != nil {

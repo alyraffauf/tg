@@ -86,6 +86,9 @@ files, and remote image URLs are left unchanged.`,
 }
 
 func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOptions) error {
+	if err := preflightWriteTemplate(cmd, slotCreated); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	body, err := commandBody(opts.bodyText, opts.bodyFile)
 	if err != nil {
@@ -137,6 +140,7 @@ func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOpt
 		Target:      target,
 		Source:      source,
 	})
+	setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "created"})
 	return finishPRCreate(cmd, result, draftPath, createErr)
 }
 

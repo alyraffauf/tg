@@ -28,6 +28,9 @@ func newPRMergeCommand(service pullMergeService) *cobra.Command {
 		Long:  "Merge a pull request into its target branch. Accepts a record key, Tangled web URL, or at:// URI. Creates a merge commit by default; pass --squash or --rebase to choose another strategy.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			style, msg, author, err := parseMergeOptions(cmd, mergeFlag, squashFlag, rebaseFlag, message, authorRaw)
 			if err != nil {
 				return err
@@ -47,6 +50,7 @@ func newPRMergeCommand(service pullMergeService) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "merged"})
 			return output(cmd, result, func(result *app.MergePullResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s merged\n", result.Rkey)
 			})

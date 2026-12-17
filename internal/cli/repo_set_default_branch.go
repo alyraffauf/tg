@@ -14,6 +14,9 @@ func newRepoSetDefaultBranchCommand(service *app.Service) *cobra.Command {
 		Short: "Set a repository's default branch",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			branch := args[0]
 			target, err := resolveTarget(ctx, args[1:], service)
@@ -24,6 +27,7 @@ func newRepoSetDefaultBranchCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "repository", writeAction: "updated"})
 			return output(cmd, result, func(result *app.RepoDefaultBranchResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Set default branch for %s to %s\n", result.URI, result.Branch)
 			})

@@ -35,6 +35,7 @@ type templateMeta struct {
 	readme       string
 	writeAction  string
 	writeKind    string
+	writeName    string
 }
 
 func withTemplateRuntime(ctx context.Context, rt templateRuntime) context.Context {
@@ -184,6 +185,69 @@ func mergedTemplateSources(cfg templateConfig, formatName string) map[string]tem
 		}
 	}
 	return sources
+}
+
+// preflightWriteTemplate compiles the active template for a write slot before
+// performing a mutation, so a bad inline expression or named slot fails without
+// leaving a side effect behind.
+func preflightWriteTemplate(cmd *cobra.Command, slot slotKey) error {
+	return preflightSlottedTemplate(cmd, slot, "Write")
+}
+
+// preflightSlottedTemplate compiles the active template for slot against
+// typeName before performing a mutation.
+func preflightSlottedTemplate(cmd *cobra.Command, slot slotKey, typeName string) error {
+	mode, err := resolveOutputMode(cmd)
+	if err != nil {
+		return err
+	}
+	if mode.kind == outputJSON {
+		return nil
+	}
+	if mode.kind == outputHuman && !mode.config.hasUserOverrideForSlot("default", slot, "") {
+		return nil
+	}
+	if mode.kind == outputMarkdown && (mode.explicitMD || !mode.config.hasUserOverrideForSlot("markdown", slot, "")) {
+		return nil
+	}
+	formatName := "default"
+	if mode.named {
+		formatName = mode.choice
+	}
+	engine, _, _ := buildTemplateEngine(mode.config, formatName, templateMeta{})
+	src := template.Source{Text: mode.choice, Origin: "-T template"}
+	if !mode.inline {
+		sources := mergedTemplateSources(mode.config, formatName)
+		s, ok := sources[string(slot)]
+		if !ok {
+			return fmt.Errorf("template %q has no %q definition", formatName, slot)
+		}
+		src = s
+	}
+	_, err = engine.Compile(src, typeName)
+	return err
+}
+
+// preflightDynamicTemplate compiles an inline -T expression against zero's
+// static Go type before running a non-slotted mutation command.
+//
+//nolint:forbidigo // generic boundary validates inline template against typed domain struct
+func preflightDynamicTemplate[T any](cmd *cobra.Command, zero T) error {
+	mode, err := resolveOutputMode(cmd)
+	if err != nil {
+		return err
+	}
+	if mode.kind != outputTemplate || !mode.inline {
+		return nil
+	}
+	typeName := dynamicTypeName(zero)
+	schema, rootType, _, _, err := template.DynamicFromJSON(tgTemplateSchema(), typeName, zero)
+	if err != nil {
+		return err
+	}
+	engine := buildDynamicEngine(schema, mode.config, templateMeta{})
+	_, err = engine.Compile(template.Source{Text: mode.choice, Origin: "-T template"}, rootType)
+	return err
 }
 
 // templateUsesField reports whether the active template for slot references field on typeName.
@@ -406,29 +470,47 @@ func extractRecordWritePayload(data any, meta templateMeta) (templatePayload, bo
 	switch v := data.(type) {
 	case *app.CreatedRecordResult:
 		kind := coalesceStr(meta.writeKind, "record")
-		return writePayload(slotCreated, "created", kind, v.Rkey, "", meta.repo, v.URI, "", v.CID, "", ""), true
+		action := coalesceStr(meta.writeAction, "created")
+		return writePayload(slotCreated, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(kind, meta.repo, v.Rkey), v.CID, "", ""), true
 	case *app.UpdatedRecordResult:
 		kind := coalesceStr(meta.writeKind, "record")
-		return writePayload(slotChanged, coalesceStr(meta.writeAction, "updated"), kind, v.Rkey, "", meta.repo, v.URI, "", v.CID, "", ""), true
+		action := coalesceStr(meta.writeAction, "updated")
+		return writePayload(slotChanged, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(kind, meta.repo, v.Rkey), v.CID, "", ""), true
 	case app.UpdatedRecordResult:
 		kind := coalesceStr(meta.writeKind, "record")
-		return writePayload(slotChanged, coalesceStr(meta.writeAction, "updated"), kind, v.Rkey, "", meta.repo, v.URI, "", v.CID, "", ""), true
+		action := coalesceStr(meta.writeAction, "updated")
+		return writePayload(slotChanged, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(kind, meta.repo, v.Rkey), v.CID, "", ""), true
 	case *app.DeletedRecordResult:
 		kind := coalesceStr(meta.writeKind, "record")
-		return writePayload(slotDeleted, "deleted", kind, v.Rkey, "", meta.repo, "", "", "", "", ""), true
+		action := coalesceStr(meta.writeAction, "deleted")
+		return writePayload(slotDeleted, action, kind, v.Rkey, meta.writeName, meta.repo, "", "", "", "", ""), true
+	case *app.TicketDeleteResult:
+		kind := coalesceStr(meta.writeKind, "issue")
+		action := coalesceStr(meta.writeAction, "deleted")
+		return writePayload(slotDeleted, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, "", "", "", ""), true
+	case *app.PRUpdateResult:
+		return writePayload(slotChanged, "updated", "pull request", v.Rkey, meta.writeName, meta.repo, v.URI, ticketWebURL(meta.repo, true, v.Rkey), v.CID, "", ""), true
 	case *app.StateResult:
 		kind := coalesceStr(meta.writeKind, "ticket")
-		return writePayload(slotChanged, v.State, kind, v.Rkey, "", meta.repo, v.URI, "", v.CID, v.State, ""), true
+		action := coalesceStr(meta.writeAction, v.State)
+		return writePayload(slotChanged, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(kind, meta.repo, v.Rkey), v.CID, v.State, ""), true
 	case *app.MergePullResult:
-		return writePayload(slotChanged, "merged", "pull request", v.Rkey, "", meta.repo, "", "", "", "merged", ""), true
+		return writePayload(slotChanged, "merged", "pull request", v.Rkey, "", meta.repo, "", ticketWebURL(meta.repo, true, v.Rkey), "", "merged", ""), true
 	case *app.PRCreateResult:
 		rkey := shortRecordKey(v.URI)
-		return writePayload(slotCreated, "created", "pull request", rkey, v.Title, meta.repo, v.URI, ticketWebURL(meta.repo, true, rkey), v.CID, "", ""), true
+		return writePayload(slotCreated, "created", "pull request", rkey, v.Title, meta.repo, v.URI, ticketWebURL(meta.repo, true, rkey), v.CID, "", v.Head), true
 	case *app.SSHKeyAddResult:
 		return writePayload(slotCreated, "added", "ssh key", shortRecordKey(v.URI), v.Name, "", v.URI, "", "", "", ""), true
 	default:
 		return templatePayload{}, false
 	}
+}
+
+func writeTicketWebURL(kind, repo, rkey string) string {
+	if kind != "issue" && kind != "pull request" {
+		return ""
+	}
+	return ticketWebURL(repo, kind == "pull request", rkey)
 }
 
 //nolint:forbidigo // dispatches repository write mutation domain types
@@ -441,13 +523,34 @@ func extractRepoWritePayload(data any, meta templateMeta) (templatePayload, bool
 		full := v.Handle + "/" + v.Name
 		return writePayload(slotCreated, "forked", "repository", "", full, full, v.URI, repoWebURL(v.Handle, v.Name), "", "", ""), true
 	case *app.RepoEditResult:
-		return writePayload(slotChanged, "edited", "repository", "", "", meta.repo, v.URI, "", "", "", ""), true
+		return writePayload(slotChanged, "edited", "repository", "", meta.repo, meta.repo, v.URI, repoWebURLFromString(meta.repo), "", "", ""), true
 	case *app.RepoDeleteResult:
-		return writePayload(slotDeleted, "deleted", "repository", "", "", meta.repo, v.URI, "", "", "", ""), true
+		return writePayload(slotDeleted, "deleted", "repository", "", meta.repo, meta.repo, v.URI, "", "", "", ""), true
 	case *app.RepoDefaultBranchResult:
-		return writePayload(slotChanged, "updated", "repository", "", "", meta.repo, v.URI, "", "", "", v.Branch), true
+		return writePayload(slotChanged, "updated", "repository", "", meta.repo, meta.repo, v.URI, repoWebURLFromString(meta.repo), "", "", v.Branch), true
 	default:
 		return templatePayload{}, false
+	}
+}
+
+func repoWebURLFromString(repo string) string {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		return ""
+	}
+	return repoWebURL(owner, name)
+}
+
+func ticketStateAction(use, state string) string {
+	switch use {
+	case "close":
+		return "closed"
+	case "complete":
+		return "completed"
+	case "reopen":
+		return "reopened"
+	default:
+		return state
 	}
 }
 
@@ -540,7 +643,7 @@ func renderSlottedTemplate(cmd *cobra.Command, mode resolvedOutputMode, formatNa
 }
 
 //nolint:forbidigo // dynamic JSON reflection fallback for non-slotted commands
-func renderDynamicInlineTemplate(cmd *cobra.Command, mode resolvedOutputMode, data any, meta templateMeta) error {
+func dynamicTypeName(data any) string {
 	typeName := "Value"
 	if t := reflect.TypeOf(data); t != nil {
 		for t.Kind() == reflect.Pointer {
@@ -550,15 +653,15 @@ func renderDynamicInlineTemplate(cmd *cobra.Command, mode resolvedOutputMode, da
 			typeName = t.Name()
 		}
 	}
-	schema, rootType, values, isList, err := template.DynamicFromJSON(tgTemplateSchema(), typeName, data)
-	if err != nil {
-		return err
-	}
+	return typeName
+}
+
+func buildDynamicEngine(schema *template.Schema, cfg templateConfig, meta templateMeta) *template.Engine {
 	engine := template.NewEngine(schema)
 	for _, a := range template.DefaultAliases() {
 		_ = engine.AddAlias(a.Declaration, a.Definition)
 	}
-	for decl, def := range mode.config.Aliases {
+	for decl, def := range cfg.Aliases {
 		_ = engine.AddAlias(decl, def)
 	}
 	for _, key := range templateDisplayKeys {
@@ -568,7 +671,16 @@ func renderDynamicInlineTemplate(cmd *cobra.Command, mode resolvedOutputMode, da
 	}
 	engine.SetConstant("show_comments", template.BoolValue(meta.showComments))
 	engine.SetConstant("show_checks", template.BoolValue(meta.showChecks))
+	return engine
+}
 
+//nolint:forbidigo // dynamic JSON reflection fallback for non-slotted commands
+func renderDynamicInlineTemplate(cmd *cobra.Command, mode resolvedOutputMode, data any, meta templateMeta) error {
+	schema, rootType, values, isList, err := template.DynamicFromJSON(tgTemplateSchema(), dynamicTypeName(data), data)
+	if err != nil {
+		return err
+	}
+	engine := buildDynamicEngine(schema, mode.config, meta)
 	tpl, err := engine.Compile(template.Source{Text: mode.choice, Origin: "-T template"}, rootType)
 	if err != nil {
 		return err

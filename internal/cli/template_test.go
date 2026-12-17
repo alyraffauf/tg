@@ -499,3 +499,453 @@ func TestAuthLoginSupportsTemplateFlag(t *testing.T) {
 		t.Fatalf("auth login -T json output = %q", outJSON.String())
 	}
 }
+
+func runTestSubcommand(t *testing.T, sub *cobra.Command, cfg templateConfig, args ...string) (string, error) {
+	t.Helper()
+	root := &cobra.Command{Use: "tg", SilenceErrors: true, SilenceUsage: true}
+	root.PersistentFlags().Bool("json", false, "")
+	root.PersistentFlags().Bool("markdown", false, "")
+	root.PersistentFlags().StringP("template", "T", "", "")
+	root.AddCommand(sub)
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs(append([]string{sub.Name()}, args...))
+	err := root.ExecuteContext(withTemplateRuntime(context.Background(), templateRuntime{config: cfg}))
+	return stdout.String(), err
+}
+
+type fakeWriteServices struct {
+	issueCreates int
+	issueEdits   int
+	issueDeletes int
+	issueComms   int
+	prCreates    int
+	prEdits      int
+	prUpdates    int
+	prComms      int
+	repoCreates  int
+	repoEdits    int
+	repoForks    int
+	strCreates   int
+}
+
+func (f *fakeWriteServices) TargetFromCWD(context.Context) (app.Target, error) {
+	return app.Target{Handle: "aly.gg", Repo: "tg"}, nil
+}
+
+func (f *fakeWriteServices) CreateIssue(_ context.Context, _ app.Target, _, _ string, _ ...string) (*app.CreatedRecordResult, error) {
+	f.issueCreates++
+	return &app.CreatedRecordResult{
+		Rkey: "42",
+		URI:  "at://did:plc:aly/org.tangled.track.ticket/42",
+		CID:  "bafyissue42",
+	}, nil
+}
+
+func (f *fakeWriteServices) CommentIssue(_ context.Context, _ app.Target, _, _ string, _ ...app.CommentOptions) (*app.CreatedRecordResult, error) {
+	f.issueComms++
+	return &app.CreatedRecordResult{
+		Rkey: "c7",
+		URI:  "at://did:plc:aly/org.tangled.track.comment/c7",
+		CID:  "bafycomm7",
+	}, nil
+}
+
+func (f *fakeWriteServices) EditIssue(_ context.Context, in app.EditTicketInput) (*app.UpdatedRecordResult, error) {
+	f.issueEdits++
+	return &app.UpdatedRecordResult{
+		Rkey: in.Rkey,
+		URI:  "at://did:plc:aly/org.tangled.track.ticket/" + in.Rkey,
+		CID:  "bafyedit42",
+	}, nil
+}
+
+func (f *fakeWriteServices) DeleteIssue(_ context.Context, _ app.Target, rkey string, _ ...string) (*app.TicketDeleteResult, error) {
+	f.issueDeletes++
+	return &app.TicketDeleteResult{
+		Rkey: rkey,
+		URI:  "at://did:plc:aly/org.tangled.track.ticket/" + rkey,
+	}, nil
+}
+
+func (f *fakeWriteServices) CreatePull(_ context.Context, in app.CreatePullInput) (*app.PRCreateResult, error) {
+	f.prCreates++
+	return &app.PRCreateResult{
+		PatchStatus: app.PatchSubmitted,
+		URI:         "at://did:plc:aly/org.tangled.track.ticket/99",
+		CID:         "bafypr99",
+		Title:       in.Title,
+		Base:        "master",
+		Head:        "feat/templates",
+	}, nil
+}
+
+func (f *fakeWriteServices) CommentPull(_ context.Context, _ app.Target, _, _ string, _ ...app.CommentOptions) (*app.CreatedRecordResult, error) {
+	f.prComms++
+	return &app.CreatedRecordResult{
+		Rkey: "pc1",
+		URI:  "at://did:plc:aly/org.tangled.track.comment/pc1",
+		CID:  "bafyprcomm1",
+	}, nil
+}
+
+func (f *fakeWriteServices) EditPull(_ context.Context, in app.EditTicketInput) (*app.UpdatedRecordResult, error) {
+	f.prEdits++
+	return &app.UpdatedRecordResult{
+		Rkey: in.Rkey,
+		URI:  "at://did:plc:aly/org.tangled.track.ticket/" + in.Rkey,
+		CID:  "bafypredit99",
+	}, nil
+}
+
+func (f *fakeWriteServices) UpdatePullRound(_ context.Context, in app.UpdatePullRoundInput) (*app.PRUpdateResult, error) {
+	f.prUpdates++
+	return &app.PRUpdateResult{
+		Rkey:    in.Rkey,
+		URI:     "at://did:plc:aly/org.tangled.track.patch/p2",
+		CID:     "bafyprupdate99",
+		Version: 1,
+	}, nil
+}
+
+func (f *fakeWriteServices) CreateRepo(_ context.Context, in app.CreateRepoInput) (*app.RepoCreateResult, error) {
+	f.repoCreates++
+	return &app.RepoCreateResult{
+		Handle:        "alice.test",
+		Name:          in.Name,
+		URI:           "at://did:plc:alice/sh.tangled.repo/demo",
+		DefaultBranch: "main",
+	}, nil
+}
+
+func (f *fakeWriteServices) EditRepo(_ context.Context, _ app.Target, _ app.EditRepoInput) (*app.RepoEditResult, error) {
+	f.repoEdits++
+	return &app.RepoEditResult{
+		URI: "at://did:plc:alice/sh.tangled.repo/demo",
+	}, nil
+}
+
+func (f *fakeWriteServices) ForkRepoWithOptions(_ context.Context, in app.ForkRepoInput) (*app.RepoForkResult, error) {
+	f.repoForks++
+	name := in.Name
+	if name == "" {
+		name = in.Source.Repo
+	}
+	return &app.RepoForkResult{
+		Handle: "alice.test",
+		Name:   name,
+		URI:    "at://did:plc:alice/sh.tangled.repo/" + name,
+	}, nil
+}
+
+func (f *fakeWriteServices) CreateString(_ context.Context, _ app.CreateStringInput) (*app.CreatedRecordResult, error) {
+	f.strCreates++
+	return &app.CreatedRecordResult{
+		Rkey: "s1",
+		URI:  "at://did:plc:alice/sh.tangled.string/s1",
+		CID:  "bafystr1",
+	}, nil
+}
+
+func TestWriteTemplateMetadataForTicketCommands(t *testing.T) {
+	defaultCfg := templateConfig{Default: "default"}
+	svc := &fakeWriteServices{}
+
+	out, err := runTestSubcommand(t, newIssueCreateCommand(svc), defaultCfg,
+		"Bug title", "--body", "details", "-R", "aly.gg/tg",
+		"-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ url ++ "|" ++ name`)
+	if err != nil {
+		t.Fatalf("issue create error = %v", err)
+	}
+	if want := "created|issue|42|aly.gg/tg|https://tangled.org/aly.gg/tg/issues/42|Bug title\n"; out != want {
+		t.Fatalf("issue create output = %q, want %q", out, want)
+	}
+
+	out, err = runTestSubcommand(t, newIssueCommentCommand(svc), defaultCfg,
+		"42", "--body", "hi", "-R", "aly.gg/tg",
+		"-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ url`)
+	if err != nil {
+		t.Fatalf("issue comment error = %v", err)
+	}
+	if want := "created|comment|c7|aly.gg/tg|\n"; out != want {
+		t.Fatalf("issue comment output = %q, want %q", out, want)
+	}
+
+	out, err = runTestSubcommand(t, newIssueEditCommand(svc), defaultCfg,
+		"42", "--title", "Updated", "-R", "aly.gg/tg",
+		"-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ url`)
+	if err != nil {
+		t.Fatalf("issue edit error = %v", err)
+	}
+	if want := "edited|issue|42|aly.gg/tg|https://tangled.org/aly.gg/tg/issues/42\n"; out != want {
+		t.Fatalf("issue edit output = %q, want %q", out, want)
+	}
+
+	out, err = runTestSubcommand(t, newPRCreateCommand(svc), defaultCfg,
+		"--title", "Feat", "--body", "body", "-R", "aly.gg/tg",
+		"-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ url ++ "|" ++ name ++ "|" ++ branch`)
+	if err != nil {
+		t.Fatalf("pr create error = %v", err)
+	}
+	if want := "created|pull request|99|aly.gg/tg|https://tangled.org/aly.gg/tg/pulls/99|Feat|feat/templates\n"; out != want {
+		t.Fatalf("pr create output = %q, want %q", out, want)
+	}
+
+	out, err = runTestSubcommand(t, newPRCommentCommand(svc), defaultCfg,
+		"99", "--body", "lgtm", "-R", "aly.gg/tg",
+		"-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ url`)
+	if err != nil {
+		t.Fatalf("pr comment error = %v", err)
+	}
+	if want := "created|comment|pc1|aly.gg/tg|\n"; out != want {
+		t.Fatalf("pr comment output = %q, want %q", out, want)
+	}
+
+	out, err = runTestSubcommand(t, newPREditCommand(svc), defaultCfg,
+		"99", "--title", "Feat 2", "-R", "aly.gg/tg",
+		"-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ url`)
+	if err != nil {
+		t.Fatalf("pr edit error = %v", err)
+	}
+	if want := "edited|pull request|99|aly.gg/tg|https://tangled.org/aly.gg/tg/pulls/99\n"; out != want {
+		t.Fatalf("pr edit output = %q, want %q", out, want)
+	}
+
+	out, err = runTestSubcommand(t, newPRUpdateCommand(svc), defaultCfg,
+		"99", "-R", "aly.gg/tg",
+		"-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ url`)
+	if err != nil {
+		t.Fatalf("pr update error = %v", err)
+	}
+	if want := "updated|pull request|99|aly.gg/tg|https://tangled.org/aly.gg/tg/pulls/99\n"; out != want {
+		t.Fatalf("pr update output = %q, want %q", out, want)
+	}
+
+	out, err = runTestSubcommand(t, newIssueDeleteCommand(svc), defaultCfg,
+		"42", "--yes", "-R", "aly.gg/tg",
+		"-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ uri`)
+	if err != nil {
+		t.Fatalf("issue delete error = %v", err)
+	}
+	if want := "deleted|issue|42|aly.gg/tg|at://did:plc:aly/org.tangled.track.ticket/42\n"; out != want {
+		t.Fatalf("issue delete output = %q, want %q", out, want)
+	}
+}
+
+func TestWriteTemplateMetadataForRepoAndStringCommands(t *testing.T) {
+	defaultCfg := templateConfig{Default: "default"}
+	svc := &fakeWriteServices{}
+
+	out, err := runTestSubcommand(t, newRepoCreateCommand(svc.CreateRepo, "", "22", "https"), defaultCfg,
+		"demo", "-T", `action ++ "|" ++ kind ++ "|" ++ repo ++ "|" ++ url ++ "|" ++ branch`)
+	if err != nil {
+		t.Fatalf("repo create error = %v", err)
+	}
+	if want := "created|repository|alice.test/demo|https://tangled.org/alice.test/demo|main\n"; out != want {
+		t.Fatalf("repo create output = %q, want %q", out, want)
+	}
+
+	out, err = runTestSubcommand(t, newRepoForkCommand(svc), defaultCfg,
+		"aly.gg/tg", "-T", `action ++ "|" ++ kind ++ "|" ++ repo ++ "|" ++ url`)
+	if err != nil {
+		t.Fatalf("repo fork error = %v", err)
+	}
+	if want := "forked|repository|alice.test/tg|https://tangled.org/alice.test/tg\n"; out != want {
+		t.Fatalf("repo fork output = %q, want %q", out, want)
+	}
+
+	out, err = runTestSubcommand(t, newRepoEditCommand(svc), defaultCfg,
+		"alice.test/demo", "--description", "hi", "-T", `action ++ "|" ++ kind ++ "|" ++ repo ++ "|" ++ url`)
+	if err != nil {
+		t.Fatalf("repo edit error = %v", err)
+	}
+	if want := "edited|repository|alice.test/demo|https://tangled.org/alice.test/demo\n"; out != want {
+		t.Fatalf("repo edit output = %q, want %q", out, want)
+	}
+
+	snippetFile := filepath.Join(t.TempDir(), "note.txt")
+	if writeErr := os.WriteFile(snippetFile, []byte("hello"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	out, err = runTestSubcommand(t, newStringCreateCommand(svc), defaultCfg,
+		snippetFile, "-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ name ++ "|" ++ uri`)
+	if err != nil {
+		t.Fatalf("string create error = %v", err)
+	}
+	if want := "created|string|s1|note.txt|at://did:plc:alice/sh.tangled.string/s1\n"; out != want {
+		t.Fatalf("string create output = %q, want %q", out, want)
+	}
+
+	cmd, buf := newTestOutputCommand(t, defaultCfg, "-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ url ++ "|" ++ state`)
+	setTemplateMeta(cmd, templateMeta{repo: "aly.gg/tg", isPull: true, writeKind: "pull request", writeAction: ticketStateAction("close", "closed")})
+	if err := output(cmd, &app.StateResult{Rkey: "12", State: "closed", URI: "at://did:plc:aly/org.tangled.track.ticket/12"}, func(*app.StateResult) {}); err != nil {
+		t.Fatalf("state result output error = %v", err)
+	}
+	if want := "closed|pull request|12|aly.gg/tg|https://tangled.org/aly.gg/tg/pulls/12|closed\n"; buf.String() != want {
+		t.Fatalf("state result output = %q, want %q", buf.String(), want)
+	}
+}
+
+func TestWriteTemplatePreflightBlocksMutationsOnTypeError(t *testing.T) {
+	defaultCfg := templateConfig{Default: "default"}
+	brokenNamedCfg := templateConfig{
+		Default: "default",
+		Formats: map[string]templateFormatDef{
+			"broken": {Slots: map[string]string{
+				"created": "nonexistent_field",
+				"changed": "nonexistent_field",
+			}},
+		},
+	}
+
+	snippetFile := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(snippetFile, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := &fakeWriteServices{}
+	cases := []struct {
+		name  string
+		cmd   func() *cobra.Command
+		cfg   templateConfig
+		args  []string
+		count func() int
+	}{
+		{
+			name:  "issue create inline typo",
+			cmd:   func() *cobra.Command { return newIssueCreateCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"Bug", "--body", "desc", "-R", "aly.gg/tg", "-T", "nonexistent_field"},
+			count: func() int { return svc.issueCreates },
+		},
+		{
+			name:  "issue create broken named slot",
+			cmd:   func() *cobra.Command { return newIssueCreateCommand(svc) },
+			cfg:   brokenNamedCfg,
+			args:  []string{"Bug", "--body", "desc", "-R", "aly.gg/tg", "-T", "broken"},
+			count: func() int { return svc.issueCreates },
+		},
+		{
+			name:  "issue comment inline typo",
+			cmd:   func() *cobra.Command { return newIssueCommentCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"42", "--body", "hi", "-R", "aly.gg/tg", "-T", "nonexistent_field"},
+			count: func() int { return svc.issueComms },
+		},
+		{
+			name:  "issue edit broken named slot",
+			cmd:   func() *cobra.Command { return newIssueEditCommand(svc) },
+			cfg:   brokenNamedCfg,
+			args:  []string{"42", "--title", "x", "-R", "aly.gg/tg", "-T", "broken"},
+			count: func() int { return svc.issueEdits },
+		},
+		{
+			name:  "pr create inline typo",
+			cmd:   func() *cobra.Command { return newPRCreateCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"--title", "Feat", "--body", "b", "-R", "aly.gg/tg", "-T", "nonexistent_field"},
+			count: func() int { return svc.prCreates },
+		},
+		{
+			name:  "pr create broken named slot",
+			cmd:   func() *cobra.Command { return newPRCreateCommand(svc) },
+			cfg:   brokenNamedCfg,
+			args:  []string{"--title", "Feat", "--body", "b", "-R", "aly.gg/tg", "-T", "broken"},
+			count: func() int { return svc.prCreates },
+		},
+		{
+			name:  "pr comment inline typo",
+			cmd:   func() *cobra.Command { return newPRCommentCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"99", "--body", "hi", "-R", "aly.gg/tg", "-T", "nonexistent_field"},
+			count: func() int { return svc.prComms },
+		},
+		{
+			name:  "pr edit inline typo",
+			cmd:   func() *cobra.Command { return newPREditCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"99", "--title", "x", "-R", "aly.gg/tg", "-T", "nonexistent_field"},
+			count: func() int { return svc.prEdits },
+		},
+		{
+			name:  "repo create inline typo",
+			cmd:   func() *cobra.Command { return newRepoCreateCommand(svc.CreateRepo, "", "22", "https") },
+			cfg:   defaultCfg,
+			args:  []string{"demo", "-T", "nonexistent_field"},
+			count: func() int { return svc.repoCreates },
+		},
+		{
+			name:  "repo fork inline typo",
+			cmd:   func() *cobra.Command { return newRepoForkCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"aly.gg/tg", "-T", "nonexistent_field"},
+			count: func() int { return svc.repoForks },
+		},
+		{
+			name:  "issue delete inline typo",
+			cmd:   func() *cobra.Command { return newIssueDeleteCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"42", "--yes", "-R", "aly.gg/tg", "-T", "nonexistent_field"},
+			count: func() int { return svc.issueDeletes },
+		},
+		{
+			name:  "pr update inline typo",
+			cmd:   func() *cobra.Command { return newPRUpdateCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"99", "-R", "aly.gg/tg", "-T", "nonexistent_field"},
+			count: func() int { return svc.prUpdates },
+		},
+		{
+			name:  "repo edit inline typo",
+			cmd:   func() *cobra.Command { return newRepoEditCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"alice.test/demo", "--description", "hi", "-T", "nonexistent_field"},
+			count: func() int { return svc.repoEdits },
+		},
+		{
+			name:  "string create inline typo",
+			cmd:   func() *cobra.Command { return newStringCreateCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{snippetFile, "-T", "nonexistent_field"},
+			count: func() int { return svc.strCreates },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := runTestSubcommand(t, tc.cmd(), tc.cfg, tc.args...)
+			if err == nil {
+				t.Fatal("expected preflight template compile error, got nil")
+			}
+			if !strings.Contains(err.Error(), "nonexistent_field") {
+				t.Fatalf("error = %v, want unknown field mention", err)
+			}
+			if got := tc.count(); got != 0 {
+				t.Fatalf("mutation was invoked %d times despite invalid template", got)
+			}
+		})
+	}
+
+	t.Run("json bypasses malformed template config on write", func(t *testing.T) {
+		badCfg := templateConfig{Default: "default", LoadErr: errors.New("bad template config")}
+		out, err := runTestSubcommand(t, newIssueCreateCommand(svc), badCfg, "Bug", "--body", "desc", "-R", "aly.gg/tg", "--json")
+		if err != nil {
+			t.Fatalf("issue create --json error = %v", err)
+		}
+		if svc.issueCreates != 1 || !strings.Contains(out, `"rkey": "42"`) {
+			t.Fatalf("issueCreates=%d out=%q", svc.issueCreates, out)
+		}
+	})
+
+	t.Run("dynamic preflight validates static JSON fields", func(t *testing.T) {
+		badCmd, _ := newTestOutputCommand(t, defaultCfg, "-T", "typo_field")
+		if err := preflightDynamicTemplate(badCmd, &app.PipelineCancelResult{}); err == nil || !strings.Contains(err.Error(), "typo_field") {
+			t.Fatalf("preflightDynamicTemplate(bad) = %v, want unknown field error", err)
+		}
+		goodCmd, _ := newTestOutputCommand(t, defaultCfg, "-T", "pipeline")
+		if err := preflightDynamicTemplate(goodCmd, &app.PipelineCancelResult{}); err != nil {
+			t.Fatalf("preflightDynamicTemplate(good) = %v", err)
+		}
+	})
+}

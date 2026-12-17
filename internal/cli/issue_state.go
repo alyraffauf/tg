@@ -52,6 +52,9 @@ Non-clear label edits also drop references to deleted definitions and report a
 warning.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			var title, body *string
 			if cmd.Flags().Changed("title") {
 				title = &titleText
@@ -81,6 +84,7 @@ warning.`,
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "issue", writeAction: "edited"})
 			return output(cmd, result, func(*app.UpdatedRecordResult) {})
 		},
 	}
@@ -104,6 +108,9 @@ func newIssueStateCommand(service *app.Service, use, state string) *cobra.Comman
 		Long:  use + " an issue identified by record key, Tangled web URL, or at:// URI.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindIssue, service)
 			if err != nil {
@@ -113,6 +120,7 @@ func newIssueStateCommand(service *app.Service, use, state string) *cobra.Comman
 			if err != nil {
 				return fmt.Errorf("%s issue: %w", use, err)
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "issue", writeAction: ticketStateAction(use, state)})
 			return output(cmd, result, func(result *app.StateResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Issue %s %s\n", result.Rkey, result.State)
 			})

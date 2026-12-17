@@ -33,6 +33,9 @@ collaborators can delete issues. Pull requests are rejected by this command.
 Pass --expected-cid to abort if the issue changed since it was last read.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotDeleted); err != nil {
+				return err
+			}
 			if !confirm {
 				return errors.New(`pass --yes to confirm permanent issue deletion (use "tg issue close" to close without deleting)`)
 			}
@@ -48,6 +51,7 @@ Pass --expected-cid to abort if the issue changed since it was last read.`,
 			if err != nil {
 				return fmt.Errorf("delete issue: %w", err)
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "issue", writeAction: "deleted"})
 			return output(cmd, result, func(result *app.TicketDeleteResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted issue %s\n", result.Rkey)
 			})
