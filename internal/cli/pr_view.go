@@ -24,12 +24,14 @@ func newPRViewCommand(service prViewService) *cobra.Command {
 	var openWeb bool
 
 	command := &cobra.Command{
-		Use:   "view <record-key>",
+		Use:   "view <record-key|url|at-uri>",
 		Short: "View a pull request",
-		Long: `View a pull request by its record key, the last part of its at:// URI.
+		Long: `View a pull request by its record key, Tangled web URL, or at:// URI.
 
-Without --repo, tg uses the origin remote in the current directory. Pass --web
-to open the pull request in your browser instead of printing it. To open an
+When a URL or at:// URI is given, tg resolves the repository from it and
+rejects conflicting --repo values. Without --repo or a repository-qualified
+reference, tg uses the origin remote in the current directory. Pass --web to
+open the pull request in your browser instead of printing it. To open an
 individual comment in your browser, use "tg browse --comment <record-key | at://...>".`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -39,18 +41,18 @@ individual comment in your browser, use "tg browse --comment <record-key | at://
 				}
 			}
 			ctx := cmd.Context()
-			target, err := resolveTargetFlag(ctx, repository, service)
+			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindPull, service)
 			if err != nil {
 				return err
 			}
 			if openWeb {
-				targetURL, urlErr := service.PullWebURL(ctx, target, args[0])
+				targetURL, urlErr := service.PullWebURL(ctx, target, rkey)
 				if urlErr != nil {
 					return urlErr
 				}
 				return openInBrowser(cmd, targetURL)
 			}
-			view, err := service.ViewPull(ctx, target, args[0], app.ViewOptions{
+			view, err := service.ViewPull(ctx, target, rkey, app.ViewOptions{
 				Comments: showComments,
 				Checks:   showChecks,
 			})

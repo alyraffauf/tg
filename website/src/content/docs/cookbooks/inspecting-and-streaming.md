@@ -115,6 +115,7 @@ tg stream --repo aly.gg/tg --since 2026-12-13T00:00:00Z --limit 20 --json
 
 # Follow a single issue or PR (ticket edits, patches, comments, reactions, attestations)
 tg stream --repo aly.gg/tg --pr 114 --since 2026-12-13T00:00:00Z
+tg stream --pr https://tangled.org/aly.gg/tg/pulls/114 --since 2026-12-13T00:00:00Z
 
 # Filter by collection shorthands (refs, ticket, comment, reaction, artifact, patch)
 # or full NSIDs / prefix.* patterns (repeatable or comma-separated)

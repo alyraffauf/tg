@@ -21,14 +21,15 @@ func newPRDeleteCommand(service pullDeleteService) *cobra.Command {
 	var repository, expectedCID string
 
 	command := &cobra.Command{
-		Use:     "delete <record-key>",
+		Use:     "delete <record-key|url|at-uri>",
 		Aliases: []string{"rm"},
 		Short:   "Delete a pull request",
 		Long: `Permanently delete a pull request record from the repository's Knot.
 
-Deletion cannot be undone and requires repository owner or collaborator permissions.
-Pass --yes to confirm permanent deletion. Merged pull requests also require --force.
-When using --via knot, pass a repository DID (did:plc:...) with --repo.`,
+Accepts a record key, Tangled web URL, or at:// URI. Deletion cannot be undone
+and requires repository owner or collaborator permissions. Pass --yes to confirm
+permanent deletion. Merged pull requests also require --force. When using
+--via knot, pass a repository DID (did:plc:...) with --repo or an at:// URI.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !confirm {
@@ -38,13 +39,13 @@ When using --via knot, pass a repository DID (did:plc:...) with --repo.`,
 				return errors.New("--expected-cid must not be empty")
 			}
 			ctx := cmd.Context()
-			target, err := resolveTargetFlag(ctx, repository, service)
+			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindPull, service)
 			if err != nil {
 				return err
 			}
 			result, err := service.DeletePull(ctx, app.DeletePullInput{
 				Target:      target,
-				Rkey:        args[0],
+				Rkey:        rkey,
 				ExpectedCID: expectedCID,
 				Force:       force,
 			})

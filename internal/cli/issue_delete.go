@@ -21,15 +21,16 @@ func newIssueDeleteCommand(service issueDeleteService) *cobra.Command {
 	var repository, expectedCID string
 
 	command := &cobra.Command{
-		Use:     "delete <record-key>",
+		Use:     "delete <record-key|url|at-uri>",
 		Aliases: []string{"rm"},
 		Short:   "Permanently delete an issue",
 		Long: `Permanently delete an issue from a repository.
 
-Deletion cannot be undone; prefer "tg issue close" or "tg issue complete" unless
-permanent removal is intended. Pass --yes to confirm deletion. Only repository
-owners and collaborators can delete issues. Pull requests are rejected by this
-command. Pass --expected-cid to abort if the issue changed since it was last read.`,
+Accepts a record key, Tangled web URL, or at:// URI. Deletion cannot be undone;
+prefer "tg issue close" or "tg issue complete" unless permanent removal is
+intended. Pass --yes to confirm deletion. Only repository owners and
+collaborators can delete issues. Pull requests are rejected by this command.
+Pass --expected-cid to abort if the issue changed since it was last read.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !confirm {
@@ -39,11 +40,11 @@ command. Pass --expected-cid to abort if the issue changed since it was last rea
 				return errors.New("--expected-cid must not be empty")
 			}
 			ctx := cmd.Context()
-			target, err := resolveTargetFlag(ctx, repository, service)
+			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindIssue, service)
 			if err != nil {
 				return err
 			}
-			result, err := service.DeleteIssue(ctx, target, args[0], expectedCID)
+			result, err := service.DeleteIssue(ctx, target, rkey, expectedCID)
 			if err != nil {
 				return fmt.Errorf("delete issue: %w", err)
 			}

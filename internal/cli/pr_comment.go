@@ -28,10 +28,10 @@ func newPRCommentCommand(service pullCommentService) *cobra.Command {
 	var flags prCommentFlags
 
 	command := &cobra.Command{
-		Use:   "comment <record-key>",
+		Use:   "comment <record-key|url|at-uri>",
 		Short: "Add a comment to a pull request",
-		Long: `Add a comment to a pull request. Without --body, --body-file, or --attach, tg
-opens $EDITOR.
+		Long: `Add a comment to a pull request identified by record key, Tangled web URL, or
+at:// URI. Without --body, --body-file, or --attach, tg opens $EDITOR.
 
 Pass --revision with a full 40- or 64-character commit SHA or a local Git
 revision to pin the comment to a commit.
@@ -70,7 +70,7 @@ func runPRComment(cmd *cobra.Command, service pullCommentService, rkey string, f
 	if !openEditor && body == "" && len(flags.attachments) == 0 {
 		return errors.New("provide --body, --body-file, or --attach")
 	}
-	target, err := resolveTargetFlag(ctx, flags.repository, service)
+	target, resolvedRkey, err := resolveTicketFlag(ctx, flags.repository, rkey, app.TicketKindPull, service)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func runPRComment(cmd *cobra.Command, service pullCommentService, rkey string, f
 		}
 		body = draft.Body
 	}
-	result, err := service.CommentPull(ctx, target, rkey, body, app.CommentOptions{
+	result, err := service.CommentPull(ctx, target, resolvedRkey, body, app.CommentOptions{
 		ReplyTo:     flags.replyTo,
 		Revision:    flags.revision,
 		RepoDir:     revisionRepoDir(flags.revision),

@@ -22,8 +22,10 @@ func newPRWatchCommand(service pullWatchService) *cobra.Command {
 	var batch bool
 	var maxEvents, maxBytes int
 	command := &cobra.Command{
-		Use: "watch <record-key>", Short: "Watch pull request activity",
+		Use: "watch <record-key|url|at-uri>", Short: "Watch pull request activity",
 		Long: `Watch pull request records, discussion, patch rounds, and Spindle workflow changes.
+
+Accepts a record key, Tangled web URL, or at:// URI.
 
 JSON output is one event per line. Each event includes a continuation cursor.
 Use --batch for one bounded JSON result containing events and a cursor, suitable
@@ -42,14 +44,14 @@ Sessions expire after seven days and retain at most 16 MiB each, with 32 session
 per state directory. Errors and source coverage appear in structured output.
 An oversized event leaves the cursor unchanged; increase --max-bytes to retry.
 
-Without --repo, tg uses the origin remote in the current directory.`,
+Without --repo or a repository-qualified reference, tg uses the origin remote in the current directory.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			target, err := resolveTargetFlag(cmd.Context(), repository, service)
+			target, rkey, err := resolveTicketFlag(cmd.Context(), repository, args[0], app.TicketKindPull, service)
 			if err != nil {
 				return err
 			}
-			input := app.PullWatchInput{Target: target, Rkey: args[0], Cursor: cursor, Timeout: timeout, Interval: interval, MaxEvents: maxEvents, MaxBytes: maxBytes}
+			input := app.PullWatchInput{Target: target, Rkey: rkey, Cursor: cursor, Timeout: timeout, Interval: interval, MaxEvents: maxEvents, MaxBytes: maxBytes}
 			if batch {
 				return runPRWatchBatch(cmd, service, input)
 			}

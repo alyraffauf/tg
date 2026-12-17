@@ -4,10 +4,13 @@ description: Stream discussion, record revisions, patch rounds, and CI changes.
 ---
 
 These examples watch PR `4829` in `tangled.org/core`. Substitute your pull
-request record key and repository. Run the watcher until you interrupt it:
+request record key and repository, or pass a Tangled pull request URL or
+`org.tangled.track.ticket` `at://` URI directly without `--repo`. Run the
+watcher until you interrupt it:
 
 ```sh
 tg pr watch 4829 --repo tangled.org/core
+tg pr watch https://tangled.org/tangled.org/core/pulls/4829/latest
 ```
 
 Add `--json` for one JSON event per line. Each event includes its type, source,
@@ -71,7 +74,9 @@ cursor replays retained event IDs for public repositories, including during
 repository lookup outages. For private repositories, resuming requires the same
 signed-in account and verifies current repository access before returning saved
 events. Consumers should deduplicate by ID. Sessions pin the repository endpoints and
-require the same target and appview configuration when resuming. An interrupted
+require the same target and appview configuration when resuming — reuse the same
+repository spelling and `--repo` flag (for example, do not start a session with
+a web URL and resume it with an `at://` URI). An interrupted
 response does not consume journal entries. A lost initial response
 without a cursor requires starting another snapshot.
 

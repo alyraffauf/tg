@@ -7,7 +7,7 @@ description: Use the tg CLI for Tangled tasks, including repositories, remote Gi
 
 Use `tg` for Tangled operations. Consult `tg <command> --help` for other flags. Prefer boolean `--json` for structured results (or `--markdown` for raw Markdown).
 
-Replace the example repository with the task's target (`handle/repo` or a bare repository DID `did:plc:...`). Replace `<key>` with an issue or PR record key, the final segment of its `at://` URI.
+Replace the example repository with the task's target (`handle/repo` or a bare repository DID `did:plc:...`). Replace `<key>` with an issue or PR record key (with optional leading `#`), a Tangled web URL (such as `https://tangled.org/aly.gg/tg/issues/122` or `https://tangled.org/aly.gg/tg/pulls/123/latest`), or an `org.tangled.track.ticket` `at://` URI. When passing a Tangled web URL or `at://` URI, `--repo` is optional (and conflicting `--repo` values are rejected). Web URLs identify the repository and record key from their path and always target the configured Tangled backend (`--appview` / `--via`).
 
 ## Find, inspect, and browse a repository
 
@@ -47,7 +47,7 @@ Run the repository-scoped recipes below inside a checkout (tg detects the reposi
 - Persist, inspect, or unset a checkout's preferred Git remote: `tg repo set-default --json`, `tg repo set-default upstream --json`, `tg repo set-default --unset --json`.
 
 - List/status/spindle commands take a positional target: `tg issue list alice.example.com/project --state open --json`, `tg pr list alice.example.com/project --json`, `tg pipeline status alice.example.com/project --json`.
-- Single-item and write commands accept `--repo`: `tg pr view <key> --repo alice.example.com/project --json`, `tg issue create 'Title' --repo alice.example.com/project --body '...' --json`.
+- Single-item and write commands accept `--repo` (or resolve the repository directly from a Tangled web URL or `at://` URI): `tg pr view <key> --repo alice.example.com/project --json`, `tg issue view https://tangled.org/alice.example.com/project/issues/12 --json`, `tg issue create 'Title' --repo alice.example.com/project --body '...' --json`.
 
 ## Authenticate and control read auth
 
