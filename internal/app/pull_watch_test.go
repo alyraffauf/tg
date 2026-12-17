@@ -332,13 +332,13 @@ func TestWatchPipelineAssociationAndWorkflowChanges(t *testing.T) {
 
 func TestWatchIdleTimeoutPreservesCursorAndSkipsEarlyPoll(t *testing.T) {
 	service, view, _, input := newWatchFixture(t)
+	now := time.Now()
+	service.watchNow = func() time.Time { return now }
 	first, err := service.WatchPullBatch(context.Background(), input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := len(view.subjects)
-	service.watchNow = nil
-	// The fixture's clock establishes a future poll deadline without sleeping.
 	input.Cursor = first.Cursor
 	input.Timeout = time.Millisecond
 	result, err := service.WatchPullBatch(context.Background(), input)
