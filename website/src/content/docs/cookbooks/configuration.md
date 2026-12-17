@@ -7,12 +7,16 @@ description: Config file, environment variables, and flags.
 precedence (later sources override earlier ones):
 
 1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`.
-2. **Config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`)
+2. **Primary config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`), replaced when `--config` or `TG_CONFIG` is set
 3. **Checkout Git config** — `tangled.user` in `.git/config` (account pinning only, set via `tg auth setup-git --account`)
 4. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
-5. **Command-line flags** — e.g. `--appview`
+5. **Additional config files** — `TG_CONFIG_FILES`, then repeatable `--config-file` flags in order
+6. **Key-value overrides** — `TG_CONFIG_ITEMS`, then repeatable `--config-set` flags in order
+7. **Dedicated command-line flags** — e.g. `--appview`
 
-The config file is optional; a missing file is not an error.
+The default primary config file is optional; a missing default file is not an
+error. Explicitly selected files (`--config`, `TG_CONFIG`, `--config-file`, and
+`TG_CONFIG_FILES`) must exist and contain valid TOML.
 
 ## Config file
 
@@ -60,45 +64,76 @@ a private repository uses a direct remote. Public HTTPS clones that fall back to
 network requests and atproto identity resolution. Increase it on slow or
 high-latency connections.
 
-Override the config file location with `--config /path/to/config.toml`.
+Replace the primary config file location with `--config /path/to/config.toml`.
+
+## Layered config files and per-command overrides
+
+Layer additional TOML files on top of the primary config and `TG_*` environment
+variables with repeatable `--config-file` flags or the path-list
+`TG_CONFIG_FILES` variable (`:`-separated on Unix, `;`-separated on Windows):
+
+```bash
+tg --config-file ./team.toml --config-file ./local.toml issue list
+```
+
+Later files override earlier ones, and nested TOML tables merge recursively.
+
+Override individual options for a single command with repeatable `--config-set`
+flags or newline-separated `TG_CONFIG_ITEMS` entries:
+
+```bash
+tg --config-set protocol=https repo clone alice.example/project
+tg --config-set knot=knot.example --config-set ssh-port=2222 repo create demo --clone
+tg --config-set request-timeout=90s --config-set anonymous=true issue list
+```
+
+Each entry takes `KEY=VALUE`. Keys follow TOML key syntax, including dotted and
+quoted segments. Values are parsed as TOML literals when valid (booleans,
+integers, quoted strings, arrays, inline tables) and fall back to bare strings
+otherwise, so unquoted URLs and durations like `request-timeout=90s` work
+without extra quoting. Arbitrary nested TOML tables merge recursively across
+layers, while commands consume the `tg` keys listed on this page. Dedicated
+flags such as `--appview` or `--request-timeout` still take precedence over
+`--config-set`.
 
 ## Environment variables
 
-| Variable             | Config key        | Purpose                                                                 |
-| -------------------- | ----------------- | ----------------------------------------------------------------------- |
-| `TG_CONFIG`          | —                 | Path to config file                                                     |
-| `TG_APPVIEW`         | `appview`         | Appview host URL                                                        |
-| `TG_WEB_URL`         | `web-url`         | Base URL for generated web links                                        |
-| `TG_ACCOUNT`         | `account`         | Account handle or DID                                                   |
-| `TG_ACT_AS`          | `act-as`          | Organization handle or DID to act on behalf of                          |
-| `TG_READ_AUTH`       | `read-auth`       | Bobbin read auth mode (`viewer`, `proxied`, `signed`, or `none`)        |
-| `TG_ANONYMOUS`       | `anonymous`       | Read publicly without viewer auth (shorthand for `read-auth = "none"`)  |
-| `TG_VIA`             | `via`             | Repository read source (`bobbin` or `knot`)                             |
-| `TG_JETSTREAM`       | `jetstream`       | Jetstream WebSocket URL (empty string disables Jetstream in `pr watch`) |
-| `TG_FOSTER_KNOT`     | `foster-knot`     | Foster knot origin for legacy social history reads                      |
-| `TG_KNOT`            | `knot`            | Knot host for repo creation                                             |
-| `TG_SSH_PORT`        | `ssh-port`        | SSH port for an explicitly selected Knot                                |
-| `TG_PROTOCOL`        | `protocol`        | Clone URL protocol (`ssh` or `https`)                                   |
-| `TG_REQUEST_TIMEOUT` | `request-timeout` | Timeout for network requests and handle resolution                      |
-
-Keys containing `.` or `-` map to `TG_`-prefixed underscore-separated names
-(e.g. `foo.bar` → `TG_FOO_BAR`).
+| Variable             | Config key        | Purpose                                                                     |
+| -------------------- | ----------------- | --------------------------------------------------------------------------- |
+| `TG_CONFIG`          | —                 | Path to primary config file                                                 |
+| `TG_CONFIG_FILES`    | —                 | OS path-list of additional TOML config files layered after `TG_*` variables |
+| `TG_CONFIG_ITEMS`    | —                 | Newline-separated `KEY=VALUE` overrides layered after `--config-file`       |
+| `TG_APPVIEW`         | `appview`         | Appview host URL                                                            |
+| `TG_WEB_URL`         | `web-url`         | Base URL for generated web links                                            |
+| `TG_ACCOUNT`         | `account`         | Account handle or DID                                                       |
+| `TG_ACT_AS`          | `act-as`          | Organization handle or DID to act on behalf of                              |
+| `TG_READ_AUTH`       | `read-auth`       | Bobbin read auth mode (`viewer`, `proxied`, `signed`, or `none`)            |
+| `TG_ANONYMOUS`       | `anonymous`       | Read publicly without viewer auth (shorthand for `read-auth = "none"`)      |
+| `TG_VIA`             | `via`             | Repository read source (`bobbin` or `knot`)                                 |
+| `TG_JETSTREAM`       | `jetstream`       | Jetstream WebSocket URL (empty string disables Jetstream in `pr watch`)     |
+| `TG_FOSTER_KNOT`     | `foster-knot`     | Foster knot origin for legacy social history reads                          |
+| `TG_KNOT`            | `knot`            | Knot host for repo creation                                                 |
+| `TG_SSH_PORT`        | `ssh-port`        | SSH port for an explicitly selected Knot                                    |
+| `TG_PROTOCOL`        | `protocol`        | Clone URL protocol (`ssh` or `https`)                                       |
+| `TG_REQUEST_TIMEOUT` | `request-timeout` | Timeout for network requests and handle resolution                          |
 
 ## Flags
 
-| Flag                | Purpose                                                                   |
-| ------------------- | ------------------------------------------------------------------------- |
-| `--config`          | Path to config file                                                       |
-| `--appview`         | Appview host URL (overrides config file and `TG_APPVIEW`)                 |
-| `--web-url`         | Base URL for generated web links (overrides config file and `TG_WEB_URL`) |
-| `--account`         | Account handle or DID for this command                                    |
-| `--act-as`          | Organization handle or DID to act on behalf of for this command           |
-| `--read-auth`       | Bobbin read auth mode: `viewer`, `proxied`, `signed`, or `none`           |
-| `--anonymous`       | Read Bobbin publicly without viewer authentication (`--read-auth none`)   |
-| `--via`             | Repository read source: `bobbin` (default) or `knot`                      |
-| `--jetstream`       | Jetstream WebSocket URL (empty to force polling in `pr watch`)            |
-| `--foster-knot`     | Foster knot origin for legacy social history reads                        |
-| `--request-timeout` | Timeout for network requests and identity resolution (e.g. `60s`)         |
+| Flag                | Purpose                                                                        |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `--config`          | Path to primary config file                                                    |
+| `--config-file`     | Additional TOML config file layered after primary config (repeatable)          |
+| `--config-set`      | Per-command `KEY=VALUE` config override (repeatable)                           |
+| `--appview`         | Appview host URL (overrides config files, env vars, and `--config-set`)        |
+| `--web-url`         | Base URL for generated web links (overrides config files, env, `--config-set`) |
+| `--account`         | Account handle or DID for this command                                         |
+| `--act-as`          | Organization handle or DID to act on behalf of for this command                |
+| `--read-auth`       | Bobbin read auth mode: `viewer`, `proxied`, `signed`, or `none`                |
+| `--anonymous`       | Read Bobbin publicly without viewer authentication (`--read-auth none`)        |
+| `--via`             | Repository read source: `bobbin` (default) or `knot`                           |
+| `--jetstream`       | Jetstream WebSocket URL (empty to force polling in `pr watch`)                 |
+| `--foster-knot`     | Foster knot origin for legacy social history reads                             |
+| `--request-timeout` | Timeout for network requests and identity resolution (e.g. `60s`)              |
 
 ## Repository creation host
 

@@ -27,7 +27,9 @@ Point your MCP client at the checkout:
 | ------------------------ | -------------------------------------------------------------------------------------------- |
 | `TGMCP_EXECUTABLE`       | Override the `tg` executable                                                                 |
 | `TGMCP_ACCOUNT`          | Override tg's active account                                                                 |
-| `TGMCP_CONFIG`           | Override tg's config path                                                                    |
+| `TGMCP_CONFIG`           | Override tg's primary config path                                                            |
+| `TGMCP_CONFIG_FILES`     | Path-list (`:` on Unix, `;` on Windows) of additional TOML config files (`--config-file`)    |
+| `TGMCP_CONFIG_ITEMS`     | Newline-separated `KEY=VALUE` config overrides (`--config-set`)                              |
 | `TGMCP_TIMEOUT_SECONDS`  | Command timeout, defaults to 30 seconds                                                      |
 | `TGMCP_MAX_OUTPUT_BYTES` | Maximum stdout per command, defaults to 128 MiB. Stderr diagnostics are truncated at 64 KiB. |
 

@@ -21,6 +21,8 @@ class TGConfig:
     executable: str = "tg"
     account: str | None = None
     config_path: str | None = None
+    config_files: tuple[str, ...] = ()
+    config_overrides: tuple[str, ...] = ()
     timeout_seconds: float = 30.0
     max_output_bytes: int = 128 << 20
 
@@ -29,15 +31,29 @@ class TGConfig:
             raise ValueError("TGMCP_MAX_OUTPUT_BYTES must be positive")
         if not self.executable:
             raise ValueError("TGMCP_EXECUTABLE must not be empty")
+        if any(not path for path in self.config_files):
+            raise ValueError("TGMCP_CONFIG_FILES entries must not be empty")
+        if any(not item.strip() for item in self.config_overrides):
+            raise ValueError("TGMCP_CONFIG_ITEMS entries must not be empty")
         if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
             raise ValueError("TGMCP_TIMEOUT_SECONDS must be finite and positive")
 
     @classmethod
     def from_env(cls) -> TGConfig:
+        raw_files = os.environ.get("TGMCP_CONFIG_FILES", "")
+        config_files = tuple(path for path in raw_files.split(os.pathsep) if path)
+        raw_items = os.environ.get("TGMCP_CONFIG_ITEMS", "")
+        config_overrides = tuple(
+            line.removesuffix("\r")
+            for line in raw_items.split("\n")
+            if line.removesuffix("\r").strip()
+        )
         return cls(
             executable=os.environ.get("TGMCP_EXECUTABLE", "tg"),
             account=os.environ.get("TGMCP_ACCOUNT") or None,
             config_path=os.environ.get("TGMCP_CONFIG") or None,
+            config_files=config_files,
+            config_overrides=config_overrides,
             timeout_seconds=float(os.environ.get("TGMCP_TIMEOUT_SECONDS", "30")),
             max_output_bytes=int(
                 os.environ.get("TGMCP_MAX_OUTPUT_BYTES", str(128 << 20))
@@ -90,6 +106,10 @@ class TGRunner:
             command.extend(["--account", self.config.account])
         if self.config.config_path is not None:
             command.extend(["--config", self.config.config_path])
+        for config_file in self.config.config_files:
+            command.extend(["--config-file", config_file])
+        for override in self.config.config_overrides:
+            command.extend(["--config-set", override])
         command.extend(arguments)
 
         try:

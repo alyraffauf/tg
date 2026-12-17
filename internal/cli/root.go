@@ -181,6 +181,8 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	}
 	flags := root.PersistentFlags()
 	config, _ := flags.GetString("config")
+	configFiles, _ := flags.GetStringArray("config-file")
+	configOverrides, _ := flags.GetStringArray("config-set")
 	appview, _ := flags.GetString("appview")
 	webURL, _ := flags.GetString("web-url")
 	account, _ := flags.GetString("account")
@@ -195,8 +197,11 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	markdownOutput, _ := flags.GetBool("markdown")
 	prettyOutput, _ := command.Flags().GetBool("pretty")
 	return flagSettings{
-		ConfigPath: config, ConfigSet: flags.Changed("config"),
-		Appview: appview, AppviewSet: flags.Changed("appview"),
+		ConfigPath:      config,
+		ConfigSet:       flags.Changed("config"),
+		ConfigFiles:     configFiles,
+		ConfigOverrides: configOverrides,
+		Appview:         appview, AppviewSet: flags.Changed("appview"),
 		WebURL: webURL, WebURLSet: flags.Changed("web-url"),
 		Account: account, AccountSet: flags.Changed("account"),
 		ActAs: actAs, ActAsSet: flags.Changed("act-as"),
@@ -212,6 +217,8 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 
 func configureRoot(rootCmd *cobra.Command) {
 	rootCmd.PersistentFlags().String("config", "", "Config file (default: $XDG_CONFIG_HOME/tg/config.toml)")
+	rootCmd.PersistentFlags().StringArray("config-file", nil, "Read additional config from a TOML file, layered after the primary config (repeatable)")
+	rootCmd.PersistentFlags().StringArray("config-set", nil, "Set a config option for this command as KEY=VALUE (repeatable)")
 	rootCmd.PersistentFlags().Bool("json", false, "Print JSON output")
 	rootCmd.PersistentFlags().Bool("markdown", false, "Print raw Markdown output (for data commands)")
 	rootCmd.PersistentFlags().String("foster-knot", "", "Foster knot origin for legacy social history reads")

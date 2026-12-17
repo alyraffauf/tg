@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,13 +15,31 @@ import (
 )
 
 const (
-	defaultAppview = "https://api.tangled.org"
-	configName     = "config"
-	configType     = "toml"
+	defaultAppview   = "https://api.tangled.org"
+	configName       = "config"
+	configType       = "toml"
+	configFilesEnv   = "TG_CONFIG_FILES"
+	configItemsEnv   = "TG_CONFIG_ITEMS"
+	configFileFlag   = "--config-file"
+	configOverrideFl = "--config-set"
 )
 
-// config resolves values with the following precedence (highest to lowest):
-// command-line flags, environment variables prefixed TG_, config file, defaults.
+// configTable holds arbitrary decoded TOML configuration tables.
+//
+//nolint:forbidigo // TOML configuration tables store arbitrary dynamic values across layers
+type configTable map[string]any
+
+// configValue is an arbitrary decoded TOML configuration value.
+//
+//nolint:forbidigo // TOML configuration entries store arbitrary dynamic values across layers
+type configValue any
+
+// settings holds resolved CLI configuration values in increasing precedence:
+// defaults, primary config file (--config / TG_CONFIG / XDG config.toml),
+// checkout Git config (tangled.user for account pinning), TG_* environment
+// variables, layered config files (TG_CONFIG_FILES then --config-file),
+// per-command key=value overrides (TG_CONFIG_ITEMS then --config-set), and
+// dedicated command-line flags.
 type settings struct {
 	FosterKnot      string
 	Via             string
@@ -36,6 +55,7 @@ type settings struct {
 	SSHPort         string
 	Protocol        string
 	RequestTimeout  time.Duration
+	Values          configTable
 }
 
 type flagSettings struct {
@@ -46,6 +66,8 @@ type flagSettings struct {
 	Jetstream         string
 	JetstreamSet      bool
 	ConfigPath        string
+	ConfigFiles       []string
+	ConfigOverrides   []string
 	Appview           string
 	WebURL            string
 	Account           string
@@ -64,87 +86,282 @@ type flagSettings struct {
 	AccountSet        bool
 }
 
+var envKeyMappings = []struct {
+	env string
+	key string
+}{
+	{env: "TG_APPVIEW", key: "appview"},
+	{env: "TG_WEB_URL", key: "web-url"},
+	{env: "TG_FOSTER_KNOT", key: "foster-knot"},
+	{env: "TG_VIA", key: "via"},
+	{env: "TG_ACT_AS", key: "act-as"},
+	{env: "TG_READ_AUTH", key: "read-auth"},
+	{env: "TG_ANONYMOUS", key: "anonymous"},
+	{env: "TG_KNOT", key: "knot"},
+	{env: "TG_SSH_PORT", key: "ssh-port"},
+	{env: "TG_PROTOCOL", key: "protocol"},
+	{env: "TG_REQUEST_TIMEOUT", key: "request-timeout"},
+}
+
 func loadConfig(flags flagSettings) (settings, error) {
-	config := viper.NewWithOptions(viper.KeyDelimiter("."))
+	merged := defaultConfigTable()
+
+	if err := applyPrimaryConfigLayer(merged, flags); err != nil {
+		return settings{}, err
+	}
+	accountExplicit := applyEnvLayer(merged)
+	if setAccount, err := applyAdditionalConfigFiles(merged, splitConfigFileList(os.Getenv(configFilesEnv)), configFilesEnv); err != nil {
+		return settings{}, err
+	} else if setAccount {
+		accountExplicit = true
+	}
+	if setAccount, err := applyAdditionalConfigFiles(merged, flags.ConfigFiles, configFileFlag); err != nil {
+		return settings{}, err
+	} else if setAccount {
+		accountExplicit = true
+	}
+	if setAccount, err := applyConfigOverrides(merged, splitConfigOverrideLines(os.Getenv(configItemsEnv)), configItemsEnv); err != nil {
+		return settings{}, err
+	} else if setAccount {
+		accountExplicit = true
+	}
+	if setAccount, err := applyConfigOverrides(merged, flags.ConfigOverrides, configOverrideFl); err != nil {
+		return settings{}, err
+	} else if setAccount {
+		accountExplicit = true
+	}
+	if applyFlagLayer(merged, flags) {
+		accountExplicit = true
+	}
+
+	return resolveSettings(merged, accountExplicit)
+}
+
+func defaultConfigTable() configTable {
+	return configTable{
+		"appview":         defaultAppview,
+		"web-url":         app.DefaultWebURL,
+		"foster-knot":     "",
+		"via":             "bobbin",
+		"jetstream":       app.DefaultJetstream,
+		"account":         "",
+		"act-as":          "",
+		"read-auth":       "viewer",
+		"anonymous":       false,
+		"knot":            "",
+		"ssh-port":        "22",
+		"protocol":        "ssh",
+		"request-timeout": app.DefaultRequestTimeout.String(),
+	}
+}
+
+var knownConfigKeys = map[string]struct{}{
+	"appview":         {},
+	"web-url":         {},
+	"foster-knot":     {},
+	"via":             {},
+	"jetstream":       {},
+	"account":         {},
+	"act-as":          {},
+	"read-auth":       {},
+	"anonymous":       {},
+	"knot":            {},
+	"ssh-port":        {},
+	"protocol":        {},
+	"request-timeout": {},
+}
+
+func applyPrimaryConfigLayer(merged configTable, flags flagSettings) error {
 	configPath := flags.ConfigPath
-	explicitConfig := flags.ConfigSet
-	if !explicitConfig && configPath == "" {
+	explicitConfig := flags.ConfigSet || configPath != ""
+	if !explicitConfig {
 		configPath = os.Getenv("TG_CONFIG")
 		explicitConfig = configPath != ""
 	}
-	config.SetConfigName(configName)
-	config.SetConfigType(configType)
-
-	if configPath != "" {
-		config.SetConfigFile(configPath)
-	} else {
-		for _, dir := range configSearchDirs() {
-			config.AddConfigPath(dir)
+	if explicitConfig {
+		if configPath == "" {
+			return fmt.Errorf("read config %q: path must not be empty", configPath)
+		}
+		table, err := readConfigFile(configPath)
+		if err != nil {
+			return fmt.Errorf("read config %q: %w", configPath, err)
+		}
+		mergeConfigTable(merged, normalizeKnownTopLevelKeys(table))
+		return nil
+	}
+	for _, dir := range configSearchDirs() {
+		for _, filename := range []string{configName + "." + configType, configName} {
+			candidate := filepath.Join(dir, filename)
+			table, err := readConfigFile(candidate)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("read config %q: %w", candidate, err)
+			}
+			mergeConfigTable(merged, normalizeKnownTopLevelKeys(table))
+			return nil
 		}
 	}
+	return nil
+}
 
-	config.SetEnvPrefix("TG")
-	config.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
-	config.AutomaticEnv()
-	config.SetDefault("appview", defaultAppview)
-	config.SetDefault("web-url", app.DefaultWebURL)
-	config.SetDefault("foster-knot", "")
-	config.SetDefault("via", "bobbin")
-	config.SetDefault("jetstream", app.DefaultJetstream)
-	config.SetDefault("account", "")
-	config.SetDefault("act-as", "")
-	config.SetDefault("read-auth", "viewer")
-	config.SetDefault("anonymous", false)
-	config.SetDefault("knot", "")
-	config.SetDefault("ssh-port", "22")
-	config.SetDefault("protocol", "ssh")
-	config.SetDefault("request-timeout", app.DefaultRequestTimeout.String())
-
-	if err := config.ReadInConfig(); err != nil {
-		if _, notFound := errors.AsType[viper.ConfigFileNotFoundError](err); !notFound {
-			return settings{}, fmt.Errorf("read config: %w", err)
-		}
-		if explicitConfig {
-			return settings{}, fmt.Errorf("read config %q: %w", configPath, err)
+func applyEnvLayer(merged configTable) bool {
+	for _, mapping := range envKeyMappings {
+		if value := os.Getenv(mapping.env); value != "" {
+			merged[mapping.key] = value
 		}
 	}
-	requestTimeout, err := resolveRequestTimeout(config, flags)
+	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
+		merged["jetstream"] = value
+	}
+	if value, present := os.LookupEnv("TG_ACCOUNT"); present && strings.TrimSpace(value) != "" {
+		merged["account"] = value
+		return true
+	}
+	return false
+}
+
+func applyAdditionalConfigFiles(merged configTable, paths []string, source string) (bool, error) {
+	var accountExplicit bool
+	for _, path := range paths {
+		if path == "" {
+			return false, fmt.Errorf("read config file %q (%s): path must not be empty", path, source)
+		}
+		table, err := readConfigFile(path)
+		if err != nil {
+			return false, fmt.Errorf("read config file %q (%s): %w", path, source, err)
+		}
+		normalized := normalizeKnownTopLevelKeys(table)
+		if _, hasAccount := normalized["account"]; hasAccount {
+			accountExplicit = true
+		}
+		mergeConfigTable(merged, normalized)
+	}
+	return accountExplicit, nil
+}
+
+func applyConfigOverrides(merged configTable, items []string, source string) (bool, error) {
+	var accountExplicit bool
+	for _, item := range items {
+		path, value, err := parseConfigOverride(item)
+		if err != nil {
+			return false, fmt.Errorf("invalid config override %q (%s): %w", item, source, err)
+		}
+		if len(path) > 0 {
+			lower := strings.ToLower(path[0])
+			if _, known := knownConfigKeys[lower]; known {
+				path[0] = lower
+			}
+			if path[0] == "account" {
+				accountExplicit = true
+			}
+		}
+		setConfigPath(merged, path, value)
+	}
+	return accountExplicit, nil
+}
+
+func normalizeKnownTopLevelKeys(table configTable) configTable {
+	normalized := make(configTable, len(table))
+	for key, value := range table {
+		lower := strings.ToLower(key)
+		if _, known := knownConfigKeys[lower]; known {
+			if key == lower {
+				normalized[lower] = value
+			} else if _, exists := normalized[lower]; !exists {
+				normalized[lower] = value
+			}
+			continue
+		}
+		normalized[key] = value
+	}
+	return normalized
+}
+
+func applyFlagLayer(merged configTable, flags flagSettings) bool {
+	if flags.FosterKnotSet {
+		merged["foster-knot"] = flags.FosterKnot
+	}
+	if flags.ViaSet {
+		merged["via"] = flags.Via
+	}
+	if flags.JetstreamSet {
+		merged["jetstream"] = flags.Jetstream
+	}
+	if flags.AppviewSet {
+		merged["appview"] = flags.Appview
+	}
+	if flags.WebURLSet {
+		merged["web-url"] = flags.WebURL
+	}
+	if flags.AccountSet {
+		merged["account"] = flags.Account
+	}
+	if flags.ActAsSet {
+		merged["act-as"] = flags.ActAs
+	}
+	if flags.ReadAuthSet {
+		merged["read-auth"] = flags.ReadAuth
+	}
+	if flags.AnonymousSet {
+		merged["anonymous"] = flags.Anonymous
+	}
+	if flags.RequestTimeoutSet {
+		merged["request-timeout"] = flags.RequestTimeout
+	}
+	return flags.AccountSet
+}
+
+func resolveSettings(merged configTable, accountExplicit bool) (settings, error) {
+	requestTimeout, err := resolveRequestTimeout(merged["request-timeout"])
 	if err != nil {
 		return settings{}, err
 	}
+	v := viper.NewWithOptions(viper.KeyDelimiter("\x00"))
+	for key := range knownConfigKeys {
+		if key == "request-timeout" {
+			continue
+		}
+		value := merged[key]
+		if isCompositeConfigValue(value) {
+			return settings{}, fmt.Errorf("invalid %s: expected a scalar value", key)
+		}
+		v.Set(key, value)
+	}
 	resolved := settings{
-		Appview:        config.GetString("appview"),
-		WebURL:         config.GetString("web-url"),
-		FosterKnot:     config.GetString("foster-knot"),
-		Via:            config.GetString("via"),
-		Jetstream:      config.GetString("jetstream"),
-		Account:        config.GetString("account"),
-		ActAs:          config.GetString("act-as"),
-		ReadAuth:       config.GetString("read-auth"),
-		Anonymous:      config.GetBool("anonymous"),
-		Knot:           config.GetString("knot"),
-		SSHPort:        config.GetString("ssh-port"),
-		Protocol:       config.GetString("protocol"),
-		RequestTimeout: requestTimeout,
+		Appview:         v.GetString("appview"),
+		WebURL:          v.GetString("web-url"),
+		FosterKnot:      v.GetString("foster-knot"),
+		Via:             v.GetString("via"),
+		Jetstream:       v.GetString("jetstream"),
+		Account:         v.GetString("account"),
+		AccountExplicit: accountExplicit,
+		ActAs:           v.GetString("act-as"),
+		ReadAuth:        v.GetString("read-auth"),
+		Anonymous:       v.GetBool("anonymous"),
+		Knot:            v.GetString("knot"),
+		SSHPort:         v.GetString("ssh-port"),
+		Protocol:        v.GetString("protocol"),
+		RequestTimeout:  requestTimeout,
+		Values:          merged,
 	}
-	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
-		resolved.Jetstream = value
+	if resolved.Anonymous {
+		resolved.ReadAuth = "none"
 	}
-	if value, present := os.LookupEnv("TG_ACCOUNT"); present && strings.TrimSpace(value) != "" {
-		resolved.Account = value
-		resolved.AccountExplicit = true
-	}
-	return applyFlagSettings(resolved, flags), nil
+	return resolved, nil
 }
 
-func resolveRequestTimeout(config *viper.Viper, flags flagSettings) (time.Duration, error) {
-	if flags.RequestTimeoutSet {
-		if flags.RequestTimeout <= 0 {
-			return 0, fmt.Errorf("invalid request-timeout %q: must be greater than zero", flags.RequestTimeout)
-		}
-		return flags.RequestTimeout, nil
+func isCompositeConfigValue(value configValue) bool {
+	if _, ok := asConfigTable(value); ok {
+		return true
 	}
-	raw := config.Get("request-timeout")
+	//nolint:forbidigo // TOML decoder represents arrays as []any
+	_, isSlice := value.([]any)
+	return isSlice
+}
+
+func resolveRequestTimeout(raw configValue) (time.Duration, error) {
 	switch value := raw.(type) {
 	case time.Duration:
 		if value <= 0 {
@@ -169,39 +386,191 @@ func resolveRequestTimeout(config *viper.Viper, flags flagSettings) (time.Durati
 	}
 }
 
-func applyFlagSettings(resolved settings, flags flagSettings) settings {
-	if flags.FosterKnotSet {
-		resolved.FosterKnot = flags.FosterKnot
+func splitConfigFileList(raw string) []string {
+	if raw == "" {
+		return nil
 	}
-	if flags.ViaSet {
-		resolved.Via = flags.Via
+	var paths []string
+	for _, path := range filepath.SplitList(raw) {
+		if path != "" {
+			paths = append(paths, path)
+		}
 	}
-	if flags.JetstreamSet {
-		resolved.Jetstream = flags.Jetstream
+	return paths
+}
+
+func splitConfigOverrideLines(raw string) []string {
+	if raw == "" {
+		return nil
 	}
-	if flags.AppviewSet {
-		resolved.Appview = flags.Appview
+	var items []string
+	for line := range strings.SplitSeq(raw, "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		items = append(items, line)
 	}
-	if flags.WebURLSet {
-		resolved.WebURL = flags.WebURL
+	return items
+}
+
+func parseConfigOverride(item string) ([]string, configValue, error) {
+	for index := range len(item) {
+		if item[index] != '=' {
+			continue
+		}
+		path, ok := parseConfigKeyPath(strings.TrimSpace(item[:index]))
+		if !ok {
+			continue
+		}
+		return path, parseConfigOverrideValue(item[index+1:]), nil
 	}
-	if flags.AccountSet {
-		resolved.Account = flags.Account
-		resolved.AccountExplicit = true
+	return nil, nil, errors.New("expected KEY=VALUE")
+}
+
+func parseConfigKeyPath(name string) ([]string, bool) {
+	if name == "" || strings.ContainsAny(name, "\r\n") {
+		return nil, false
 	}
-	if flags.ActAsSet {
-		resolved.ActAs = flags.ActAs
+	first, ok := extractSentinelPath(name, 0)
+	if !ok {
+		return nil, false
 	}
-	if flags.ReadAuthSet {
-		resolved.ReadAuth = flags.ReadAuth
+	second, ok := extractSentinelPath(name, 1)
+	if !ok || !slices.Equal(first, second) {
+		return nil, false
 	}
-	if flags.AnonymousSet {
-		resolved.Anonymous = flags.Anonymous
+	return first, true
+}
+
+func extractSentinelPath(name string, sentinel int64) ([]string, bool) {
+	table, err := decodeTOML([]byte(fmt.Sprintf("%s = %d\n", name, sentinel)))
+	if err != nil {
+		return nil, false
 	}
-	if resolved.Anonymous {
-		resolved.ReadAuth = "none"
+	var path []string
+	current := table
+	for {
+		if len(current) != 1 {
+			return nil, false
+		}
+		var key string
+		var next configValue
+		for k, v := range current {
+			key, next = k, v
+		}
+		path = append(path, key)
+		if nested, ok := asConfigTable(next); ok {
+			current = nested
+			continue
+		}
+		value, ok := next.(int64)
+		return path, ok && value == sentinel
 	}
-	return resolved
+}
+
+func parseConfigOverrideValue(raw string) configValue {
+	if raw == "" {
+		return ""
+	}
+	trimmed := strings.TrimSpace(raw)
+	if strings.ContainsAny(trimmed, "\r\n") &&
+		!strings.HasPrefix(trimmed, `"""`) &&
+		!strings.HasPrefix(trimmed, `'''`) &&
+		!strings.HasPrefix(trimmed, "[") {
+		return raw
+	}
+	table, err := decodeTOML([]byte("value = " + raw + "\n"))
+	if err == nil && len(table) == 1 {
+		if value, ok := table["value"]; ok {
+			return value
+		}
+	}
+	return raw
+}
+
+func readConfigFile(path string) (configTable, error) {
+	//nolint:gosec // config file path is explicitly selected by the user or XDG config search
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return decodeTOML(data)
+}
+
+func decodeTOML(data []byte) (configTable, error) {
+	decoder, err := viper.NewCodecRegistry().Decoder(configType)
+	if err != nil {
+		return nil, err
+	}
+	//nolint:forbidigo // viper.Decoder.Decode requires map[string]any
+	raw := map[string]any{}
+	if err := decoder.Decode(data, raw); err != nil {
+		return nil, err
+	}
+	return configTable(raw), nil
+}
+
+func asConfigTable(value configValue) (configTable, bool) {
+	switch typed := value.(type) {
+	case configTable:
+		return typed, true
+	//nolint:forbidigo // TOML decoder produces map[string]any for nested tables
+	case map[string]any:
+		return configTable(typed), true
+	default:
+		return nil, false
+	}
+}
+
+func mergeConfigTable(dst, src configTable) {
+	for key, value := range src {
+		if incoming, ok := asConfigTable(value); ok {
+			if existing, ok := asConfigTable(dst[key]); ok {
+				mergeConfigTable(existing, incoming)
+				continue
+			}
+			cloned := make(configTable, len(incoming))
+			mergeConfigTable(cloned, incoming)
+			dst[key] = cloned
+			continue
+		}
+		dst[key] = cloneConfigValue(value)
+	}
+}
+
+func setConfigPath(table configTable, path []string, value configValue) {
+	if len(path) == 0 {
+		return
+	}
+	current := table
+	for _, segment := range path[:len(path)-1] {
+		next, ok := asConfigTable(current[segment])
+		if !ok {
+			next = make(configTable)
+			current[segment] = next
+		}
+		current = next
+	}
+	current[path[len(path)-1]] = cloneConfigValue(value)
+}
+
+func cloneConfigValue(value configValue) configValue {
+	if nested, ok := asConfigTable(value); ok {
+		cloned := make(configTable, len(nested))
+		mergeConfigTable(cloned, nested)
+		return cloned
+	}
+	//nolint:forbidigo // TOML decoder produces []any for arrays
+	if items, ok := value.([]any); ok {
+		//nolint:forbidigo // preserve decoded TOML array representation
+		cloned := make([]any, len(items))
+		for i, item := range items {
+			cloned[i] = cloneConfigValue(item)
+		}
+		return cloned
+	}
+	return value
 }
 
 func configSearchDirs() []string {
