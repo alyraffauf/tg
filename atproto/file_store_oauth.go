@@ -25,12 +25,19 @@ func (s *insecureFileStore) GetSession(_ context.Context, did syntax.DID, _ stri
 func (s *insecureFileStore) SaveSession(_ context.Context, session oauth.ClientSessionData) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.protectedAccount != nil && session.AccountDID.String() != s.protectedAccount.DID {
+		return errInsecureNoSwitchConflict(*s.protectedAccount)
+	}
 	record, err := s.loadLocked()
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) && !errors.Is(err, errCredentialsCorrupt) {
 		return err
 	}
-	if record == nil || record.account().DID != session.AccountDID.String() || record.OAuth == nil {
+	if record == nil || record.account().DID != session.AccountDID.String() {
 		record = &credentialRecord{}
+	} else if record.OAuth == nil {
+		// Replacing a password session for the same file-backed account:
+		// preserve its active marker while switching to OAuth.
+		record = &credentialRecord{Active: record.Active}
 	}
 	record.Session = nil
 	record.OAuth = &session
@@ -80,9 +87,21 @@ func (s *insecureFileStore) DeleteAuthRequestInfo(_ context.Context, state strin
 	return nil
 }
 
-func (s *insecureFileStore) finishOAuthLogin(handle, callbackURL, clientID string) error {
+func (s *insecureFileStore) protectAccountForLogin(account *Account) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if account == nil {
+		s.protectedAccount = nil
+		return
+	}
+	copied := *account
+	s.protectedAccount = &copied
+}
+
+func (s *insecureFileStore) finishOAuthLogin(handle, callbackURL, clientID string, makeActive bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.protectedAccount = nil
 	record, err := s.loadLocked()
 	if err != nil {
 		return err
@@ -90,7 +109,9 @@ func (s *insecureFileStore) finishOAuthLogin(handle, callbackURL, clientID strin
 	record.Handle = handle
 	record.CallbackURL = callbackURL
 	record.ClientID = clientID
-	record.Active = true
+	if makeActive {
+		record.Active = true
+	}
 	return s.saveLocked(*record)
 }
 
@@ -98,4 +119,5 @@ func (s *insecureFileStore) cancelLogin() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending = nil
+	s.protectedAccount = nil
 }

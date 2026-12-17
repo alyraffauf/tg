@@ -23,54 +23,68 @@ import (
 
 const oauthCallbackReadHeaderTimeout = 10 * time.Second
 
+var launchBrowser = openBrowser
+
+type authLoginFlags struct {
+	passwordStdin        bool
+	useInsecureFileStore bool
+	noSwitch             bool
+	noBrowser            bool
+	authFactorToken      string
+}
+
 func newAuthLoginCommand(service *app.Service) *cobra.Command {
-	var passwordStdin bool
-	var useInsecureFileStore bool
-	var authFactorToken string
+	var flags authLoginFlags
 
 	command := &cobra.Command{
 		Use:               "login <handle> [app-password]",
 		Short:             "Log in with OAuth or an app password",
-		Long:              `Log in with OAuth, or pass an app password. The login URL is printed in case the browser does not open. If the browser cannot be opened, or when logging in over SSH, paste the callback URL after authorizing. Use --insecure to store credentials in plaintext when no OS keyring is available.`,
+		Long:              `Log in with OAuth, or pass an app password. By default, logging in opens a browser for OAuth and makes the account the default. Use --no-browser to print the login URL without opening a browser, and --no-switch to add the account without changing the default account. If the browser cannot be opened, or when logging in over SSH, paste the callback URL after authorizing. Use --insecure to store credentials in plaintext when no OS keyring is available.`,
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			identifier := strings.TrimPrefix(args[0], "@")
-			password, usePassword, err := loginPassword(args, passwordStdin, cmd.InOrStdin())
+			password, usePassword, err := loginPassword(args, flags.passwordStdin, cmd.InOrStdin())
 			if err != nil {
 				return err
 			}
 			if usePassword {
-				return runAuthLoginPassword(cmd, service, identifier, password, authFactorToken, passwordStdin, useInsecureFileStore)
+				return runAuthLoginPassword(cmd, service, identifier, password, flags)
 			}
-			if strings.TrimSpace(authFactorToken) != "" {
+			if strings.TrimSpace(flags.authFactorToken) != "" {
 				return errors.New("--auth-factor-token is only used with password login")
 			}
-			return runAuthLoginOAuth(cmd, service, identifier, useInsecureFileStore)
+			return runAuthLoginOAuth(cmd, service, identifier, flags)
 		},
 	}
-	command.Flags().BoolVar(&passwordStdin, "password-stdin", false, "Read the app password from standard input")
-	command.Flags().StringVar(&authFactorToken, "auth-factor-token", "", "Two-factor authentication code for password login")
-	command.Flags().BoolVar(&useInsecureFileStore, "insecure", false, "Store credentials in ~/.local/share/tg/credentials.json instead of the system keyring.")
+	command.Flags().BoolVar(&flags.passwordStdin, "password-stdin", false, "Read the app password from standard input")
+	command.Flags().StringVar(&flags.authFactorToken, "auth-factor-token", "", "Two-factor authentication code for password login")
+	command.Flags().BoolVar(&flags.useInsecureFileStore, "insecure", false, "Store credentials in ~/.local/share/tg/credentials.json instead of the system keyring.")
+	command.Flags().BoolVar(&flags.noSwitch, "no-switch", false, "Add the account without making it the default")
+	command.Flags().BoolVar(&flags.noBrowser, "no-browser", false, "Print the login URL instead of opening a browser")
 	return command
 }
 
-func runAuthLoginPassword(cmd *cobra.Command, service *app.Service, identifier, password, authFactorToken string, passwordStdin, useInsecureFileStore bool) error {
-	err := service.LoginWithPasswordWithFactor(cmd.Context(), identifier, password, authFactorToken, useInsecureFileStore)
-	if errors.Is(err, app.ErrAuthFactorTokenRequired) && strings.TrimSpace(authFactorToken) == "" {
-		if passwordStdin {
+func runAuthLoginPassword(cmd *cobra.Command, service *app.Service, identifier, password string, flags authLoginFlags) error {
+	opts := app.LoginOptions{
+		UseInsecureFileStore: flags.useInsecureFileStore,
+		NoSwitch:             flags.noSwitch,
+	}
+	did, err := service.LoginWithPasswordWithFactor(cmd.Context(), identifier, password, flags.authFactorToken, opts)
+	if errors.Is(err, app.ErrAuthFactorTokenRequired) && strings.TrimSpace(flags.authFactorToken) == "" {
+		if flags.passwordStdin {
 			return errors.New("two-factor authentication code required; re-run with --auth-factor-token <code>")
 		}
 		code, promptErr := promptAuthFactorToken(cmd.InOrStdin(), cmd.ErrOrStderr())
 		if promptErr != nil {
 			return fmt.Errorf("two-factor authentication code required: %w", promptErr)
 		}
-		err = service.LoginWithPasswordWithFactor(cmd.Context(), identifier, password, code, useInsecureFileStore)
+		did, err = service.LoginWithPasswordWithFactor(cmd.Context(), identifier, password, code, opts)
 	}
 	if err != nil {
 		return err
 	}
-	return confirmAndRenderLogin(cmd.Context(), cmd, service)
+	return confirmAndRenderLogin(cmd.Context(), cmd, service, did, flags.useInsecureFileStore)
 }
 
 func promptAuthFactorToken(reader io.Reader, writer io.Writer) (string, error) {
@@ -86,11 +100,12 @@ func promptAuthFactorToken(reader io.Reader, writer io.Writer) (string, error) {
 	return code, nil
 }
 
-func runAuthLoginOAuth(cmd *cobra.Command, service *app.Service, identifier string, useInsecureFileStore bool) error {
+func runAuthLoginOAuth(cmd *cobra.Command, service *app.Service, identifier string, flags authLoginFlags) error {
 	var finishOnce sync.Once
+	var finishDID string
 	var finishErr error
 	finishLogin := func(ctx context.Context, query url.Values) error {
-		finishOnce.Do(func() { finishErr = service.FinishLogin(ctx, query) })
+		finishOnce.Do(func() { finishDID, finishErr = service.FinishLogin(ctx, query) })
 		return finishErr
 	}
 
@@ -101,7 +116,11 @@ func runAuthLoginOAuth(cmd *cobra.Command, service *app.Service, identifier stri
 	}
 	defer func() { _ = server.Shutdown(context.Background()) }()
 
-	loginURL, err := service.StartLogin(ctx, identifier, useInsecureFileStore)
+	opts := app.LoginOptions{
+		UseInsecureFileStore: flags.useInsecureFileStore,
+		NoSwitch:             flags.noSwitch,
+	}
+	loginURL, err := service.StartLogin(ctx, identifier, opts)
 	if err != nil {
 		service.CancelLogin()
 		return err
@@ -110,15 +129,15 @@ func runAuthLoginOAuth(cmd *cobra.Command, service *app.Service, identifier stri
 
 	transient := newTransientOutput(loginProgressWriter(cmd))
 	promptOut := transient.Tee(cmd.ErrOrStderr())
-	writeLoginURL(transient, loginURL)
+	writeLoginURL(transient, loginURL, flags.noBrowser)
 
-	if err = waitForOAuthLogin(ctx, cmd, server.Addr, loginURL, transient, promptOut, resultChannel, finishLogin); err != nil {
+	if err = waitForOAuthLogin(ctx, cmd, server.Addr, loginURL, flags.noBrowser, transient, promptOut, resultChannel, finishLogin); err != nil {
 		return err
 	}
 	// The login URL is single-use and the prompts are answered, so
 	// leave only the result on screen.
 	transient.Erase()
-	return confirmAndRenderLogin(ctx, cmd, service)
+	return confirmAndRenderLogin(ctx, cmd, service, finishDID, flags.useInsecureFileStore)
 }
 
 func loginProgressWriter(cmd *cobra.Command) io.Writer {
@@ -135,23 +154,28 @@ func waitForOAuthLogin(
 	ctx context.Context,
 	cmd *cobra.Command,
 	serverAddr, loginURL string,
+	noBrowser bool,
 	transient *transientOutput,
 	promptOut io.Writer,
 	resultChannel chan error,
 	finishLogin func(context.Context, url.Values) error,
 ) error {
-	browserResult := make(chan error, 1)
-	go func(result chan<- error) { result <- openBrowser(ctx, loginURL) }(browserResult)
+	var browserResult chan error
+	if !noBrowser {
+		browserResult = make(chan error, 1)
+		go func(result chan<- error) { result <- launchBrowser(ctx, loginURL) }(browserResult)
+	}
 	manualCallback := make(chan url.Values, 1)
 
 	prompting := false
 	promptForCallback := func() {
 		prompting = true
-		go readManualOAuthCallback(ctx, transient.CountEcho(cmd.InOrStdin()), promptOut, "http://"+serverAddr+oauthCallbackPath, manualCallback, resultChannel)
+		go readManualOAuthCallback(transient.CountEcho(cmd.InOrStdin()), promptOut, "http://"+serverAddr+oauthCallbackPath, manualCallback)
 	}
-	// A browser on the user's own machine cannot reach the callback
-	// server on this host, so offer the paste prompt up front.
-	if isSSHSession() && isTerminalInput(cmd.InOrStdin()) {
+	// Offer the paste prompt up front when --no-browser is set, or over SSH on
+	// a terminal where a browser on the user's own machine cannot reach the
+	// callback server on this host.
+	if noBrowser || (isSSHSession() && isTerminalInput(cmd.InOrStdin())) {
 		_, _ = fmt.Fprintln(promptOut, "If the page fails to load after authorizing, copy the full URL from your browser's address bar and paste it here.")
 		promptForCallback()
 	}
@@ -175,39 +199,34 @@ func waitForOAuthLogin(
 }
 
 func readManualOAuthCallback(
-	ctx context.Context,
 	input io.Reader,
 	promptOut io.Writer,
 	expectedURL string,
 	manualCallback chan<- url.Values,
-	resultChannel chan<- error,
 ) {
 	query, err := promptOAuthCallback(input, promptOut, expectedURL)
-	if errors.Is(err, io.EOF) {
-		return
-	}
 	if err != nil {
-		select {
-		case resultChannel <- err:
-		case <-ctx.Done():
-		}
 		return
 	}
 	manualCallback <- query
 }
 
-func confirmAndRenderLogin(ctx context.Context, cmd *cobra.Command, service *app.Service) error {
-	did, err := service.CurrentDID(ctx)
+func confirmAndRenderLogin(ctx context.Context, cmd *cobra.Command, service *app.Service, did string, useInsecureFileStore bool) error {
+	verifiedDID, err := service.VerifyLogin(ctx, did, useInsecureFileStore)
 	if err != nil {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Login completed but session could not be confirmed.")
 		return err
 	}
-	return renderAuthLoginOutput(cmd, did)
+	return renderAuthLoginOutput(cmd, verifiedDID)
 }
 
-// writeLoginURL announces the browser launch and prints the login URL as a
-// fallback for when no browser opens, such as over SSH.
-func writeLoginURL(out *transientOutput, loginURL string) {
+// writeLoginURL prints the OAuth login URL, announcing the browser launch
+// unless noBrowser is set.
+func writeLoginURL(out *transientOutput, loginURL string, noBrowser bool) {
+	if noBrowser {
+		_, _ = fmt.Fprintf(out, "Visit this URL to complete login:\n%s\n", renderHyperlink(out.theme, loginURL))
+		return
+	}
 	_, _ = fmt.Fprintf(out, "Opening browser to complete login...\nIf it doesn't open, visit this URL:\n%s\n", renderHyperlink(out.theme, loginURL))
 }
 

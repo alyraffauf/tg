@@ -11,32 +11,56 @@ import (
 // two-factor authentication code.
 var ErrAuthFactorTokenRequired = atproto.ErrAuthFactorTokenRequired
 
-// LoginWithPassword authenticates an account with an app password. When
-// useInsecureFileStore is true, the session is stored in plaintext instead of the keyring.
-func (s *Service) LoginWithPassword(ctx context.Context, identifier, password string, useInsecureFileStore bool) error {
-	return s.LoginWithPasswordWithFactor(ctx, identifier, password, "", useInsecureFileStore)
+// LoginOptions configures how a login session is stored and activated.
+type LoginOptions struct {
+	UseInsecureFileStore bool
+	NoSwitch             bool
+}
+
+func (o LoginOptions) atproto() atproto.LoginOptions {
+	return atproto.LoginOptions{
+		UseInsecureFileStore: o.UseInsecureFileStore,
+		NoSwitch:             o.NoSwitch,
+	}
 }
 
 // LoginWithPasswordWithFactor authenticates an account with a password and an
-// optional two-factor authentication code.
-func (s *Service) LoginWithPasswordWithFactor(ctx context.Context, identifier, password, authFactorToken string, useInsecureFileStore bool) error {
+// optional two-factor authentication code, returning the logged-in DID.
+func (s *Service) LoginWithPasswordWithFactor(ctx context.Context, identifier, password, authFactorToken string, opts LoginOptions) (string, error) {
 	s.clearViewerTokenCache()
-	err := s.auth.LoginWithPasswordWithFactor(ctx, identifier, password, authFactorToken, useInsecureFileStore)
+	did, err := s.auth.LoginWithPasswordWithOptions(ctx, identifier, password, authFactorToken, opts.atproto())
 	s.clearViewerTokenCache()
-	return err
+	if err != nil {
+		return "", err
+	}
+	return did.String(), nil
 }
 
 // StartLogin starts an OAuth login flow.
-func (s *Service) StartLogin(ctx context.Context, identifier string, useInsecureFileStore bool) (string, error) {
-	return s.auth.StartLogin(ctx, identifier, useInsecureFileStore)
+func (s *Service) StartLogin(ctx context.Context, identifier string, opts LoginOptions) (string, error) {
+	return s.auth.StartLoginWithOptions(ctx, identifier, opts.atproto())
 }
 
-// FinishLogin completes an OAuth login flow from callback query parameters.
-func (s *Service) FinishLogin(ctx context.Context, query url.Values) error {
+// FinishLogin completes an OAuth login flow from callback query parameters and
+// returns the logged-in DID.
+func (s *Service) FinishLogin(ctx context.Context, query url.Values) (string, error) {
 	s.clearViewerTokenCache()
-	err := s.auth.FinishLogin(ctx, query)
+	did, err := s.auth.FinishLoginWithDID(ctx, query)
 	s.clearViewerTokenCache()
-	return err
+	if err != nil {
+		return "", err
+	}
+	return did.String(), nil
+}
+
+// VerifyLogin confirms that the stored session for did can be loaded from the
+// target store without changing the active account.
+func (s *Service) VerifyLogin(ctx context.Context, did string, useInsecureFileStore bool) (string, error) {
+	verified, err := s.auth.VerifyLogin(ctx, did, useInsecureFileStore)
+	if err != nil {
+		return "", err
+	}
+	return verified.String(), nil
 }
 
 // CancelLogin discards a pending OAuth login flow.

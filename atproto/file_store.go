@@ -28,9 +28,10 @@ const (
 // opt-in via `tg auth login --insecure` and stores exactly one account;
 // re-login overwrites the previous entry.
 type insecureFileStore struct {
-	path    string
-	mu      sync.Mutex
-	pending *oauth.AuthRequestData
+	path             string
+	mu               sync.Mutex
+	pending          *oauth.AuthRequestData
+	protectedAccount *Account
 }
 
 // credentialRecord is the on-disk JSON shape: the account handle alongside the

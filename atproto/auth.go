@@ -60,6 +60,12 @@ var DefaultScopes = []string{
 	"rpc:org.tangled.ci.approvePipeline?aud=*", "rpc:org.tangled.ci.retryPipeline?aud=*", "rpc:org.tangled.ci.declareRepo?aud=*",
 }
 
+// LoginOptions configures how a login session is stored and activated.
+type LoginOptions struct {
+	UseInsecureFileStore bool
+	NoSwitch             bool
+}
+
 type AuthManager struct {
 	app               *oauth.ClientApp
 	store             *KeyringStore
@@ -69,6 +75,7 @@ type AuthManager struct {
 	pinnedSelector    string
 	actAsSelector     string
 	pendingIdentifier string
+	pendingNoSwitch   bool
 }
 
 // sessionSource identifies which credential store backs the active session.
@@ -393,62 +400,165 @@ func (m *AuthManager) LoginWithPassword(ctx context.Context, identifier, passwor
 // LoginWithPasswordWithFactor authenticates with an atproto password and an
 // optional two-factor authentication code (authFactorToken).
 func (m *AuthManager) LoginWithPasswordWithFactor(ctx context.Context, identifier, password, authFactorToken string, useInsecureFileStore bool) error {
-	if useInsecureFileStore && m.insecureStore == nil {
-		return errors.New("insecure credential storage is unavailable")
+	_, err := m.LoginWithPasswordWithOptions(ctx, identifier, password, authFactorToken, LoginOptions{
+		UseInsecureFileStore: useInsecureFileStore,
+	})
+	return err
+}
+
+// LoginWithPasswordWithOptions authenticates with an atproto password and
+// optional two-factor code, storing and optionally activating the session
+// according to opts. It returns the authenticated account DID.
+func (m *AuthManager) LoginWithPasswordWithOptions(ctx context.Context, identifier, password, authFactorToken string, opts LoginOptions) (syntax.DID, error) {
+	if opts.UseInsecureFileStore && m.insecureStore == nil {
+		return "", errors.New("insecure credential storage is unavailable")
 	}
 	parsedIdentifier, err := syntax.ParseAtIdentifier(identifier)
 	if err != nil {
-		return err
+		return "", err
 	}
 	ctx, cancel := m.requestContext(ctx)
 	defer cancel()
-	savePasswordSession := func(saveCtx context.Context, data atclient.PasswordSessionData) error {
-		if useInsecureFileStore {
-			return m.insecureStore.SavePasswordSession(identifier, data)
-		}
-		return m.store.SavePasswordSession(saveCtx, data)
+	dir := m.identityDir()
+	if err = m.checkInsecureNoSwitchPassword(ctx, dir, parsedIdentifier, opts); err != nil {
+		return "", err
 	}
 	persist := func(saveCtx context.Context, data atclient.PasswordSessionData) {
-		_ = savePasswordSession(saveCtx, data)
-	}
-	dir := identity.DefaultDirectory()
-	if m.app != nil && m.app.Dir != nil {
-		dir = m.app.Dir
+		_ = m.savePasswordSession(saveCtx, identifier, data, opts)
 	}
 	client, err := atclient.LoginWithPassword(ctx, dir, parsedIdentifier, password, strings.TrimSpace(authFactorToken), persist)
 	if err != nil {
 		if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && strings.EqualFold(apiErr.Name, "AuthFactorTokenRequired") {
-			return fmt.Errorf("%w: %w", ErrAuthFactorTokenRequired, err)
+			return "", fmt.Errorf("%w: %w", ErrAuthFactorTokenRequired, err)
 		}
-		return err
+		return "", err
 	}
 	passwordAuth, ok := client.Auth.(*atclient.PasswordAuth)
 	if !ok {
-		return errors.New("password login returned an unexpected auth type")
+		return "", errors.New("password login returned an unexpected auth type")
 	}
 	client.Client = m.client
-	if useInsecureFileStore {
-		if err = savePasswordSession(ctx, passwordAuth.Session); err != nil {
+	if err = m.persistPasswordLogin(ctx, identifier, passwordAuth.Session, opts); err != nil {
+		return "", err
+	}
+	return passwordAuth.Session.AccountDID, nil
+}
+
+func (m *AuthManager) identityDir() identity.Directory {
+	if m.app != nil && m.app.Dir != nil {
+		return m.app.Dir
+	}
+	return identity.DefaultDirectory()
+}
+
+func (m *AuthManager) checkInsecureNoSwitchPassword(ctx context.Context, dir identity.Directory, parsed syntax.AtIdentifier, opts LoginOptions) error {
+	if !opts.UseInsecureFileStore || !opts.NoSwitch {
+		return nil
+	}
+	activeFile, ok := m.activeFileAccount()
+	if !ok {
+		return nil
+	}
+	ident, err := dir.Lookup(ctx, parsed)
+	if err != nil {
+		return err
+	}
+	if ident.DID.String() != activeFile.DID {
+		return errInsecureNoSwitchConflict(activeFile)
+	}
+	return nil
+}
+
+func (m *AuthManager) savePasswordSession(ctx context.Context, identifier string, data atclient.PasswordSessionData, opts LoginOptions) error {
+	if opts.UseInsecureFileStore {
+		if opts.NoSwitch {
+			if activeFile, ok := m.activeFileAccount(); ok && data.AccountDID.String() != activeFile.DID {
+				return errInsecureNoSwitchConflict(activeFile)
+			}
+		}
+		return m.insecureStore.SavePasswordSession(identifier, data)
+	}
+	if opts.NoSwitch {
+		if err := m.preserveLegacyFileDefault(); err != nil {
 			return err
 		}
-		_, err = m.SelectAccount(passwordAuth.Session.AccountDID.String())
+	}
+	return m.store.SavePasswordSession(ctx, data)
+}
+
+func (m *AuthManager) persistPasswordLogin(ctx context.Context, identifier string, session atclient.PasswordSessionData, opts LoginOptions) error {
+	if err := m.savePasswordSession(ctx, identifier, session, opts); err != nil {
 		return err
 	}
-	if err = savePasswordSession(ctx, passwordAuth.Session); err != nil {
+	did := session.AccountDID.String()
+	if opts.UseInsecureFileStore {
+		if !opts.NoSwitch {
+			_, err := m.SelectAccount(did)
+			return err
+		}
+		if !m.hasKeyringActiveAccount() {
+			return m.insecureStore.setActive(true)
+		}
+		return nil
+	}
+	if err := m.store.SetAccountHandle(did, identifier); err != nil {
 		return err
 	}
-	did := passwordAuth.Session.AccountDID.String()
-	if err = m.store.SetAccountHandle(did, identifier); err != nil {
+	if !opts.NoSwitch {
+		_, err := m.SelectAccount(did)
 		return err
 	}
-	_, err = m.SelectAccount(did)
-	return err
+	return nil
+}
+
+func (m *AuthManager) hasKeyringActiveAccount() bool {
+	_, activeDID, err := m.store.Accounts()
+	return err == nil && activeDID != ""
+}
+
+// activeFileAccount reports the insecure-file account when it is currently the
+// persisted default account (either explicitly marked active or serving as the
+// sole default because the keyring has no active account).
+func (m *AuthManager) activeFileAccount() (Account, bool) {
+	if m.insecureStore == nil {
+		return Account{}, false
+	}
+	fileAccount, hasFileAccount, err := m.findInsecureFileAccount()
+	if err != nil || !hasFileAccount {
+		return Account{}, false
+	}
+	if m.insecureStore.activeDID() != "" || !m.hasKeyringActiveAccount() {
+		return fileAccount, true
+	}
+	return Account{}, false
+}
+
+// preserveLegacyFileDefault marks a legacy file-backed default (written before
+// the active field existed) as explicitly active before the first keyring
+// write under --no-switch so the new keyring entry cannot displace it.
+func (m *AuthManager) preserveLegacyFileDefault() error {
+	if _, ok := m.activeFileAccount(); !ok || m.insecureStore.activeDID() != "" {
+		return nil
+	}
+	return m.insecureStore.setActive(true)
+}
+
+func errInsecureNoSwitchConflict(active Account) error {
+	label := active.Handle
+	if label == "" {
+		label = active.DID
+	}
+	return fmt.Errorf("cannot use --no-switch with --insecure while %s is the active file-backed account (--insecure stores only one account)", label)
 }
 
 func (m *AuthManager) StartLogin(ctx context.Context, identifier string, useInsecureFileStore bool) (string, error) {
-	if useInsecureFileStore {
-		if m.insecureStore == nil {
-			return "", errors.New("insecure credential storage is unavailable")
+	return m.StartLoginWithOptions(ctx, identifier, LoginOptions{UseInsecureFileStore: useInsecureFileStore})
+}
+
+func (m *AuthManager) StartLoginWithOptions(ctx context.Context, identifier string, opts LoginOptions) (string, error) {
+	if opts.UseInsecureFileStore {
+		if err := m.prepareInsecureOAuthLogin(ctx, identifier, opts.NoSwitch); err != nil {
+			return "", err
 		}
 		m.app.Store = m.insecureStore
 	} else {
@@ -459,47 +569,92 @@ func (m *AuthManager) StartLogin(ctx context.Context, identifier string, useInse
 	}
 	loginURL, err := m.app.StartAuthFlow(ctx, identifier)
 	if err != nil {
+		if opts.UseInsecureFileStore {
+			m.insecureStore.protectAccountForLogin(nil)
+		}
 		return "", err
 	}
-	if !useInsecureFileStore {
+	if !opts.UseInsecureFileStore {
 		if err := m.store.verifyPendingAuthRequest(); err != nil {
 			return "", fmt.Errorf("could not store OAuth login request in the OS keyring: %w; run \"tg auth login %s --insecure\" to store credentials in plaintext", err, identifier)
 		}
 	}
 	m.pendingIdentifier = identifier
+	m.pendingNoSwitch = opts.NoSwitch
 	return loginURL, nil
 }
 
+func (m *AuthManager) prepareInsecureOAuthLogin(ctx context.Context, identifier string, noSwitch bool) error {
+	if m.insecureStore == nil {
+		return errors.New("insecure credential storage is unavailable")
+	}
+	if !noSwitch {
+		m.insecureStore.protectAccountForLogin(nil)
+		return nil
+	}
+	activeFile, ok := m.activeFileAccount()
+	if !ok {
+		m.insecureStore.protectAccountForLogin(nil)
+		return nil
+	}
+	if parsed, parseErr := syntax.ParseAtIdentifier(identifier); parseErr == nil {
+		if ident, lookupErr := m.identityDir().Lookup(ctx, parsed); lookupErr == nil && ident.DID.String() != activeFile.DID {
+			return errInsecureNoSwitchConflict(activeFile)
+		}
+	}
+	m.insecureStore.protectAccountForLogin(&activeFile)
+	return nil
+}
+
 func (m *AuthManager) FinishLogin(ctx context.Context, query url.Values) error {
+	_, err := m.FinishLoginWithDID(ctx, query)
+	return err
+}
+
+func (m *AuthManager) FinishLoginWithDID(ctx context.Context, query url.Values) (syntax.DID, error) {
+	if m.app.Store == m.store && m.pendingNoSwitch {
+		if err := m.preserveLegacyFileDefault(); err != nil {
+			return "", err
+		}
+	}
 	session, err := m.app.ProcessCallback(ctx, query)
 	if err != nil {
-		return err
+		return "", err
 	}
 	handle := m.pendingIdentifier
+	noSwitch := m.pendingNoSwitch
 	if handle == "" {
 		handle = session.AccountDID.String()
 	}
 	m.pendingIdentifier = ""
+	m.pendingNoSwitch = false
 	did := session.AccountDID.String()
 	if err = validateOAuthScopes(ctx, Account{DID: did, Handle: handle}, session.Scopes, m.app.Store); err != nil {
-		return err
+		return "", err
 	}
 	if m.app.Store == m.insecureStore {
-		if err = m.insecureStore.finishOAuthLogin(handle, m.app.Config.CallbackURL, m.app.Config.ClientID); err != nil {
-			return err
+		makeActive := !noSwitch || !m.hasKeyringActiveAccount()
+		if err = m.insecureStore.finishOAuthLogin(handle, m.app.Config.CallbackURL, m.app.Config.ClientID, makeActive); err != nil {
+			return "", err
 		}
-		m.selector = did
-		m.pinnedSelector = ""
-		return nil
+		if !noSwitch {
+			m.selector = did
+			m.pinnedSelector = ""
+		}
+		return session.AccountDID, nil
 	}
 	if err = m.store.SetAccountHandle(did, handle); err != nil {
-		return err
+		return "", err
 	}
 	if err = m.store.SetAccountOAuthClient(did, m.app.Config.CallbackURL, m.app.Config.ClientID); err != nil {
-		return err
+		return "", err
 	}
-	_, err = m.SelectAccount(did)
-	return err
+	if !noSwitch {
+		if _, err = m.SelectAccount(did); err != nil {
+			return "", err
+		}
+	}
+	return session.AccountDID, nil
 }
 
 // CancelLogin cleans up any pending auth request written by StartLogin when the
@@ -507,6 +662,7 @@ func (m *AuthManager) FinishLogin(ctx context.Context, query url.Values) error {
 // callback). It is safe to call after a completed login.
 func (m *AuthManager) CancelLogin() {
 	m.pendingIdentifier = ""
+	m.pendingNoSwitch = false
 	if m.insecureStore != nil {
 		m.insecureStore.cancelLogin()
 	}
@@ -518,6 +674,33 @@ func (m *AuthManager) CurrentDID(ctx context.Context) (syntax.DID, error) {
 	if err != nil {
 		return "", err
 	}
+	return m.verifyAccountDID(ctx, account, source)
+}
+
+// VerifyLogin confirms that the newly stored session for did can be loaded from
+// the target store without changing the active account.
+func (m *AuthManager) VerifyLogin(ctx context.Context, did string, useInsecureFileStore bool) (syntax.DID, error) {
+	if useInsecureFileStore {
+		account, found, err := m.findInsecureFileAccount()
+		if err != nil {
+			return "", err
+		}
+		if !found || account.DID != did {
+			return "", ErrNotAuthenticated
+		}
+		return m.verifyAccountDID(ctx, account, sessionSourceInsecureFile)
+	}
+	account, err := m.store.Account(did)
+	if err != nil {
+		if errors.Is(err, keyring.ErrNotFound) {
+			return "", ErrNotAuthenticated
+		}
+		return "", err
+	}
+	return m.verifyAccountDID(ctx, account, sessionSourceKeyring)
+}
+
+func (m *AuthManager) verifyAccountDID(ctx context.Context, account Account, source sessionSource) (syntax.DID, error) {
 	did, err := syntax.ParseDID(account.DID)
 	if err != nil {
 		return "", err

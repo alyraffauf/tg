@@ -9,6 +9,13 @@ description: OAuth and app-password login, multiple accounts, and keyring token 
 tg auth login alice.example.com
 ```
 
+To print the login URL without launching a browser (for example, to open it in a
+specific browser profile or on another device), pass `--no-browser`:
+
+```bash
+tg auth login alice.example.com --no-browser
+```
+
 If `tg` signs you out after an upgrade because OAuth permissions changed, run
 `tg auth login <handle>` again.
 
@@ -35,7 +42,11 @@ printf '%s\n' "$ATPROTO_APP_PASSWORD" | tg auth login alice.example.com --passwo
 ## Multiple accounts & organization delegation
 
 Multiple accounts can be stored at once. Logging in adds or replaces that
-account and selects it as the default.
+account and selects it as the default unless you pass `--no-switch`:
+
+```bash
+tg auth login bob.example.com --no-switch
+```
 
 - `tg auth list` — list stored accounts (marking the active account and any checkout-pinned account)
 - `tg auth switch <handle-or-did>` — select the default account

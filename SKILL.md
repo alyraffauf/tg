@@ -49,7 +49,7 @@ Run the repository-scoped recipes below inside a checkout (tg detects the reposi
 
 ## Authenticate and control read auth
 
-If the account is uncertain, check `tg auth status --json`. If login is needed, run `tg auth login <handle>`. For password login with 2FA, pass `--auth-factor-token <code>` (or omit `--password-stdin` to answer the prompt).
+If the account is uncertain, check `tg auth status --json`. If login is needed, run `tg auth login <handle>` (pass `--no-browser` to print the OAuth URL without opening a browser, or `--no-switch` to keep the current default account). For password login with 2FA, pass `--auth-factor-token <code>` (or omit `--password-stdin` to answer the prompt).
 
 - Select an existing login per command with `--account <handle-or-did>`.
 - Act on behalf of an organization persistently with `tg auth act-as <handle-or-did>` and `tg auth exit-org` (requires a keyring-backed controller), or per command with `--act-as <handle-or-did>`.

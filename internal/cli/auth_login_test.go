@@ -2,9 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
+	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -105,8 +109,18 @@ func TestWriteLoginURL(t *testing.T) {
 	t.Run("plain when not a terminal", func(t *testing.T) {
 		isTerminal = func(io.Writer) bool { return false }
 		var output bytes.Buffer
-		writeLoginURL(newTransientOutput(&output), loginURL)
+		writeLoginURL(newTransientOutput(&output), loginURL, false)
 		want := "Opening browser to complete login...\nIf it doesn't open, visit this URL:\n" + loginURL + "\n"
+		if output.String() != want {
+			t.Fatalf("got %q, want %q", output.String(), want)
+		}
+	})
+
+	t.Run("no-browser plain when not a terminal", func(t *testing.T) {
+		isTerminal = func(io.Writer) bool { return false }
+		var output bytes.Buffer
+		writeLoginURL(newTransientOutput(&output), loginURL, true)
+		want := "Visit this URL to complete login:\n" + loginURL + "\n"
 		if output.String() != want {
 			t.Fatalf("got %q, want %q", output.String(), want)
 		}
@@ -115,7 +129,7 @@ func TestWriteLoginURL(t *testing.T) {
 	t.Run("hyperlink on a terminal", func(t *testing.T) {
 		isTerminal = func(io.Writer) bool { return true }
 		var output bytes.Buffer
-		writeLoginURL(newTransientOutput(&output), loginURL)
+		writeLoginURL(newTransientOutput(&output), loginURL, false)
 		if !strings.Contains(output.String(), ansi.SetHyperlink(loginURL)) {
 			t.Fatalf("missing OSC 8 hyperlink: %q", output.String())
 		}
@@ -123,6 +137,192 @@ func TestWriteLoginURL(t *testing.T) {
 			t.Fatalf("visible text should be the whole URL on its own line: %q", ansi.Strip(output.String()))
 		}
 	})
+
+	t.Run("no-browser hyperlink on a terminal", func(t *testing.T) {
+		isTerminal = func(io.Writer) bool { return true }
+		var output bytes.Buffer
+		writeLoginURL(newTransientOutput(&output), loginURL, true)
+		if !strings.Contains(output.String(), ansi.SetHyperlink(loginURL)) {
+			t.Fatalf("missing OSC 8 hyperlink: %q", output.String())
+		}
+		stripped := ansi.Strip(output.String())
+		if strings.Contains(stripped, "Opening browser") {
+			t.Fatalf("no-browser should not announce browser launch: %q", stripped)
+		}
+		if !strings.Contains(stripped, "\n"+loginURL+"\n") {
+			t.Fatalf("visible text should be the whole URL on its own line: %q", stripped)
+		}
+	})
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+type errReader struct {
+	err    error
+	failed chan struct{}
+	once   sync.Once
+}
+
+func (r *errReader) Read([]byte) (int, error) {
+	r.once.Do(func() { close(r.failed) })
+	return 0, r.err
+}
+
+func TestWaitForOAuthLoginNoBrowser(t *testing.T) {
+	const (
+		serverAddr = "127.0.0.1:43210"
+		loginURL   = "https://auth.example/authorize?state=s"
+	)
+
+	t.Run("skips browser launch and accepts pasted callback", func(t *testing.T) {
+		origLaunch := launchBrowser
+		t.Cleanup(func() { launchBrowser = origLaunch })
+
+		var launched atomic.Bool
+		launchBrowser = func(context.Context, string) error {
+			launched.Store(true)
+			return nil
+		}
+
+		cmd := newAuthLoginCommand(nil)
+		cmd.SetIn(strings.NewReader("http://" + serverAddr + oauthCallbackPath + "?state=s&code=c\n"))
+		var promptOut syncBuffer
+		var gotQuery url.Values
+		err := waitForOAuthLogin(
+			context.Background(),
+			cmd,
+			serverAddr,
+			loginURL,
+			true,
+			newTransientOutput(io.Discard),
+			&promptOut,
+			make(chan error, 1),
+			func(_ context.Context, query url.Values) error {
+				gotQuery = query
+				return nil
+			},
+		)
+		if err != nil {
+			t.Fatalf("waitForOAuthLogin() error = %v", err)
+		}
+		if launched.Load() {
+			t.Fatal("launchBrowser was called despite --no-browser")
+		}
+		if gotQuery.Get("state") != "s" || gotQuery.Get("code") != "c" {
+			t.Fatalf("finishLogin query = %v", gotQuery)
+		}
+		if !strings.Contains(promptOut.String(), "Callback URL: ") {
+			t.Fatalf("expected callback paste prompt, got %q", promptOut.String())
+		}
+	})
+
+	t.Run("skips browser launch and survives stdin read error until loopback callback", func(t *testing.T) {
+		origLaunch := launchBrowser
+		t.Cleanup(func() { launchBrowser = origLaunch })
+
+		var launched atomic.Bool
+		launchBrowser = func(context.Context, string) error {
+			launched.Store(true)
+			return nil
+		}
+
+		reader := &errReader{
+			err:    errors.New("bad file descriptor"),
+			failed: make(chan struct{}),
+		}
+		cmd := newAuthLoginCommand(nil)
+		cmd.SetIn(reader)
+		var promptOut syncBuffer
+		resultChannel := make(chan error, 1)
+		go func() {
+			<-reader.failed
+			resultChannel <- nil
+		}()
+
+		err := waitForOAuthLogin(
+			context.Background(),
+			cmd,
+			serverAddr,
+			loginURL,
+			true,
+			newTransientOutput(io.Discard),
+			&promptOut,
+			resultChannel,
+			func(context.Context, url.Values) error {
+				t.Error("manual finishLogin should not run when loopback callback succeeds")
+				return nil
+			},
+		)
+		if err != nil {
+			t.Fatalf("waitForOAuthLogin() error = %v", err)
+		}
+		if launched.Load() {
+			t.Fatal("launchBrowser was called despite --no-browser")
+		}
+	})
+
+	t.Run("launches browser by default", func(t *testing.T) {
+		origLaunch := launchBrowser
+		origLookup := lookupEnv
+		t.Cleanup(func() {
+			launchBrowser = origLaunch
+			lookupEnv = origLookup
+		})
+		lookupEnv = func(string) (string, bool) { return "", false }
+
+		launched := make(chan string, 1)
+		launchBrowser = func(_ context.Context, target string) error {
+			launched <- target
+			return nil
+		}
+
+		cmd := newAuthLoginCommand(nil)
+		cmd.SetIn(strings.NewReader(""))
+		resultChannel := make(chan error, 1)
+		go func() {
+			<-launched
+			resultChannel <- nil
+		}()
+
+		err := waitForOAuthLogin(
+			context.Background(),
+			cmd,
+			serverAddr,
+			loginURL,
+			false,
+			newTransientOutput(io.Discard),
+			&syncBuffer{},
+			resultChannel,
+			func(context.Context, url.Values) error { return nil },
+		)
+		if err != nil {
+			t.Fatalf("waitForOAuthLogin() error = %v", err)
+		}
+	})
+}
+
+func TestAuthLoginFlagsRegistered(t *testing.T) {
+	cmd := newAuthLoginCommand(nil)
+	for _, name := range []string{"no-switch", "no-browser", "insecure", "password-stdin", "auth-factor-token"} {
+		if cmd.Flags().Lookup(name) == nil {
+			t.Errorf("missing --%s flag on auth login", name)
+		}
+	}
 }
 
 func TestIsSSHSession(t *testing.T) {
