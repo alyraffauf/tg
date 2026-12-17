@@ -185,6 +185,7 @@ func TestNewRootCreatesIndependentStateCommands(t *testing.T) {
 func TestParseFlagSettings(t *testing.T) {
 	flags, err := parseFlagSettings([]string{
 		"--appview", "https://flag.example",
+		"--web-url", "https://web.example",
 		"--account=flag.example",
 		"--config", "/tmp/tg.toml",
 		"--request-timeout", "2m",
@@ -195,6 +196,9 @@ func TestParseFlagSettings(t *testing.T) {
 	}
 	if flags.Appview != "https://flag.example" || !flags.AppviewSet {
 		t.Fatalf("unexpected appview settings: %+v", flags)
+	}
+	if flags.WebURL != "https://web.example" || !flags.WebURLSet {
+		t.Fatalf("unexpected web-url settings: %+v", flags)
 	}
 	if flags.Account != "flag.example" || !flags.AccountSet {
 		t.Fatalf("unexpected account settings: %+v", flags)
@@ -214,13 +218,13 @@ func TestParseFlagSettingsRejectsMissingValue(t *testing.T) {
 }
 
 func TestCommandValuesDoNotChangeGlobalSettings(t *testing.T) {
-	for _, value := range []string{"--config", "--account", "--appview", "--foster-knot", "--request-timeout"} {
+	for _, value := range []string{"--config", "--account", "--appview", "--web-url", "--foster-knot", "--request-timeout"} {
 		t.Run(value, func(t *testing.T) {
 			flags, err := parseFlagSettings([]string{"issue", "edit", "key", "--title", value, "--help"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if flags.ConfigSet || flags.AccountSet || flags.AppviewSet || flags.FosterKnotSet || flags.RequestTimeoutSet {
+			if flags.ConfigSet || flags.AccountSet || flags.AppviewSet || flags.WebURLSet || flags.FosterKnotSet || flags.RequestTimeoutSet {
 				t.Fatalf("command value changed settings: %+v", flags)
 			}
 		})
@@ -249,6 +253,14 @@ func TestInvalidFosterKnotReportsDiagnostic(t *testing.T) {
 	var stderr bytes.Buffer
 	err := ExecuteWith([]string{"--foster-knot=https://example.com/path", "--version"}, nil, &bytes.Buffer{}, &stderr)
 	if err == nil || stderr.Len() == 0 {
+		t.Fatalf("error=%v diagnostic=%q", err, stderr.String())
+	}
+}
+
+func TestInvalidWebURLReportsDiagnostic(t *testing.T) {
+	var stderr bytes.Buffer
+	err := ExecuteWith([]string{"--web-url=javascript:alert(1)", "--version"}, nil, &bytes.Buffer{}, &stderr)
+	if err == nil || !strings.Contains(stderr.String(), "web URL") {
 		t.Fatalf("error=%v diagnostic=%q", err, stderr.String())
 	}
 }

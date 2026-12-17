@@ -26,6 +26,7 @@ type settings struct {
 	Via            string
 	Jetstream      string
 	Appview        string
+	WebURL         string
 	Account        string
 	ActAs          string
 	ReadAuth       string
@@ -45,6 +46,7 @@ type flagSettings struct {
 	JetstreamSet      bool
 	ConfigPath        string
 	Appview           string
+	WebURL            string
 	Account           string
 	ActAs             string
 	ActAsSet          bool
@@ -57,6 +59,7 @@ type flagSettings struct {
 	StructuredOutput  bool
 	ConfigSet         bool
 	AppviewSet        bool
+	WebURLSet         bool
 	AccountSet        bool
 }
 
@@ -83,6 +86,7 @@ func loadConfig(flags flagSettings) (settings, error) {
 	config.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	config.AutomaticEnv()
 	config.SetDefault("appview", defaultAppview)
+	config.SetDefault("web-url", app.DefaultWebURL)
 	config.SetDefault("foster-knot", "")
 	config.SetDefault("via", "bobbin")
 	config.SetDefault("jetstream", app.DefaultJetstream)
@@ -109,6 +113,7 @@ func loadConfig(flags flagSettings) (settings, error) {
 	}
 	resolved := settings{
 		Appview:        config.GetString("appview"),
+		WebURL:         config.GetString("web-url"),
 		FosterKnot:     config.GetString("foster-knot"),
 		Via:            config.GetString("via"),
 		Jetstream:      config.GetString("jetstream"),
@@ -171,6 +176,9 @@ func applyFlagSettings(resolved settings, flags flagSettings) settings {
 	}
 	if flags.AppviewSet {
 		resolved.Appview = flags.Appview
+	}
+	if flags.WebURLSet {
+		resolved.WebURL = flags.WebURL
 	}
 	if flags.AccountSet {
 		resolved.Account = flags.Account

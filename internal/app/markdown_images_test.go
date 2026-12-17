@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 
 	"github.com/alyraffauf/tg/tangled"
 )
@@ -49,6 +51,73 @@ func TestUploadMarkdownImages(t *testing.T) {
 	}
 	if body.Text != "Before ![screen](screen.png) between ![again](screen.png) after." {
 		t.Fatal("original draft changed")
+	}
+}
+
+func TestUploadMarkdownImagesUsesConfiguredWebURL(t *testing.T) {
+	service, _, remote := migrationService(t)
+	if err := service.SetWebURL("https://staging.tangled.example/forge/"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "screen.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := service.resolveRepo(context.Background(), migrationTarget())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := &tangled.Markdown{Type: "org.tangled.markup.markdown", Text: "![screen](screen.png)"}
+	result, err := service.uploadMarkdownImages(context.Background(), repo, body, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix := "![screen](https://staging.tangled.example/forge/blob/did:plc:repo/"
+	if remote.uploadCalls != 1 || !strings.HasPrefix(result.Text, wantPrefix) {
+		t.Fatalf("result = %+v, want prefix %q", result, wantPrefix)
+	}
+}
+
+func TestUploadMarkdownImagesEscapesParenthesesInWebURL(t *testing.T) {
+	service, _, _ := migrationService(t)
+	if err := service.SetWebURL("https://forge.example/team(a)b/"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "screen.png"), []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := service.resolveRepo(context.Background(), migrationTarget())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := &tangled.Markdown{Type: "org.tangled.markup.markdown", Text: `![screen](screen.png "saved title")`}
+	result, err := service.uploadMarkdownImages(context.Background(), repo, body, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	doc := goldmark.DefaultParser().Parse(text.NewReader([]byte(result.Text)))
+	var images []*ast.Image
+	if err = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if entering {
+			if img, ok := n.(*ast.Image); ok {
+				images = append(images, img)
+			}
+		}
+		return ast.WalkContinue, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 1 {
+		t.Fatalf("parsed %d images from %q, want 1", len(images), result.Text)
+	}
+	wantPrefix := "https://forge.example/team%28a%29b/blob/did:plc:repo/"
+	if got := string(images[0].Destination); !strings.HasPrefix(got, wantPrefix) {
+		t.Fatalf("destination = %q, want prefix %q (markdown = %q)", got, wantPrefix, result.Text)
+	}
+	if got := string(images[0].Title); got != "saved title" {
+		t.Fatalf("title = %q, want %q (markdown = %q)", got, "saved title", result.Text)
 	}
 }
 

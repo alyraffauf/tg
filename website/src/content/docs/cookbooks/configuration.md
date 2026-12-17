@@ -6,7 +6,7 @@ description: Config file, environment variables, and flags.
 `tg` resolves configuration values from the following sources, in increasing
 precedence (later sources override earlier ones):
 
-1. **Defaults.** `appview` is `https://api.tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`.
+1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`.
 2. **Config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`)
 3. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
 4. **Command-line flags** — e.g. `--appview`
@@ -18,6 +18,7 @@ The config file is optional; a missing file is not an error.
 ```toml
 # ~/.config/tg/config.toml
 appview = "https://api.tangled.org"
+web-url = "https://tangled.org"
 via = "bobbin"
 read-auth = "viewer"
 jetstream = "wss://index.tangled.network"
@@ -26,6 +27,10 @@ ssh-port = 2222
 protocol = "ssh"
 request-timeout = "30s"
 ```
+
+`web-url` sets the base URL for generated Tangled web links, such as `tg browse`
+and hosted URLs for uploaded Markdown images. Trailing slashes are normalized
+away.
 
 `via` selects where repository reads go: `bobbin` (the default) or `knot` to
 resolve repository DIDs directly to their Knot without Bobbin.
@@ -62,6 +67,7 @@ Override the config file location with `--config /path/to/config.toml`.
 | -------------------- | ----------------- | ----------------------------------------------------------------------- |
 | `TG_CONFIG`          | —                 | Path to config file                                                     |
 | `TG_APPVIEW`         | `appview`         | Appview host URL                                                        |
+| `TG_WEB_URL`         | `web-url`         | Base URL for generated web links                                        |
 | `TG_ACCOUNT`         | `account`         | Account handle or DID                                                   |
 | `TG_ACT_AS`          | `act-as`          | Organization handle or DID to act on behalf of                          |
 | `TG_READ_AUTH`       | `read-auth`       | Bobbin read auth mode (`viewer`, `proxied`, `signed`, or `none`)        |
@@ -79,18 +85,19 @@ Keys containing `.` or `-` map to `TG_`-prefixed underscore-separated names
 
 ## Flags
 
-| Flag                | Purpose                                                                 |
-| ------------------- | ----------------------------------------------------------------------- |
-| `--config`          | Path to config file                                                     |
-| `--appview`         | Appview host URL (overrides config file and `TG_APPVIEW`)               |
-| `--account`         | Account handle or DID for this command                                  |
-| `--act-as`          | Organization handle or DID to act on behalf of for this command         |
-| `--read-auth`       | Bobbin read auth mode: `viewer`, `proxied`, `signed`, or `none`         |
-| `--anonymous`       | Read Bobbin publicly without viewer authentication (`--read-auth none`) |
-| `--via`             | Repository read source: `bobbin` (default) or `knot`                    |
-| `--jetstream`       | Jetstream WebSocket URL (empty to force polling in `pr watch`)          |
-| `--foster-knot`     | Foster knot origin for legacy social history reads                      |
-| `--request-timeout` | Timeout for network requests and identity resolution (e.g. `60s`)       |
+| Flag                | Purpose                                                                   |
+| ------------------- | ------------------------------------------------------------------------- |
+| `--config`          | Path to config file                                                       |
+| `--appview`         | Appview host URL (overrides config file and `TG_APPVIEW`)                 |
+| `--web-url`         | Base URL for generated web links (overrides config file and `TG_WEB_URL`) |
+| `--account`         | Account handle or DID for this command                                    |
+| `--act-as`          | Organization handle or DID to act on behalf of for this command           |
+| `--read-auth`       | Bobbin read auth mode: `viewer`, `proxied`, `signed`, or `none`           |
+| `--anonymous`       | Read Bobbin publicly without viewer authentication (`--read-auth none`)   |
+| `--via`             | Repository read source: `bobbin` (default) or `knot`                      |
+| `--jetstream`       | Jetstream WebSocket URL (empty to force polling in `pr watch`)            |
+| `--foster-knot`     | Foster knot origin for legacy social history reads                        |
+| `--request-timeout` | Timeout for network requests and identity resolution (e.g. `60s`)         |
 
 ## Repository creation host
 

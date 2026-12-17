@@ -147,7 +147,7 @@ func (s *Service) uploadMarkdownImages(ctx context.Context, repo *tangled.Repo, 
 	if err != nil {
 		return nil, err
 	}
-	return rewriteMarkdownWithUploads(ctx, client, owner, body, images, spool, pending)
+	return s.rewriteMarkdownWithUploads(ctx, client, owner, body, images, spool, pending)
 }
 
 func stageMarkdownImages(ctx context.Context, images []markdownImage, imageDir string, spool *os.File) (map[string]stagedMarkdownImage, error) {
@@ -204,7 +204,7 @@ func (s *Service) markdownImageUploadClient(ctx context.Context, repo *tangled.R
 	return s.knot.New(repo.Value.Knot, token), owner, nil
 }
 
-func rewriteMarkdownWithUploads(
+func (s *Service) rewriteMarkdownWithUploads(
 	ctx context.Context,
 	client knotClient,
 	owner string,
@@ -222,7 +222,7 @@ func rewriteMarkdownWithUploads(
 		if !exists {
 			var blob *atproto.Blob
 			var err error
-			destination, blob, err = uploadStagedMarkdownImage(ctx, client, owner, spool, pending[image.destination], image.destination)
+			destination, blob, err = s.uploadStagedMarkdownImage(ctx, client, owner, spool, pending[image.destination], image.destination)
 			if err != nil {
 				return nil, err
 			}
@@ -230,7 +230,7 @@ func rewriteMarkdownWithUploads(
 			result.Blobs = append(result.Blobs, tangled.ImageEmbed{Type: "org.tangled.markup.embed.image", Image: blob})
 		}
 		rewritten.WriteString(body.Text[cursor:image.start])
-		rewritten.WriteString("(" + destination)
+		rewritten.WriteString("(" + escapeMarkdownDestination(destination))
 		if image.title != "" {
 			title := quoteMarkdownImageTitle(image.title)
 			rewritten.WriteString(" \"" + title + "\"")
@@ -243,7 +243,7 @@ func rewriteMarkdownWithUploads(
 	return &result, nil
 }
 
-func uploadStagedMarkdownImage(
+func (s *Service) uploadStagedMarkdownImage(
 	ctx context.Context,
 	client knotClient,
 	owner string,
@@ -266,7 +266,7 @@ func uploadStagedMarkdownImage(
 	if err != nil {
 		return "", nil, err
 	}
-	return "https://tangled.org/blob/" + owner + "/" + cid, blob, nil
+	return s.BlobWebURL(owner, cid), blob, nil
 }
 
 func parseUploadedImageCID(blob *atproto.Blob, file stagedMarkdownImage) (string, error) {
@@ -287,6 +287,18 @@ func parseUploadedImageCID(blob *atproto.Blob, file stagedMarkdownImage) (string
 		return "", errors.New("image upload returned inconsistent blob metadata")
 	}
 	return ref.Link, nil
+}
+
+var markdownDestinationReplacer = strings.NewReplacer(
+	"(", "%28",
+	")", "%29",
+	"\\", "%5C",
+	"<", "%3C",
+	">", "%3E",
+)
+
+func escapeMarkdownDestination(destination string) string {
+	return markdownDestinationReplacer.Replace(destination)
 }
 
 // Keep existing Markdown escapes and entities intact, escaping only quotes

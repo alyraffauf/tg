@@ -26,6 +26,7 @@ type Service struct {
 	fosterKnot           string
 	readVia              string
 	jetstreamURL         string
+	webURL               string
 	attestationDirectory string
 	skillDirectory       string
 	appviewHost          string

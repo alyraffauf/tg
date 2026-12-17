@@ -1,6 +1,9 @@
 # Appview used for read operations.
 appview = "https://api.tangled.org"
 
+# Base URL for generated web links (tg browse and uploaded Markdown image URLs).
+# web-url = "https://tangled.org"
+
 # Repository read source: "bobbin" (default) or "knot" (direct repo DID reads).
 # via = "bobbin"
 
