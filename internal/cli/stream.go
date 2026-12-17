@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
@@ -21,50 +22,55 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 	var pullRKey string
 	var since string
 	var limit int
+	var timeout time.Duration
+	var noReconnect bool
+	var pretty bool
 
 	command := &cobra.Command{
 		Use:   "stream",
 		Short: "Stream live Tangled events from Jetstream",
-		Long:  "Subscribe to Tangled's Jetstream firehose with optional repository, actor, ticket, collection, and cursor filters. Defaults to org.tangled.* when no DID or collection filter is provided. Without --issue/--pr, --repo and --actor combine as a union of DIDs; with --issue or --pr, --actor restricts matches within that ticket scope.",
+		Long:  "Subscribe to Tangled's Jetstream firehose with optional repository, actor, ticket, collection, cursor, timeout, and reconnect controls. Defaults to org.tangled.* when no DID or collection filter is provided. Without --issue/--pr, --repo and --actor combine as a union of DIDs; with --issue or --pr, --actor restricts matches within that ticket scope.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if issueRKey != "" && pullRKey != "" {
-				return errors.New("--issue and --pr cannot be used together")
+			ticketRKey, err := resolveStreamTicketRKey(issueRKey, pullRKey)
+			if err != nil {
+				return err
 			}
-			ticketRKey := issueRKey
-			if pullRKey != "" {
-				ticketRKey = pullRKey
-			}
-			var target *app.Target
-			if repoFlag != "" || ticketRKey != "" {
-				resolved, err := resolveTargetFlag(cmd.Context(), repoFlag, service)
-				if err != nil {
-					return err
-				}
-				target = &resolved
-			}
-
 			jsonOut, _ := cmd.Flags().GetBool("json")
 			mdOut, _ := cmd.Flags().GetBool("markdown")
+			if pretty && mdOut {
+				return errors.New("--pretty and --markdown cannot be used together")
+			}
+			if cmd.Flags().Changed("timeout") && timeout <= 0 {
+				return errors.New("stream --timeout must be greater than zero")
+			}
+			var target *app.Target
+			detectTarget := false
+			if repoFlag != "" {
+				parsed, parseErr := app.ParseTarget(repoFlag)
+				if parseErr != nil {
+					return parseErr
+				}
+				target = &parsed
+			} else if ticketRKey != "" {
+				detectTarget = true
+			}
+
 			out := cmd.OutOrStdout()
 			encoder := json.NewEncoder(out)
 
 			return service.StreamEvents(cmd.Context(), app.StreamOptions{
-				Target:      target,
-				Actors:      actors,
-				Collections: collections,
-				TicketRKey:  ticketRKey,
-				Since:       since,
-				Limit:       limit,
+				Target:       target,
+				DetectTarget: detectTarget,
+				Actors:       actors,
+				Collections:  collections,
+				TicketRKey:   ticketRKey,
+				Since:        since,
+				Limit:        limit,
+				Timeout:      timeout,
+				NoReconnect:  noReconnect,
 			}, func(event app.StreamEvent) error {
-				switch {
-				case jsonOut:
-					return encoder.Encode(event)
-				case mdOut:
-					return renderStreamEventMarkdown(out, event)
-				default:
-					return renderStreamEvent(out, event)
-				}
+				return writeStreamEvent(out, encoder, event, jsonOut, mdOut, pretty)
 			})
 		},
 	}
@@ -72,12 +78,68 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 	command.Flags().StringVarP(&repoFlag, "repo", "R", "", "Filter events for a repository (handle/repo or did:plc:...)")
 	command.Flags().StringArrayVar(&actors, "actor", nil, "Filter events by account handle or DID (repeatable)")
 	_ = command.RegisterFlagCompletionFunc("actor", completeHandleFlag(service))
-	command.Flags().StringArrayVar(&collections, "collection", nil, "Filter by NSID or prefix.* collection pattern (repeatable)")
+	command.Flags().StringArrayVar(&collections, "collection", nil, "Filter by shorthand (refs, ticket, comment, reaction, artifact, patch), NSID, or prefix.* (repeatable or comma-separated)")
+	_ = command.RegisterFlagCompletionFunc("collection", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		return completeStreamCollections(toComplete), cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
+	})
 	command.Flags().StringVar(&issueRKey, "issue", "", "Scope stream to activity on a single issue rkey")
 	command.Flags().StringVar(&pullRKey, "pr", "", "Scope stream to activity on a single pull request rkey")
 	command.Flags().StringVar(&since, "since", "", "Replay from RFC3339 timestamp or Unix microsecond cursor")
 	command.Flags().IntVar(&limit, "limit", 0, "Stop after emitting this many events (0 for unlimited)")
+	command.Flags().DurationVar(&timeout, "timeout", 0, "Stop and exit with status 8 if the stream does not finish within this duration (e.g. 30s, 2m)")
+	command.Flags().BoolVar(&noReconnect, "no-reconnect", false, "Exit when the connection closes instead of reconnecting")
+	command.Flags().BoolVar(&pretty, "pretty", false, "Pretty-print each event as indented JSON (implies --json)")
 	return command
+}
+
+func resolveStreamTicketRKey(issueRKey, pullRKey string) (string, error) {
+	if issueRKey != "" && pullRKey != "" {
+		return "", errors.New("--issue and --pr cannot be used together")
+	}
+	if pullRKey != "" {
+		return pullRKey, nil
+	}
+	return issueRKey, nil
+}
+
+func writeStreamEvent(out io.Writer, encoder *json.Encoder, event app.StreamEvent, jsonOut, mdOut, pretty bool) error {
+	switch {
+	case pretty:
+		return renderJSON(out, event)
+	case jsonOut:
+		return encoder.Encode(event)
+	case mdOut:
+		return renderStreamEventMarkdown(out, event)
+	default:
+		return renderStreamEvent(out, event)
+	}
+}
+
+func completeStreamCollections(toComplete string) []string {
+	prefix := ""
+	current := toComplete
+	used := map[string]bool{}
+	if idx := strings.LastIndex(toComplete, ","); idx >= 0 {
+		prefix = toComplete[:idx+1]
+		current = toComplete[idx+1:]
+		for part := range strings.SplitSeq(toComplete[:idx], ",") {
+			if name := strings.ToLower(strings.TrimSpace(part)); name != "" {
+				used[name] = true
+			}
+		}
+	}
+	currentLower := strings.ToLower(strings.TrimSpace(current))
+	shorthands := app.StreamCollectionShorthands()
+	candidates := make([]string, 0, len(shorthands))
+	for _, item := range shorthands {
+		if used[item.Name] || used[strings.ToLower(item.Collection)] {
+			continue
+		}
+		if strings.HasPrefix(item.Name, currentLower) {
+			candidates = append(candidates, prefix+item.Name+"\t"+item.Collection)
+		}
+	}
+	return candidates
 }
 
 func renderStreamEvent(writer io.Writer, event app.StreamEvent) error {

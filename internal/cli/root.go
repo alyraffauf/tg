@@ -193,6 +193,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	requestTimeout, _ := flags.GetDuration("request-timeout")
 	jsonOutput, _ := flags.GetBool("json")
 	markdownOutput, _ := flags.GetBool("markdown")
+	prettyOutput, _ := command.Flags().GetBool("pretty")
 	return flagSettings{
 		ConfigPath: config, ConfigSet: flags.Changed("config"),
 		Appview: appview, AppviewSet: flags.Changed("appview"),
@@ -205,7 +206,7 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		Via: via, ViaSet: flags.Changed("via"),
 		Jetstream: jetstream, JetstreamSet: flags.Changed("jetstream"),
 		RequestTimeout: requestTimeout, RequestTimeoutSet: flags.Changed("request-timeout"),
-		StructuredOutput: jsonOutput || markdownOutput,
+		StructuredOutput: jsonOutput || markdownOutput || prettyOutput,
 	}, nil
 }
 

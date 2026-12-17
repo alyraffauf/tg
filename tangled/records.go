@@ -10,9 +10,11 @@ import (
 const (
 	FeedCommentCollection     = "org.tangled.feed.comment"
 	FeedReactionCollection    = "org.tangled.feed.reaction"
+	RefsCollection            = "org.tangled.git.refs"
 	IssueCollection           = "org.tangled.track.ticket"
 	PullCollection            = IssueCollection
 	PatchCollection           = "org.tangled.review.patch"
+	ArtifactCollection        = "org.tangled.repo.artifact"
 	StringCollection          = "org.tangled.snippet.string"
 	SSHKeyCollection          = "org.tangled.key.sshKey"
 	RepoCollection            = "org.tangled.repo.manifest"

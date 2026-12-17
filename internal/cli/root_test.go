@@ -241,6 +241,19 @@ func TestRequestTimeoutDoesNotConflictWithPRWatchTimeout(t *testing.T) {
 	}
 }
 
+func TestStreamTimeoutAndPrettyFlagSettings(t *testing.T) {
+	flags, err := parseFlagSettings([]string{"stream", "--timeout", "10s", "--request-timeout", "45s", "--pretty"})
+	if err != nil {
+		t.Fatalf("parseFlagSettings() error = %v", err)
+	}
+	if flags.RequestTimeout != 45*time.Second || !flags.RequestTimeoutSet {
+		t.Fatalf("unexpected request-timeout settings: %+v", flags)
+	}
+	if !flags.StructuredOutput {
+		t.Fatal("StructuredOutput = false for stream --pretty, want true")
+	}
+}
+
 func TestInvalidRequestTimeoutReportsDiagnostic(t *testing.T) {
 	var stderr bytes.Buffer
 	err := ExecuteWith([]string{"--request-timeout=0s", "--version"}, nil, &bytes.Buffer{}, &stderr)

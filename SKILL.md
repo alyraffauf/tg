@@ -142,6 +142,9 @@ tg record list alice.example.com org.tangled.repo.declaration --limit 50 --json
 tg record history at://did:plc:example/org.tangled.track.ticket/1 --values --json
 
 tg stream --repo alice.example.com/project --pr <key> --since 2026-12-01T00:00:00Z --limit 20 --json
+tg stream --repo alice.example.com/project --collection refs,ticket,comment --timeout 30s --no-reconnect --pretty
 ```
+
+`tg stream --collection` accepts shorthands (`refs`, `ticket`, `comment`, `reaction`, `artifact`, `patch`), full NSIDs, or `prefix.*` patterns (repeatable or comma-separated). `--timeout` exits with status 8 if the stream does not finish in time; `--no-reconnect` exits when the connection closes; `--pretty` prints indented JSON (and implies `--json`).
 
 If a write loses its connection, inspect remote state before retrying. The server may have accepted the request.
