@@ -27,7 +27,7 @@ func newAuthSwitchCommand(service *app.Service) *cobra.Command {
 
 func renderAuthSwitch(writer io.Writer, account *app.AuthAccountResult) {
 	styles := authOutputStylesFor(writer)
-	writeAuthHeading(writer, styles.active, "✓", "Active account changed")
+	writeAuthHeading(writer, styles, styles.active, "✓", "Active account changed")
 	writeAuthDetail(writer, styles, "Account", styles.value.Render(account.Handle))
 	writeAuthDetail(writer, styles, "DID", styles.dim.Render(account.DID))
 	writeAuthDetail(writer, styles, "Method", account.Method)

@@ -228,7 +228,7 @@ func renderGitCommits(writer io.Writer, list *app.GitCommitListResult) {
 
 func renderGitCommitsWithTarget(writer io.Writer, list *app.GitCommitListResult, displayRepo string) {
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		renderPlainGitCommits(writer, list)
 		return
 	}
@@ -344,7 +344,7 @@ func renderGitBranches(writer io.Writer, list *app.GitBranchListResult) {
 
 func renderGitBranchesWithTarget(writer io.Writer, list *app.GitBranchListResult, displayRepo string) {
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		renderPlainGitBranches(writer, list)
 		return
 	}

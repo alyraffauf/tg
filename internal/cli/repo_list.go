@@ -54,7 +54,7 @@ func renderRepoTable(writer io.Writer, items []app.RepoItem, includeStars bool) 
 		return
 	}
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		rows := repoRows(items, includeStars)
 		if includeStars {
 			for i, repo := range items {

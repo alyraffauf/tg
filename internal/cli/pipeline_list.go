@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/internal/app"
@@ -84,7 +83,7 @@ func renderPipelineList(writer io.Writer, pipelines []app.Pipeline) {
 		})
 	}
 	header := []string{"ID", "COMMIT", "TRIGGER", "STATUS", "CREATED"}
-	if caps.interactive {
+	if caps.richLayout() {
 		renderRuledTable(writer, header, rows, theme, ruledTableOptions{
 			preStyled: []bool{false, false, false, true},
 		})
@@ -159,8 +158,8 @@ func pipelineStatusSummaryWithTheme(theme uiTheme, workflows []app.PipelineWorkf
 	for _, status := range statuses {
 		if count := counts[status.name]; count > 0 {
 			part := status.symbol + " " + strconv.Itoa(count) + " " + status.label
-			if terminalColor := theme.workflowStatusColor(status.name); terminalColor != nil {
-				part = lipgloss.NewStyle().Foreground(terminalColor).Render(part)
+			if style, ok := theme.workflowStatusStyle(status.name); ok {
+				part = style.Render(part)
 			}
 			parts = append(parts, part)
 		}

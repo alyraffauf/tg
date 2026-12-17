@@ -250,7 +250,7 @@ func renderAuthLoginOutput(cmd *cobra.Command, did string) error {
 
 func renderAuthLogin(writer io.Writer, did string) {
 	styles := authOutputStylesFor(writer)
-	writeAuthHeading(writer, styles.active, "✓", "Logged in")
+	writeAuthHeading(writer, styles, styles.active, "✓", "Logged in")
 	writeAuthDetail(writer, styles, "DID", styles.dim.Render(did))
 }
 

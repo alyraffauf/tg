@@ -141,17 +141,18 @@ func renderKnotInfo(writer io.Writer, info *app.KnotInfoResult) {
 
 func renderKnotMembers(writer io.Writer, result *app.KnotMemberListResult) {
 	caps := detectTerminalCaps(writer)
+	rich := caps.richLayout()
 	rows := make([][]string, 0, len(result.Items))
 	for _, member := range result.Items {
 		handle := member.Handle
 		if handle == "" {
 			handle = "-"
-			if caps.interactive {
+			if rich {
 				handle = "—"
 			}
 		}
 		created := localTimestamp(member.CreatedAt)
-		if caps.interactive {
+		if rich {
 			created = shortDate(member.CreatedAt)
 		}
 		rows = append(rows, []string{
@@ -160,7 +161,7 @@ func renderKnotMembers(writer io.Writer, result *app.KnotMemberListResult) {
 			terminalCommentText(created),
 		})
 	}
-	if !caps.interactive {
+	if !rich {
 		renderTable(writer, []string{"HANDLE", "DID", "CREATED"}, rows, "No knot members.")
 		if result.Cursor != "" {
 			_, _ = fmt.Fprintf(writer, "\nNext cursor: %s\n", terminalCommentText(result.Cursor))

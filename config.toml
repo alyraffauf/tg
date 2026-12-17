@@ -41,3 +41,24 @@ protocol = "ssh"
 # retry-delay = "250ms"
 # What to do when attestation fails after retries: "defer" (default), "rollback", or "keep".
 # on-attest-failure = "defer"
+
+[ui]
+# When to colorize output: "auto" (default), "always", or "never".
+color = "auto"
+
+# When to emit OSC 8 terminal hyperlinks: "auto" (default), "always", or "never".
+hyperlinks = "auto"
+
+# Terminal graphics protocol for avatars: "auto" (default), "kitty", or "none".
+graphics = "auto"
+
+# Optional semantic style overrides for interactive output.
+# Values may be a color string ("cyan", "bright red", "ansi-color-75", "#7AA2F7", "default")
+# or a style table ({ fg, bg, bold, dim, italic, underline, reverse, strikethrough }).
+# [colors]
+# heading = { fg = "#F0F6FC", bold = true }
+# identifier = "cyan"
+# "state open" = "green"
+# "state closed" = "red"
+# "diff added" = "green"
+# "diff removed" = "red"

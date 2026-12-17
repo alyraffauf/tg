@@ -56,27 +56,10 @@ comment in your browser, use "tg browse --comment <record-key | at://...>".`,
 			}
 			return output(cmd, view, func(view *app.ViewResult) {
 				out := cmd.OutOrStdout()
-				plainFields := []detailField{
-					{"Title", view.Title},
-					{"Status", view.State},
-					{"Author", view.Author.Handle},
-					{"Created", localTimestamp(view.CreatedAt)},
-				}
-				if labels := labelNames(view.Labels); labels != "" {
-					plainFields = append(plainFields, detailField{"Labels", labels})
-				}
-				renderDetailDocument(out, detailDocument{
-					title:       view.Title,
-					identifier:  "#" + view.Rkey,
-					state:       view.State,
-					meta:        []string{view.Author.Handle, localTimestamp(view.CreatedAt)},
-					labels:      view.Labels,
-					body:        view.Body,
-					plainFields: plainFields,
-				})
-				if showComments {
-					renderTicketComments(out, view.Comments)
-				}
+				fetcher, _ := service.(avatarFetcher)
+				avatars := loadAvatarsForWriter(ctx, fetcher, out, ticketViewAvatarDIDs(view, showComments))
+				avatars.transmit(out)
+				renderIssueView(out, view, avatars, showComments)
 			})
 		},
 	}
@@ -86,7 +69,55 @@ comment in your browser, use "tg browse --comment <record-key | at://...>".`,
 	return command
 }
 
+func renderIssueView(out io.Writer, view *app.ViewResult, avatars *avatarSet, showComments bool) {
+	theme := themeFor(out)
+	plainFields := []detailField{
+		{"Title", view.Title},
+		{"Status", view.State},
+		{"Author", view.Author.Handle},
+		{"Created", localTimestamp(view.CreatedAt)},
+	}
+	if labels := labelNames(view.Labels); labels != "" {
+		plainFields = append(plainFields, detailField{"Labels", labels})
+	}
+	authorMeta := view.Author.Handle
+	if avatars.has(view.Author.DID) {
+		authorMeta = avatars.prefix(view.Author.DID, theme.muted.Render(sanitizeTerminalText(view.Author.Handle)))
+	}
+	renderDetailDocument(out, detailDocument{
+		title:       view.Title,
+		identifier:  "#" + view.Rkey,
+		state:       view.State,
+		meta:        []string{authorMeta, localTimestamp(view.CreatedAt)},
+		labels:      view.Labels,
+		body:        view.Body,
+		plainFields: plainFields,
+	})
+	if showComments {
+		renderTicketCommentsWithAvatars(out, view.Comments, avatars)
+	}
+}
+
+func ticketViewAvatarDIDs(view *app.ViewResult, includeComments bool) []string {
+	dids := make([]string, 0, 1+len(view.Comments))
+	if view.Author.DID != "" {
+		dids = append(dids, view.Author.DID)
+	}
+	if includeComments {
+		for _, comment := range view.Comments {
+			if comment.Author.DID != "" {
+				dids = append(dids, comment.Author.DID)
+			}
+		}
+	}
+	return dids
+}
+
 func renderTicketComments(writer io.Writer, comments []app.Comment) {
+	renderTicketCommentsWithAvatars(writer, comments, nil)
+}
+
+func renderTicketCommentsWithAvatars(writer io.Writer, comments []app.Comment, avatars *avatarSet) {
 	caps := detectTerminalCaps(writer)
 	if len(comments) == 0 {
 		_, _ = fmt.Fprintln(writer, "\nNo comments.")
@@ -97,7 +128,7 @@ func renderTicketComments(writer io.Writer, comments []app.Comment) {
 	if width <= 0 {
 		width = defaultTerminalWidth
 	}
-	if caps.interactive {
+	if caps.richLayout() {
 		_ = writeStyledWithCaps(writer, caps, "\n"+theme.heading.Render(fmt.Sprintf("Comments (%d)", len(comments)))+"\n")
 	} else {
 		_, _ = fmt.Fprintf(writer, "\nComments (%d):\n", len(comments))
@@ -110,8 +141,9 @@ func renderTicketComments(writer io.Writer, comments []app.Comment) {
 		if comment.Commit != nil && comment.Commit.OID != "" {
 			header += " (pinned to " + terminalCommentText(shortCommit(comment.Commit.OID)) + ")"
 		}
-		if caps.interactive {
-			_ = writeStyledWithCaps(writer, caps, "\n"+theme.renderRule(width)+"\n"+theme.muted.Render(header)+"\n\n")
+		if caps.richLayout() {
+			styledHeader := avatars.prefix(comment.Author.DID, theme.muted.Render(header))
+			_ = writeStyledWithCaps(writer, caps, "\n"+theme.renderRule(width)+"\n"+styledHeader+"\n\n")
 		} else {
 			_, _ = fmt.Fprintf(writer, "\n--- %s ---\n", header)
 		}

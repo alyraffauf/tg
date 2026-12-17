@@ -121,7 +121,10 @@ func runRepoCollaboratorsList(cmd *cobra.Command, service *app.Service, repoFlag
 		renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
 		return err
 	}, func(res *app.CollaboratorListResult) {
-		renderCollaboratorList(cmd.OutOrStdout(), res.Items)
+		out := cmd.OutOrStdout()
+		avatars := loadAvatarsForWriter(ctx, service, out, collaboratorAvatarDIDs(res.Items))
+		avatars.transmit(out)
+		renderCollaboratorListWithAvatars(out, res.Items, avatars)
 		renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
 	})
 }
@@ -150,14 +153,27 @@ func renderCollaboratorChange(writer io.Writer, result *app.CollaboratorChangeRe
 	_, _ = fmt.Fprintf(writer, "Added collaborator %s to %s\n", subject, repo)
 }
 
-func renderCollaboratorList(writer io.Writer, items []app.Collaborator) {
+func collaboratorAvatarDIDs(items []app.Collaborator) []string {
+	dids := make([]string, 0, len(items)*2)
+	for _, item := range items {
+		if item.Subject.DID != "" {
+			dids = append(dids, item.Subject.DID)
+		}
+		if item.AddedBy.DID != "" {
+			dids = append(dids, item.AddedBy.DID)
+		}
+	}
+	return dids
+}
+
+func renderCollaboratorListWithAvatars(writer io.Writer, items []app.Collaborator, avatars *avatarSet) {
 	header := []string{"COLLABORATOR", "ADDED BY", "EFFECTIVE", "VERIFIED"}
 	if len(items) == 0 {
 		renderTable(writer, header, nil, "No collaborators found.")
 		return
 	}
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		rows := make([][]string, 0, len(items))
 		for _, item := range items {
 			verified := ""
@@ -177,19 +193,30 @@ func renderCollaboratorList(writer io.Writer, items []app.Collaborator) {
 
 	theme := newTheme(caps)
 	rows := make([][]string, 0, len(items))
+	useAvatars := avatars != nil
 	for _, item := range items {
 		verified := "—"
 		if item.VerifiedAt != "" {
 			verified = "✓ " + shortDate(item.VerifiedAt)
 		}
+		subject := sanitizeTerminalText(item.Subject.Handle)
+		addedBy := sanitizeTerminalText(item.AddedBy.Handle)
+		if useAvatars {
+			subject = avatars.prefix(item.Subject.DID, theme.bold.Render(subject))
+			addedBy = avatars.prefix(item.AddedBy.DID, theme.muted.Render(addedBy))
+		}
 		rows = append(rows, []string{
-			sanitizeTerminalText(item.Subject.Handle),
-			sanitizeTerminalText(item.AddedBy.Handle),
+			subject,
+			addedBy,
 			shortDate(item.EffectiveSince),
 			verified,
 		})
 	}
-	out := formatRuledTable(header, rows, theme, ruledTableOptions{})
+	opts := ruledTableOptions{}
+	if useAvatars {
+		opts.preStyled = []bool{true, true}
+	}
+	out := formatRuledTable(header, rows, theme, opts)
 	out += theme.renderSummaryFooter(pluralCount(len(items), "collaborator", "collaborators"))
 	_ = writeStyledWithCaps(writer, caps, out)
 }

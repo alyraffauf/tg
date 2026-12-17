@@ -21,6 +21,7 @@ type detailField struct {
 
 type detailDocument struct {
 	title       string
+	titlePrefix string
 	identifier  string
 	subtitle    string
 	state       string
@@ -36,7 +37,7 @@ type detailDocument struct {
 // interactive terminals. Piped output stays plain key/value pairs + raw body.
 func renderDetailDocument(writer io.Writer, doc detailDocument) {
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		renderDetail(writer, doc.plainFields, doc.body)
 		return
 	}
@@ -49,7 +50,7 @@ func renderDetailDocument(writer io.Writer, doc detailDocument) {
 	contentWidth := max(1, width-2)
 
 	var headerLines []string
-	if titleLine := formatDetailTitleLine(doc.title, doc.identifier, theme, contentWidth); titleLine != "" {
+	if titleLine := formatDetailTitleLine(doc.titlePrefix, doc.title, doc.identifier, theme, contentWidth); titleLine != "" {
 		headerLines = append(headerLines, titleLine)
 	}
 	if doc.subtitle != "" {
@@ -136,20 +137,26 @@ func detailBlockStyle(caps terminalCaps, theme uiTheme, state string) lipgloss.S
 	return blockStyle.BorderForeground(accent)
 }
 
-func formatDetailTitleLine(title, identifier string, theme uiTheme, maxWidth int) string {
+func formatDetailTitleLine(titlePrefix, title, identifier string, theme uiTheme, maxWidth int) string {
+	prefix := ""
+	prefixWidth := 0
+	if titlePrefix != "" {
+		prefix = titlePrefix + " "
+		prefixWidth = lipgloss.Width(prefix)
+	}
 	switch {
 	case title == "" && identifier == "":
-		return ""
+		return strings.TrimRight(prefix, " ")
 	case title == "":
-		return theme.identifier.Render(wrapTextHard(identifier, maxWidth))
+		return prefix + theme.identifier.Render(wrapTextHard(identifier, max(1, maxWidth-prefixWidth)))
 	case identifier == "":
-		return theme.heading.Render(wrapTextHard(title, maxWidth))
+		return prefix + theme.heading.Render(wrapTextHard(title, max(1, maxWidth-prefixWidth)))
 	}
 	combined := title + "  " + identifier
-	if lipgloss.Width(combined) <= maxWidth {
-		return theme.heading.Render(title) + "  " + theme.identifier.Render(identifier)
+	if prefixWidth+lipgloss.Width(combined) <= maxWidth {
+		return prefix + theme.heading.Render(title) + "  " + theme.identifier.Render(identifier)
 	}
-	return theme.heading.Render(wrapTextHard(title, maxWidth)) + "\n" + theme.identifier.Render(wrapTextHard(identifier, maxWidth))
+	return prefix + theme.heading.Render(wrapTextHard(title, max(1, maxWidth-prefixWidth))) + "\n" + theme.identifier.Render(wrapTextHard(identifier, maxWidth))
 }
 
 func formatDetailSummaryLine(state string, meta []string, theme uiTheme, maxWidth int) string {
@@ -210,7 +217,7 @@ func renderDetail(writer io.Writer, fields []detailField, body string) {
 		}
 		fmt.Fprintf(&out, "%s%s\n", labelStyle.Render(field.label+":"), value)
 	}
-	if caps.interactive {
+	if caps.richLayout() {
 		_ = writeStyledWithCaps(writer, caps, out.String())
 	} else {
 		_, _ = fmt.Fprint(writer, out.String())
@@ -237,7 +244,7 @@ func labelColumnWidth(fields []detailField) int {
 }
 
 func renderMarkdownWithCaps(writer io.Writer, body string, caps terminalCaps) {
-	if !caps.interactive || !caps.colorEnabled {
+	if !caps.colorEnabled {
 		_, _ = fmt.Fprintln(writer, body)
 		return
 	}

@@ -133,7 +133,7 @@ func renderRecordJSONPayload(writer io.Writer, raw []byte) {
 	if json.Indent(&pretty, raw, "", "  ") == nil {
 		text = terminalCommentText(pretty.String())
 	}
-	if !caps.interactive {
+	if !caps.richLayout() {
 		_, _ = fmt.Fprintf(writer, "\n%s\n", text)
 		return
 	}
@@ -147,12 +147,13 @@ func renderRecordJSONPayload(writer io.Writer, raw []byte) {
 
 func renderRecordListResult(writer io.Writer, list *app.RecordListResult) {
 	caps := detectTerminalCaps(writer)
+	rich := caps.richLayout()
 	rows := make([][]string, 0, len(list.Items))
 	for _, item := range list.Items {
 		cidVal := item.CID
 		if cidVal == "" {
 			cidVal = "-"
-			if caps.interactive {
+			if rich {
 				cidVal = "—"
 			}
 		}
@@ -161,7 +162,7 @@ func renderRecordListResult(writer io.Writer, list *app.RecordListResult) {
 			terminalCommentText(cidVal),
 		})
 	}
-	if !caps.interactive {
+	if !rich {
 		renderTable(writer, []string{"URI", "CID"}, rows, "No records found.")
 		if list.Cursor != "" {
 			_, _ = fmt.Fprintf(writer, "\nNext cursor: %s\n", terminalCommentText(list.Cursor))
@@ -195,7 +196,7 @@ func renderRecordListResult(writer io.Writer, list *app.RecordListResult) {
 
 func renderRecordHistory(writer io.Writer, history *app.RecordHistoryResult) {
 	caps := detectTerminalCaps(writer)
-	rows := buildRecordHistoryRows(history.Versions, caps.interactive)
+	rows := buildRecordHistoryRows(history.Versions, caps.richLayout())
 	renderTable(writer, []string{"CHANGE", "EDITOR", "CREATED", "CID", "ATTESTATION"}, rows, "No recorded versions.")
 	renderRecordHistoryValues(writer, caps, history.Versions)
 	renderRecordHistoryWarnings(writer, caps, history.UnreadEditors)
@@ -241,7 +242,7 @@ func renderRecordHistoryValues(writer io.Writer, caps terminalCaps, versions []a
 		if json.Indent(&pretty, v.Value, "", "  ") == nil {
 			text = terminalCommentText(pretty.String())
 		}
-		if caps.interactive {
+		if caps.richLayout() {
 			_ = writeStyledWithCaps(writer, caps, "\n"+theme.heading.Render("Change "+sanitizeTerminalText(v.ChangeID))+"\n"+highlightJSON(text, theme)+"\n")
 			continue
 		}
@@ -251,7 +252,7 @@ func renderRecordHistoryValues(writer io.Writer, caps terminalCaps, versions []a
 
 func renderRecordHistoryWarnings(writer io.Writer, caps terminalCaps, unread []app.RecordHistoryUnread) {
 	for _, u := range unread {
-		if caps.interactive {
+		if caps.richLayout() {
 			renderWarning(writer, fmt.Sprintf("could not read attestations for %s: %s", sanitizeTerminalText(u.Editor), sanitizeTerminalText(u.Error)))
 			continue
 		}

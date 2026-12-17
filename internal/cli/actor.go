@@ -44,7 +44,10 @@ func newActorProfileCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			return output(cmd, result, func(profile *app.ActorProfileResult) {
-				renderActorProfile(cmd.OutOrStdout(), profile)
+				out := cmd.OutOrStdout()
+				avatars := loadAvatarsForWriter(cmd.Context(), service, out, []string{profile.DID})
+				avatars.transmit(out)
+				renderActorProfileWithAvatars(out, profile, avatars)
 			})
 		},
 	}
@@ -134,10 +137,16 @@ to inspect your active logged-in account.`,
 }
 
 func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
-	plainFields := actorProfilePlainFields(profile)
+	renderActorProfileWithAvatars(writer, profile, nil)
+}
+
+func renderActorProfileWithAvatars(writer io.Writer, profile *app.ActorProfileResult, avatars *avatarSet) {
+	theme := themeFor(writer)
+	plainFields := actorProfilePlainFields(profile, theme)
 	if !profile.HasProfile {
 		renderDetailDocument(writer, detailDocument{
 			title:       actorDisplayTitle(profile),
+			titlePrefix: avatars.placeholder(profile.DID),
 			identifier:  sanitizeTerminalText(profile.DID),
 			fields:      []detailField{{"Profile", "none"}},
 			plainFields: plainFields,
@@ -145,7 +154,6 @@ func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
 		return
 	}
 
-	theme := themeFor(writer)
 	state := ""
 	if profile.IsOrganization {
 		state = "organization"
@@ -165,10 +173,7 @@ func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
 	if len(profile.Links) > 0 {
 		links := make([]string, 0, len(profile.Links))
 		for _, link := range profile.Links {
-			text := sanitizeTerminalText(link)
-			if theme.caps.colorEnabled {
-				text = renderHyperlink(theme, text)
-			}
+			text := renderHyperlink(theme, sanitizeTerminalText(link))
 			links = append(links, text)
 		}
 		fields = append(fields, detailField{"Links", strings.Join(links, theme.subtle.Render(" · "))})
@@ -186,6 +191,7 @@ func renderActorProfile(writer io.Writer, profile *app.ActorProfileResult) {
 
 	renderDetailDocument(writer, detailDocument{
 		title:       actorDisplayTitle(profile),
+		titlePrefix: avatars.placeholder(profile.DID),
 		identifier:  sanitizeTerminalText(profile.DID),
 		state:       state,
 		meta:        meta,
@@ -202,7 +208,7 @@ func actorDisplayTitle(profile *app.ActorProfileResult) string {
 	return sanitizeTerminalText(profile.DID)
 }
 
-func actorProfilePlainFields(profile *app.ActorProfileResult) []detailField {
+func actorProfilePlainFields(profile *app.ActorProfileResult, theme uiTheme) []detailField {
 	fields := []detailField{
 		{"DID", terminalCommentText(profile.DID)},
 	}
@@ -227,7 +233,7 @@ func actorProfilePlainFields(profile *app.ActorProfileResult) []detailField {
 	if len(profile.Links) > 0 {
 		links := make([]string, 0, len(profile.Links))
 		for _, link := range profile.Links {
-			links = append(links, terminalCommentText(link))
+			links = append(links, renderHyperlink(theme, terminalCommentText(link)))
 		}
 		fields = append(fields, detailField{"Links", strings.Join(links, ", ")})
 	}
@@ -250,7 +256,7 @@ func renderActorActivity(writer io.Writer, activity *app.ActorActivityResult) {
 		return
 	}
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		rows := make([][]string, 0, len(activity.Months))
 		for _, month := range activity.Months {
 			rows = append(rows, []string{
@@ -367,7 +373,7 @@ func renderActorSearch(writer io.Writer, found *app.ActorSearchResult) {
 		})
 	}
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		renderPlainTable(writer, []string{"HANDLE", "DID"}, rows)
 		return
 	}

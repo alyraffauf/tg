@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -51,6 +52,9 @@ func newRootWithAccount(service *app.Service, defaultKnot, defaultSSHPort, defau
 	}
 	configureRoot(rootCmd)
 	_ = rootCmd.RegisterFlagCompletionFunc("act-as", completeHandleFlag(service))
+	_ = rootCmd.RegisterFlagCompletionFunc("color", completeStaticValues("auto", "always", "never"))
+	_ = rootCmd.RegisterFlagCompletionFunc("hyperlinks", completeStaticValues("auto", "always", "never"))
+	_ = rootCmd.RegisterFlagCompletionFunc("graphics", completeStaticValues("auto", "kitty", "none"))
 
 	auth := newAuthCommand(service)
 	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthSetupGitCommand(service, explicitAccount, accountExplicit), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
@@ -93,11 +97,15 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		renderError(errorOutput, err)
 		return err
 	}
+	prevTerminalConfig := getTerminalConfig()
+	defer setTerminalConfig(prevTerminalConfig)
+	applyEarlyColorFlag(flags, prevTerminalConfig)
 	cfg, err := loadConfig(flags)
 	if err != nil {
 		renderError(errorOutput, err)
 		return err
 	}
+	setTerminalConfig(cfg.UI)
 	progressOutput := output
 	if flags.StructuredOutput {
 		progressOutput = errorOutput
@@ -126,6 +134,16 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		renderError(errorOutput, err)
 	}
 	return err
+}
+
+func applyEarlyColorFlag(flags flagSettings, base terminalConfig) {
+	if !flags.ColorSet {
+		return
+	}
+	if parsed, err := parseColorMode(flags.Color); err == nil {
+		base.Color = parsed
+		setTerminalConfig(base)
+	}
 }
 
 func configureService(service *app.Service, cfg settings) error {
@@ -200,6 +218,9 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	writeBackoff, _ := flags.GetString("write-backoff")
 	writeRetryDelay, _ := flags.GetDuration("write-retry-delay")
 	onAttestFailure, _ := flags.GetString("on-attest-failure")
+	colorFlag, _ := flags.GetString("color")
+	hyperlinksFlag, _ := flags.GetString("hyperlinks")
+	graphicsFlag, _ := flags.GetString("graphics")
 	jsonOutput, _ := flags.GetBool("json")
 	markdownOutput, _ := flags.GetBool("markdown")
 	prettyOutput, _ := command.Flags().GetBool("pretty")
@@ -222,6 +243,9 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		WriteBackoff: writeBackoff, WriteBackoffSet: flags.Changed("write-backoff"),
 		WriteRetryDelay: writeRetryDelay, WriteRetryDelaySet: flags.Changed("write-retry-delay"),
 		OnAttestFailure: onAttestFailure, OnAttestFailureSet: flags.Changed("on-attest-failure"),
+		Color: colorFlag, ColorSet: flags.Changed("color"),
+		Hyperlinks: hyperlinksFlag, HyperlinksSet: flags.Changed("hyperlinks"),
+		Graphics: graphicsFlag, GraphicsSet: flags.Changed("graphics"),
 		StructuredOutput: jsonOutput || markdownOutput || prettyOutput,
 	}, nil
 }
@@ -246,4 +270,19 @@ func configureRoot(rootCmd *cobra.Command) {
 	rootCmd.PersistentFlags().String("write-backoff", string(app.DefaultWriteBackoff), "Retry backoff strategy for writes: none, constant, or exponential")
 	rootCmd.PersistentFlags().Duration("write-retry-delay", app.DefaultWriteRetryDelay, "Initial delay before retrying a write (e.g. 250ms)")
 	rootCmd.PersistentFlags().String("on-attest-failure", string(app.DefaultOnAttestFailure), "Action when write attestation fails after retries: defer, rollback, or keep")
+	rootCmd.PersistentFlags().String("color", string(colorAuto), "When to colorize output: auto, always, or never")
+	rootCmd.PersistentFlags().String("hyperlinks", string(hyperlinksAuto), "When to emit OSC 8 terminal hyperlinks: auto, always, or never")
+	rootCmd.PersistentFlags().String("graphics", string(graphicsAuto), "Terminal graphics protocol for avatars: auto, kitty, or none")
+}
+
+func completeStaticValues(values ...string) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		var matches []string
+		for _, value := range values {
+			if strings.HasPrefix(value, toComplete) {
+				matches = append(matches, value)
+			}
+		}
+		return matches, cobra.ShellCompDirectiveNoFileComp
+	}
 }

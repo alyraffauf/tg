@@ -44,7 +44,7 @@ class FakeTG:
         )
 
     @property
-    def requests(self) -> list[dict[str, Any]]:
+    def raw_requests(self) -> list[dict[str, Any]]:
         path = self.scenario_path.with_suffix(".requests")
         return (
             [json.loads(line) for line in path.read_text().splitlines()]
@@ -52,20 +52,34 @@ class FakeTG:
             else []
         )
 
+    @property
+    def requests(self) -> list[dict[str, Any]]:
+        normalized: list[dict[str, Any]] = []
+        for request in self.raw_requests:
+            args = request["arguments"]
+            assert args[:4] == [
+                "--json",
+                "--color=never",
+                "--hyperlinks=never",
+                "--graphics=none",
+            ], f"expected terminal decoration flags after --json, got {args!r}"
+            normalized.append({**request, "arguments": [args[0], *args[4:]]})
+        return normalized
+
     def runner(self, **settings: Any) -> TGRunner:
         return TGRunner(TGConfig(executable=str(self.executable), **settings))
 
     async def wait_ready(self) -> dict[str, Any]:
         async with asyncio.timeout(5):
-            while not self.requests:
+            while not self.raw_requests:
                 await asyncio.sleep(0.01)
-        return self.requests[-1]
+        return self.raw_requests[-1]
 
     async def assert_stopped(self) -> None:
         async with asyncio.timeout(5):
             while any(
                 process_running(request[key])
-                for request in self.requests
+                for request in self.raw_requests
                 for key in ("pid", "child_pid")
             ):
                 await asyncio.sleep(0.01)
@@ -97,7 +111,7 @@ def fake_tg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeTG]
     monkeypatch.setenv("TGMCP_TEST_SCENARIO", str(fake.scenario_path))
     monkeypatch.setattr(server, "runner", fake.runner())
     yield fake
-    for request in fake.requests:
+    for request in fake.raw_requests:
         try:
             if os.name == "posix":
                 os.killpg(request["pid"], signal.SIGKILL)

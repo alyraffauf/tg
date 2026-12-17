@@ -84,12 +84,20 @@ var (
 )
 
 type terminalCaps struct {
-	interactive    bool
-	colorEnabled   bool
-	darkBackground bool
-	width          int
-	profile        colorprofile.Profile
-	hasProfile     bool
+	interactive       bool
+	colorEnabled      bool
+	hyperlinksEnabled bool
+	graphicsEnabled   bool
+	darkBackground    bool
+	width             int
+	profile           colorprofile.Profile
+	hasProfile        bool
+}
+
+// richLayout reports whether human renderers should use styled terminal layout
+// (either on an interactive TTY or when colors are forced via ui.color=always).
+func (caps terminalCaps) richLayout() bool {
+	return caps.interactive || caps.colorEnabled
 }
 
 func detectTerminalCaps(writer io.Writer) terminalCaps {
@@ -103,36 +111,91 @@ func detectJSONTerminalCaps(writer io.Writer) terminalCaps {
 }
 
 func detectTerminalCapsWithProbe(writer io.Writer, allowBackgroundProbe bool) terminalCaps {
+	cfg := getTerminalConfig()
 	interactive := isTerminal(writer)
-	if !interactive {
-		return terminalCaps{}
-	}
+	file := asFile(writer)
 
 	caps := terminalCaps{
-		interactive:    true,
-		colorEnabled:   allowsColor(),
+		interactive:    interactive,
 		darkBackground: true,
-		width:          terminalWidth(writer),
+	}
+	if interactive {
+		caps.width = terminalWidth(writer)
 	}
 
-	file := asFile(writer)
-	if caps.colorEnabled && file != nil {
-		profile := cachedColorProfile(file)
-		caps.profile = profile
-		caps.hasProfile = true
-		if profile <= colorprofile.Ascii {
-			caps.colorEnabled = false
-		}
-	}
+	resolveCapsColor(&caps, cfg.Color, file)
+	caps.hyperlinksEnabled = resolveCapsHyperlinks(cfg.Hyperlinks, interactive)
+	caps.graphicsEnabled = resolveCapsGraphics(cfg.Graphics, caps)
 
 	if caps.colorEnabled {
 		if dark, ok := darkBackgroundFromEnv(); ok {
 			caps.darkBackground = dark
-		} else if allowBackgroundProbe && file != nil && isTerminal(os.Stdin) {
+		} else if allowBackgroundProbe && interactive && file != nil && isTerminal(os.Stdin) {
 			caps.darkBackground = cachedDarkBackground(file)
 		}
 	}
 	return caps
+}
+
+func resolveCapsColor(caps *terminalCaps, mode colorMode, file *os.File) {
+	switch mode {
+	case colorNever:
+		caps.colorEnabled = false
+		if file != nil {
+			caps.profile = colorprofile.NoTTY
+			caps.hasProfile = true
+		}
+	case colorAlways:
+		caps.colorEnabled = true
+		if file != nil {
+			profile := cachedColorProfile(file)
+			if profile <= colorprofile.Ascii {
+				profile = colorprofile.TrueColor
+			}
+			caps.profile = profile
+			caps.hasProfile = true
+		}
+	case colorAuto, "":
+		if !caps.interactive || !allowsColor() {
+			return
+		}
+		caps.colorEnabled = true
+		if file != nil {
+			profile := cachedColorProfile(file)
+			caps.profile = profile
+			caps.hasProfile = true
+			if profile <= colorprofile.Ascii {
+				caps.colorEnabled = false
+			}
+		}
+	}
+}
+
+func resolveCapsHyperlinks(mode hyperlinksMode, interactive bool) bool {
+	switch mode {
+	case hyperlinksAlways:
+		return true
+	case hyperlinksNever:
+		return false
+	case hyperlinksAuto, "":
+		return interactive && allowsColor()
+	default:
+		return false
+	}
+}
+
+func resolveCapsGraphics(mode graphicsMode, caps terminalCaps) bool {
+	capable := caps.interactive && caps.colorEnabled && (!caps.hasProfile || caps.profile == colorprofile.TrueColor)
+	switch mode {
+	case graphicsNone:
+		return false
+	case graphicsKitty:
+		return capable
+	case graphicsAuto, "":
+		return capable && supportsKittyGraphics()
+	default:
+		return false
+	}
 }
 
 func cachedColorProfile(file *os.File) colorprofile.Profile {
@@ -195,12 +258,6 @@ func allowsColor() bool {
 	return true
 }
 
-// writeStyled writes rendered output to writer, downsampling TrueColor to the
-// terminal's cached color profile when writing to a real file.
-func writeStyled(writer io.Writer, text string) {
-	_ = writeStyledErr(writer, text)
-}
-
 func writeStyledErr(writer io.Writer, text string) error {
 	if file := asFile(writer); file != nil {
 		profileWriter := colorprofile.Writer{
@@ -215,6 +272,10 @@ func writeStyledErr(writer io.Writer, text string) error {
 }
 
 func writeStyledWithCaps(writer io.Writer, caps terminalCaps, text string) error {
+	if !caps.colorEnabled {
+		_, err := fmt.Fprint(writer, text)
+		return err
+	}
 	if file := asFile(writer); file != nil && caps.hasProfile {
 		profileWriter := colorprofile.Writer{
 			Forward: file,
@@ -226,12 +287,36 @@ func writeStyledWithCaps(writer io.Writer, caps terminalCaps, text string) error
 	return writeStyledErr(writer, text)
 }
 
-// renderHyperlink renders url as an OSC 8 hyperlink on interactive terminals
-func renderHyperlink(theme uiTheme, url string) string {
-	if !theme.caps.interactive {
-		return url
+// linkableURL reports whether rawURL is safe to wrap in an OSC 8 hyperlink.
+func linkableURL(rawURL string) bool {
+	if !strings.HasPrefix(rawURL, "https://") && !strings.HasPrefix(rawURL, "http://") {
+		return false
 	}
-	return theme.identifier.Hyperlink(url).Render(url)
+	for _, r := range rawURL {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// renderHyperlink renders url as an OSC 8 hyperlink when hyperlinks are enabled.
+func renderHyperlink(theme uiTheme, url string) string {
+	return renderHyperlinkText(theme, url, url)
+}
+
+// renderHyperlinkText renders label linked to url when hyperlinks are enabled.
+func renderHyperlinkText(theme uiTheme, url, label string) string {
+	if !theme.caps.hyperlinksEnabled || !linkableURL(url) {
+		if theme.caps.colorEnabled {
+			return theme.link.Render(label)
+		}
+		return label
+	}
+	if theme.caps.colorEnabled {
+		return theme.link.Hyperlink(url).Render(label)
+	}
+	return lipgloss.NewStyle().Hyperlink(url).Render(label)
 }
 
 type uiTheme struct {
@@ -247,6 +332,7 @@ type uiTheme struct {
 	active     lipgloss.Style
 	warning    lipgloss.Style
 	error      lipgloss.Style
+	link       lipgloss.Style
 	directory  lipgloss.Style
 	commitHash lipgloss.Style
 	symlink    lipgloss.Style
@@ -258,6 +344,14 @@ type uiTheme struct {
 	jsonBool   lipgloss.Style
 	jsonNull   lipgloss.Style
 	jsonPunct  lipgloss.Style
+
+	diffHeader  lipgloss.Style
+	diffHunk    lipgloss.Style
+	diffAdded   lipgloss.Style
+	diffRemoved lipgloss.Style
+
+	stateStyles  map[string]lipgloss.Style
+	statusStyles map[string]lipgloss.Style
 
 	openColor      color.Color
 	closedColor    color.Color
@@ -300,6 +394,7 @@ func newTheme(caps terminalCaps) uiTheme {
 	theme.active = lipgloss.NewStyle().Bold(true).Foreground(theme.openColor)
 	theme.warning = lipgloss.NewStyle().Bold(true).Foreground(theme.draftColor)
 	theme.error = lipgloss.NewStyle().Bold(true).Foreground(theme.closedColor)
+	theme.link = theme.identifier
 	theme.directory = lipgloss.NewStyle().Bold(true).Foreground(theme.accentColor)
 	theme.commitHash = lipgloss.NewStyle().Foreground(theme.draftColor)
 	theme.symlink = lipgloss.NewStyle().Foreground(theme.mergedColor)
@@ -312,11 +407,121 @@ func newTheme(caps terminalCaps) uiTheme {
 	theme.jsonNull = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#CF222E"), lipgloss.Color("#F7768E")))
 	theme.jsonPunct = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#6B7280"), lipgloss.Color("#6E7681")))
 
+	theme.diffHeader = lipgloss.NewStyle().Bold(true).TabWidth(lipgloss.NoTabConversion)
+	theme.diffHunk = lipgloss.NewStyle().Foreground(theme.runningColor).TabWidth(lipgloss.NoTabConversion)
+	theme.diffAdded = lipgloss.NewStyle().Foreground(theme.openColor).TabWidth(lipgloss.NoTabConversion)
+	theme.diffRemoved = lipgloss.NewStyle().Foreground(theme.closedColor).TabWidth(lipgloss.NoTabConversion)
+
 	theme.badgeFallback = pick(lipgloss.Color("#E5E7EB"), lipgloss.Color("#30363D"))
 	theme.badgeDarkText = lipgloss.Color("#0D1117")
 	theme.badgeLightText = lipgloss.Color("#FFFFFF")
 
+	applyColorOverrides(&theme, getTerminalConfig().Colors)
 	return theme
+}
+
+func applyColorOverrides(theme *uiTheme, overrides map[string]styleSpec) {
+	if len(overrides) == 0 {
+		return
+	}
+	applyAlias := func(dst *lipgloss.Style, keys ...string) {
+		for _, k := range keys {
+			if spec, ok := overrides[k]; ok {
+				*dst = spec.apply(*dst)
+			}
+		}
+	}
+
+	applyAlias(&theme.heading, "heading")
+	applyAlias(&theme.title, "title")
+	applyAlias(&theme.bold, "bold")
+	applyAlias(&theme.identifier, "id", "identifier")
+	theme.link = theme.identifier
+	applyAlias(&theme.link, "hyperlink", "link")
+	applyAlias(&theme.muted, "punct", "muted")
+	applyAlias(&theme.subtle, "rest", "subtle")
+	applyAlias(&theme.rule, "rule")
+	applyAlias(&theme.active, "active")
+	applyAlias(&theme.warning, "warning heading", "warning")
+	applyAlias(&theme.error, "error heading", "error")
+	applyAlias(&theme.directory, "directory")
+	applyAlias(&theme.commitHash, "commit-hash", "commit")
+	applyAlias(&theme.symlink, "symlink")
+	applyAlias(&theme.submodule, "submodule")
+	applyAlias(&theme.jsonKey, "json key")
+	applyAlias(&theme.jsonString, "json string")
+	applyAlias(&theme.jsonNumber, "json number")
+	applyAlias(&theme.jsonBool, "json bool")
+	applyAlias(&theme.jsonNull, "json null")
+	applyAlias(&theme.jsonPunct, "json punct")
+	applyAlias(&theme.diffHeader, "diff header")
+	applyAlias(&theme.diffHunk, "diff hunk")
+	applyAlias(&theme.diffAdded, "diff added")
+	applyAlias(&theme.diffRemoved, "diff removed")
+
+	for _, k := range []string{"prefix", "accent"} {
+		if spec, ok := overrides[k]; ok && spec.fg.set && !spec.fg.isDefault {
+			theme.accentColor = spec.fg.color
+		}
+	}
+
+	applyStateColorOverrides(theme, overrides)
+	applyStatusColorOverrides(theme, overrides)
+}
+
+func applyStateColorOverrides(theme *uiTheme, overrides map[string]styleSpec) {
+	stateKeys := []struct {
+		key   string
+		name  string
+		color *color.Color
+	}{
+		{"state open", "open", &theme.openColor},
+		{"state closed", "closed", &theme.closedColor},
+		{"state merged", "merged", &theme.mergedColor},
+		{"state draft", "draft", &theme.draftColor},
+	}
+	for _, entry := range stateKeys {
+		spec, ok := overrides[entry.key]
+		if !ok {
+			continue
+		}
+		if spec.fg.set && !spec.fg.isDefault {
+			*entry.color = spec.fg.color
+		}
+		if theme.stateStyles == nil {
+			theme.stateStyles = make(map[string]lipgloss.Style)
+		}
+		theme.stateStyles[entry.name] = spec.apply(lipgloss.NewStyle().Foreground(*entry.color))
+	}
+}
+
+func applyStatusColorOverrides(theme *uiTheme, overrides map[string]styleSpec) {
+	statusKeys := []struct {
+		key  string
+		name string
+		base lipgloss.Style
+	}{
+		{"status success", "success", lipgloss.NewStyle().Foreground(theme.openColor)},
+		{"status failed", "failed", lipgloss.NewStyle().Foreground(theme.closedColor)},
+		{"status timeout", "timeout", lipgloss.NewStyle().Foreground(theme.closedColor)},
+		{"status running", "running", lipgloss.NewStyle().Foreground(theme.runningColor)},
+		{"status pending", "pending", lipgloss.NewStyle().Foreground(theme.draftColor)},
+		{"status blocked", "blocked", lipgloss.NewStyle().Foreground(theme.draftColor)},
+		{"status cancelled", "cancelled", theme.muted},
+	}
+	for _, entry := range statusKeys {
+		spec, ok := overrides[entry.key]
+		if !ok {
+			continue
+		}
+		if entry.name == "running" && spec.fg.set && !spec.fg.isDefault {
+			theme.runningColor = spec.fg.color
+		}
+		if theme.statusStyles == nil {
+			theme.statusStyles = make(map[string]lipgloss.Style)
+		}
+		theme.statusStyles[entry.name] = spec.apply(entry.base)
+	}
 }
 
 func (theme uiTheme) stateColor(state string) color.Color {
@@ -339,22 +544,79 @@ func (theme uiTheme) stateColor(state string) color.Color {
 	}
 }
 
-func (theme uiTheme) workflowStatusColor(status string) color.Color {
+func (theme uiTheme) stateStyle(state string) (lipgloss.Style, bool) {
 	if !theme.caps.colorEnabled {
-		return nil
+		return lipgloss.Style{}, false
 	}
-	status = strings.TrimLeft(strings.ToLower(status), "✓✗●○⊘ ")
-	switch status {
-	case "success", "passed":
-		return theme.openColor
-	case "failed", "timeout", "timed out":
-		return theme.closedColor
-	case "running":
-		return theme.runningColor
-	case "pending", "blocked", "awaiting approval":
-		return theme.draftColor
+	lower := strings.ToLower(state)
+	switch lower {
+	case "open", "healthy", "owner", "attested", "active", "create":
+		if style, ok := theme.stateStyles["open"]; ok {
+			return style, true
+		}
+		return lipgloss.NewStyle().Foreground(theme.openColor), true
+	case "closed", "unhealthy", "delete":
+		if style, ok := theme.stateStyles["closed"]; ok {
+			return style, true
+		}
+		return lipgloss.NewStyle().Foreground(theme.closedColor), true
+	case "merged", "completed", "knot", "spindle", "organization", "reader", "identity":
+		if style, ok := theme.stateStyles["merged"]; ok {
+			return style, true
+		}
+		return lipgloss.NewStyle().Foreground(theme.mergedColor), true
+	case "draft", "unattested", "private", "account":
+		if style, ok := theme.stateStyles["draft"]; ok {
+			return style, true
+		}
+		return lipgloss.NewStyle().Foreground(theme.draftColor), true
+	case "collaborator", "repo", "update":
+		return lipgloss.NewStyle().Foreground(theme.runningColor), true
 	default:
-		return nil
+		return lipgloss.Style{}, false
+	}
+}
+
+var workflowStatusAliases = map[string]string{
+	"success":           "success",
+	"passed":            "success",
+	"failed":            "failed",
+	"timeout":           "timeout",
+	"timed out":         "timeout",
+	"running":           "running",
+	"pending":           "pending",
+	"blocked":           "blocked",
+	"awaiting approval": "blocked",
+	"cancelled":         "cancelled",
+}
+
+func (theme uiTheme) workflowStatusStyle(status string) (lipgloss.Style, bool) {
+	if !theme.caps.colorEnabled {
+		return lipgloss.Style{}, false
+	}
+	canonical, ok := workflowStatusAliases[strings.TrimLeft(strings.ToLower(status), "✓✗●○⊘ ")]
+	if !ok {
+		return lipgloss.Style{}, false
+	}
+	if style, overridden := theme.statusStyles[canonical]; overridden {
+		return style, true
+	}
+	if canonical == "timeout" {
+		if style, overridden := theme.statusStyles["failed"]; overridden {
+			return style, true
+		}
+	}
+	switch canonical {
+	case "success":
+		return lipgloss.NewStyle().Foreground(theme.openColor), true
+	case "failed", "timeout":
+		return lipgloss.NewStyle().Foreground(theme.closedColor), true
+	case "running":
+		return lipgloss.NewStyle().Foreground(theme.runningColor), true
+	case "pending", "blocked":
+		return lipgloss.NewStyle().Foreground(theme.draftColor), true
+	default:
+		return lipgloss.Style{}, false
 	}
 }
 
@@ -363,8 +625,8 @@ func (theme uiTheme) renderStateIndicator(state string) string {
 	if !theme.caps.colorEnabled {
 		return text
 	}
-	if stateColor := theme.stateColor(state); stateColor != nil {
-		return lipgloss.NewStyle().Foreground(stateColor).Render(text)
+	if style, ok := theme.stateStyle(state); ok {
+		return style.Render(text)
 	}
 	return theme.muted.Render(text)
 }

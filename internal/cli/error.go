@@ -33,5 +33,5 @@ func renderError(writer io.Writer, err error) {
 		return
 	}
 
-	writeStyled(writer, fmt.Sprintf("%s %s\n", theme.error.Render("✗ Error:"), err))
+	_ = writeStyledWithCaps(writer, theme.caps, fmt.Sprintf("%s %s\n", theme.error.Render("✗ Error:"), err))
 }

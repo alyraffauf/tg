@@ -58,7 +58,11 @@ individual comment in your browser, use "tg browse --comment <record-key | at://
 				return err
 			}
 			return output(cmd, view, func(view *app.ViewResult) {
-				renderPRView(cmd.OutOrStdout(), view, showChecks, showComments)
+				out := cmd.OutOrStdout()
+				fetcher, _ := service.(avatarFetcher)
+				avatars := loadAvatarsForWriter(ctx, fetcher, out, ticketViewAvatarDIDs(view, showComments))
+				avatars.transmit(out)
+				renderPRView(out, view, avatars, showChecks, showComments)
 			})
 		},
 	}
@@ -69,7 +73,8 @@ individual comment in your browser, use "tg browse --comment <record-key | at://
 	return command
 }
 
-func renderPRView(out io.Writer, view *app.ViewResult, showChecks, showComments bool) {
+func renderPRView(out io.Writer, view *app.ViewResult, avatars *avatarSet, showChecks, showComments bool) {
+	theme := themeFor(out)
 	branch := view.SourceBranch + " → " + view.TargetBranch
 	round := strconv.Itoa(view.RoundCount)
 	if view.Head != "" {
@@ -86,11 +91,15 @@ func renderPRView(out io.Writer, view *app.ViewResult, showChecks, showComments 
 	if labels := labelNames(view.Labels); labels != "" {
 		plainFields = append(plainFields, detailField{"Labels", labels})
 	}
+	authorMeta := view.Author.Handle
+	if avatars.has(view.Author.DID) {
+		authorMeta = avatars.prefix(view.Author.DID, theme.muted.Render(sanitizeTerminalText(view.Author.Handle)))
+	}
 	renderDetailDocument(out, detailDocument{
 		title:      view.Title,
 		identifier: "#" + view.Rkey,
 		state:      view.State,
-		meta:       []string{view.Author.Handle, localTimestamp(view.CreatedAt)},
+		meta:       []string{authorMeta, localTimestamp(view.CreatedAt)},
 		fields: []detailField{
 			{"Branch", branch},
 			{"Round", round},
@@ -106,13 +115,13 @@ func renderPRView(out io.Writer, view *app.ViewResult, showChecks, showComments 
 		renderPullChecksSection(out, view.Pipelines)
 	}
 	if showComments {
-		renderTicketComments(out, view.Comments)
+		renderTicketCommentsWithAvatars(out, view.Comments, avatars)
 	}
 }
 
 func renderPatchRounds(writer io.Writer, rounds []app.PatchRound) {
 	caps := detectTerminalCaps(writer)
-	if caps.interactive {
+	if caps.richLayout() {
 		theme := newTheme(caps)
 		_ = writeStyledWithCaps(writer, caps, "\n"+theme.heading.Render(fmt.Sprintf("Rounds (%d)", len(rounds)))+"\n")
 	} else {
@@ -129,7 +138,7 @@ func renderPatchRounds(writer io.Writer, rounds []app.PatchRound) {
 			shortDate(round.CreatedAt),
 		})
 	}
-	if caps.interactive {
+	if caps.richLayout() {
 		renderTerminalTable(writer, header, rows, newTheme(caps))
 		return
 	}
@@ -138,7 +147,7 @@ func renderPatchRounds(writer io.Writer, rounds []app.PatchRound) {
 
 func renderPullChecksSection(writer io.Writer, pipelines []app.Pipeline) {
 	caps := detectTerminalCaps(writer)
-	if caps.interactive {
+	if caps.richLayout() {
 		theme := newTheme(caps)
 		suffix := "\n"
 		if len(pipelines) == 0 {

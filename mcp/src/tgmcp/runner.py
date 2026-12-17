@@ -101,7 +101,13 @@ class TGRunner:
                 "working_directory must be an absolute path on the server host, "
                 "such as /home/user/src/repo"
             )
-        command = [self.config.executable, "--json"]
+        command = [
+            self.config.executable,
+            "--json",
+            "--color=never",
+            "--hyperlinks=never",
+            "--graphics=none",
+        ]
         if self.config.account is not None:
             command.extend(["--account", self.config.account])
         if self.config.config_path is not None:
@@ -112,6 +118,16 @@ class TGRunner:
             command.extend(["--config-set", override])
         command.extend(arguments)
 
+        env = {
+            **os.environ,
+            "TG_COLOR": "never",
+            "TG_UI_COLOR": "never",
+            "TG_HYPERLINKS": "never",
+            "TG_UI_HYPERLINKS": "never",
+            "TG_GRAPHICS": "none",
+            "TG_UI_GRAPHICS": "none",
+        }
+
         try:
             return await asyncio.create_subprocess_exec(
                 *command,
@@ -121,6 +137,7 @@ class TGRunner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=working_directory,
+                env=env,
                 start_new_session=os.name == "posix",
                 limit=1 << 20,
             )

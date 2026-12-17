@@ -127,6 +127,8 @@ func TestWriteLoginURL(t *testing.T) {
 	})
 
 	t.Run("hyperlink on a terminal", func(t *testing.T) {
+		t.Setenv("TERM", "xterm-256color")
+		t.Setenv("NO_COLOR", "")
 		isTerminal = func(io.Writer) bool { return true }
 		var output bytes.Buffer
 		writeLoginURL(newTransientOutput(&output), loginURL, false)
@@ -139,6 +141,8 @@ func TestWriteLoginURL(t *testing.T) {
 	})
 
 	t.Run("no-browser hyperlink on a terminal", func(t *testing.T) {
+		t.Setenv("TERM", "xterm-256color")
+		t.Setenv("NO_COLOR", "")
 		isTerminal = func(io.Writer) bool { return true }
 		var output bytes.Buffer
 		writeLoginURL(newTransientOutput(&output), loginURL, true)
