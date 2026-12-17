@@ -24,6 +24,8 @@ const (
 	LabelDefinitionCollection = "org.tangled.label.definition"
 	ActorProfileCollection    = "org.tangled.actor.profile"
 
+	GitOIDType = "org.tangled.git.oid"
+
 	// LabelTokenType is the only tangledLabels union member tg understands.
 	LabelTokenType = "org.tangled.label.defs#labelToken" //nolint:gosec // lexicon type identifier, not a credential
 
@@ -136,4 +138,20 @@ type Patch struct {
 		Editor    string `json:"x-tngl-editor,omitempty"`
 		CreatedAt string `json:"createdAt"`
 	} `json:"value"`
+}
+
+// GitOID identifies a git commit or tag object in an org.tangled.git.oid union.
+type GitOID struct {
+	Type string `json:"$type"`
+	OID  string `json:"oid"`
+}
+
+// Artifact is an org.tangled.repo.artifact record attached to a git object.
+type Artifact struct {
+	Type      string        `json:"$type"`
+	Subject   GitOID        `json:"subject"`
+	Name      string        `json:"name"`
+	Artifact  *atproto.Blob `json:"artifact"`
+	CreatedAt string        `json:"createdAt"`
+	Editor    string        `json:"x-tngl-editor,omitempty"`
 }

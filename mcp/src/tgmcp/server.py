@@ -14,6 +14,9 @@ from tgmcp.models import (
     ActorProfileResult,
     ActorSearchResult,
     APIResult,
+    ArtifactDeleteResult,
+    ArtifactListResult,
+    ArtifactUploadResult,
     AssignResult,
     AttestationListResult,
     AttestationRetryResult,
@@ -2158,3 +2161,64 @@ async def appview_xrpc(
         nsid,
     ]
     return await runner.run_json(arguments, APIResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_artifacts(
+    repo: RepoTarget,
+    tag: NonEmptyText | None = None,
+    limit: Annotated[int, Field(ge=1, le=1000)] | None = None,
+    order: SortOrder | None = None,
+) -> ArtifactListResult:
+    """List release artifacts on a repository, optionally filtered to one tag."""
+    arguments = [
+        "artifact",
+        "list",
+        *optional_flags(tag=tag, limit=limit, order=order),
+        "--",
+        repo,
+    ]
+    return await runner.run_json(arguments, ArtifactListResult)
+
+
+@mcp.tool(annotations=WRITE)
+async def upload_artifact(
+    repo: RepoTarget,
+    tag: NonEmptyText,
+    files: Annotated[list[AbsolutePath], Field(min_length=1)],
+    name: NonEmptyText | None = None,
+) -> ArtifactUploadResult:
+    """Upload one or more local files to a repository knot and attach them to a tag.
+
+    If a multi-file upload fails after earlier files succeeded, the error
+    includes the partial JSON result with completed receipts.
+    """
+    if name is not None and len(files) > 1:
+        raise ToolError("name can only be used when uploading a single file")
+    arguments = [
+        "artifact",
+        "upload",
+        *optional_flags(repo=repo, tag=tag, name=name),
+        "--",
+        *files,
+    ]
+    return await runner.run_json(arguments, ArtifactUploadResult)
+
+
+@mcp.tool(annotations={**WRITE, "destructiveHint": True})
+async def delete_artifact(
+    artifact: NonEmptyText,
+    repo: RepoTarget | None = None,
+    tag: NonEmptyText | None = None,
+) -> ArtifactDeleteResult:
+    """Delete a release artifact by record key, AT URI, or filename on a tag."""
+    if repo is None and (tag is not None or not artifact.startswith("at://")):
+        raise ToolError("repo is required unless deleting by an at:// URI without tag")
+    arguments = [
+        "artifact",
+        "delete",
+        *optional_flags(repo=repo, tag=tag),
+        "--",
+        artifact,
+    ]
+    return await runner.run_json(arguments, ArtifactDeleteResult)

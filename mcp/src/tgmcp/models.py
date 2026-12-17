@@ -1023,3 +1023,55 @@ class TemplateDocsResult(TGOutput):
     functions: list[TemplateEntryDoc] = Field(default_factory=list)
     methods: list[TemplateMethodGroupDoc] = Field(default_factory=list)
     operators: str
+
+
+class Artifact(TGOutput):
+    """A release artifact attached to a repository commit/tag."""
+
+    rkey: str
+    uri: str
+    cid: str = ""
+    name: str
+    commit: str
+    tags: list[str] = Field(default_factory=list)
+    blob_cid: str
+    size: int
+    mime_type: str
+    author: Author
+    created_at: str
+    download_url: str = ""
+
+
+class ArtifactListResult(TGOutput):
+    items: list[Artifact] = Field(default_factory=list)
+    total: int | None = None
+    warnings: list[RecordWarning] = Field(default_factory=list)
+
+
+class ArtifactUploadItem(TGOutput):
+    rkey: str
+    uri: str
+    cid: str = ""
+    name: str
+    tag: str
+    commit: str
+    blob_cid: str
+    size: int
+    mime_type: str
+    download_url: str = ""
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ArtifactUploadResult(TGOutput):
+    tag: str
+    commit: str
+    items: list[ArtifactUploadItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ArtifactDeleteResult(TGOutput):
+    rkey: str
+    uri: str
+    name: str = ""
+    tag: str = ""
+    warnings: list[str] = Field(default_factory=list)

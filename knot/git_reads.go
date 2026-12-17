@@ -82,6 +82,29 @@ type GitBranchList struct {
 	Cursor        string      `json:"cursor,omitempty"`
 }
 
+// GitTagAnnotation is optional tagger metadata for an annotated git tag.
+type GitTagAnnotation struct {
+	Tagger  *GitSignature `json:"tagger,omitempty"`
+	Message string        `json:"message"`
+	OID     string        `json:"oid,omitempty"`
+}
+
+// GitTag is one tag entry from org.tangled.git.listTags.
+type GitTag struct {
+	Name       string            `json:"name"`
+	OID        string            `json:"oid"`
+	Message    string            `json:"message,omitempty"`
+	Author     GitSignature      `json:"author"`
+	Annotation *GitTagAnnotation `json:"annotation,omitempty"`
+}
+
+// GitTagList is the output of org.tangled.git.listTags.
+type GitTagList struct {
+	Tags   []GitTag `json:"tags"`
+	Total  int      `json:"total,omitempty"`
+	Cursor string   `json:"cursor,omitempty"`
+}
+
 // GetTree lists a directory tree directly from the Knot (org.tangled.git.getTree).
 func (c *Client) GetTree(ctx context.Context, repoDID, ref, path string) (*GitTree, error) {
 	if ref == "" {
@@ -135,6 +158,25 @@ func (c *Client) ListBranches(ctx context.Context, repoDID string, limit int) (*
 		"limit": limit,
 	}, &out); err != nil {
 		return nil, fmt.Errorf("list branches from knot: %w", err)
+	}
+	return &out, nil
+}
+
+// ListTags lists one page of tags directly from the Knot (org.tangled.git.listTags).
+func (c *Client) ListTags(ctx context.Context, repoDID string, limit int, cursor string) (*GitTagList, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	params := map[string]any{
+		"repo":  repoDID,
+		"limit": limit,
+	}
+	if cursor != "" {
+		params["cursor"] = cursor
+	}
+	var out GitTagList
+	if err := c.Get(ctx, syntax.NSID("org.tangled.git.listTags"), params, &out); err != nil {
+		return nil, fmt.Errorf("list tags from knot: %w", err)
 	}
 	return &out, nil
 }

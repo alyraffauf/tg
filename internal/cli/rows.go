@@ -243,6 +243,7 @@ func defaultFlexibleTableColumns(header []string) []int {
 		"cid":         4,
 		"did":         4,
 		"branch":      5,
+		"tag":         5,
 		"knot":        5,
 		"author":      6,
 		"name":        7,
@@ -281,7 +282,7 @@ func styleTableCellValue(columnHeader, raw, plain string, theme uiTheme) string 
 	}
 
 	switch columnName {
-	case "title", "account", "name", "filename", "workflow", "handle", "branch", "collaborator", "editor", "month", "remote":
+	case "title", "account", "name", "filename", "workflow", "handle", "branch", "tag", "collaborator", "editor", "month", "remote":
 		return theme.bold.Render(plain)
 	case "subject", "trigger", "description":
 		return theme.title.Render(plain)

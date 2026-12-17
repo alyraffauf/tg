@@ -13,6 +13,7 @@ _: {
       "internal/tangledlex/keysshKey.go"
       "internal/tangledlex/labeldefs.go"
       "internal/tangledlex/markupmarkdown.go"
+      "internal/tangledlex/repoartifact.go"
       "internal/tangledlex/repodeclaration.go"
       "internal/tangledlex/repodefs.go"
       "internal/tangledlex/repomanifest.go"

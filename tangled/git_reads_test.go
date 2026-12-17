@@ -52,6 +52,14 @@ func TestBobbinGitReads(t *testing.T) {
 				Total:         1,
 				Branches:      []GitBranch{{Name: "main", OID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
 			})
+		case "/xrpc/org.tangled.temp.git.listTags":
+			if r.URL.Query().Get("cursor") != "next" {
+				t.Errorf("unexpected listTags query: %s", r.URL.RawQuery)
+			}
+			_ = json.NewEncoder(w).Encode(GitTagList{
+				Total: 1,
+				Tags:  []GitTag{{Name: "v1.0.0", OID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+			})
 		case "/xrpc/org.tangled.temp.git.getArchive":
 			http.Redirect(w, r, mirror.URL+"/dl.tar.gz", http.StatusFound)
 		default:
@@ -83,6 +91,10 @@ func TestBobbinGitReads(t *testing.T) {
 	branches, err := client.ListBranches(context.Background(), "did:plc:repo", 10)
 	if err != nil || branches.DefaultBranch != "main" || len(branches.Branches) != 1 {
 		t.Fatalf("ListBranches() = (%+v, %v)", branches, err)
+	}
+	tags, err := client.ListTags(context.Background(), "did:plc:repo", 50, "next")
+	if err != nil || len(tags.Tags) != 1 || tags.Tags[0].Name != "v1.0.0" {
+		t.Fatalf("ListTags() = (%+v, %v)", tags, err)
 	}
 	archive, err := client.GetArchive(context.Background(), "did:plc:repo", "main", "tar.gz", "repo-main")
 	if err != nil {
