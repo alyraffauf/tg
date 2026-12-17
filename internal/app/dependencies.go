@@ -111,6 +111,7 @@ type knotClient interface {
 	DeleteRepo(context.Context, knot.DeleteRepoInput) error
 	SetDefaultBranch(context.Context, knot.SetDefaultBranchInput) error
 	GetDefaultBranch(context.Context, string) (*knot.DefaultBranch, error)
+	GetGitRefs(context.Context, string) (*knot.GitRefs, error)
 	RefreshLease(context.Context, string) ([]knot.SpaceLease, error)
 	MintLink(context.Context, string, string, map[string]any) (*knot.MintedLink, error)
 	GetLatestCommit(context.Context, string) (*atproto.LatestCommit, error)

@@ -25,6 +25,10 @@ func getwd() (string, error) {
 // resolveTarget returns the target from an explicit "handle/repo" argument
 // (when args has one element) or by detecting the git remote in the CWD.
 func resolveTarget(ctx context.Context, args []string, service *app.Service) (app.Target, error) {
+	return resolveTargetCWD(ctx, args, service)
+}
+
+func resolveTargetCWD(ctx context.Context, args []string, service cwdTargetResolver) (app.Target, error) {
 	if len(args) == 1 {
 		return app.ParseTarget(args[0])
 	}

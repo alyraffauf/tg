@@ -108,6 +108,17 @@ func TestDefaultBranchUsesRefsSnapshot(t *testing.T) {
 	if err != nil || branch.Name != "main" || branch.Hash != strings.Repeat("b", 64) {
 		t.Fatalf("branch=%+v err=%v", branch, err)
 	}
+	refs, err := client.GetGitRefs(context.Background(), "did:plc:repo")
+	if err != nil || refs.DefaultBranch != "main" {
+		t.Fatalf("refs=%+v err=%v", refs, err)
+	}
+	otherHash, ok := refs.BranchHash("other")
+	if !ok || otherHash != strings.Repeat("a", 40) {
+		t.Fatalf("BranchHash(other) = (%q, %t)", otherHash, ok)
+	}
+	if _, ok := refs.BranchHash("missing"); ok {
+		t.Fatal("BranchHash(missing) unexpectedly succeeded")
+	}
 }
 
 func TestDefaultBranchRejectsMalformedSnapshots(t *testing.T) {

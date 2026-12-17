@@ -37,7 +37,7 @@ func (c *Client) CurrentBranch(ctx context.Context, dir string) (string, error) 
 
 // ResolveCommit resolves revision to its full commit SHA.
 func (c *Client) ResolveCommit(ctx context.Context, dir, revision string) (string, error) {
-	commit, err := c.gitOutput(ctx, dir, "rev-parse", "--verify", revision+"^{commit}")
+	commit, err := c.gitOutput(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", revision+"^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("resolve commit %q in %q: %w", revision, dir, err)
 	}

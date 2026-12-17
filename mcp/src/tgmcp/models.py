@@ -393,6 +393,7 @@ class PipelineListResult(RootModel[list[Pipeline] | None]):
 
 
 class PipelineStatusResult(TGOutput):
+    branch: str = ""
     commit: str
     pipeline: Pipeline | None
     has_failures: bool

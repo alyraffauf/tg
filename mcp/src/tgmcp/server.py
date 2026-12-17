@@ -581,15 +581,18 @@ type CommitSHA = Annotated[
 async def list_pipelines(
     repo: RepoTarget,
     commits: list[CommitSHA] | None = None,
+    revisions: list[Annotated[str, Field(pattern=r"\S")]] | None = None,
     triggers: list[PipelineTriggerKind] | None = None,
     limit: ResultLimit | None = None,
 ) -> PipelineListResult:
     """Find pipeline IDs for view_pipeline, pipeline_logs, or cancel_pipeline.
 
-    Optionally filter by commit SHAs, trigger kinds, or a result limit.
+    Optionally filter by full commit SHAs, revisions (HEAD, branch/tag names,
+    full refs, or commit SHAs), trigger kinds, or a result limit.
     """
     arguments = ["pipeline", "list"]
     arguments.extend(repeated_flags("commit", commits))
+    arguments.extend(repeated_flags("revision", revisions))
     arguments.extend(repeated_flags("trigger", triggers))
     if limit is not None:
         arguments.extend(["--limit", str(limit)])
@@ -607,11 +610,17 @@ async def view_pipeline(
 
 
 @mcp.tool(annotations=READ_ONLY)
-async def pipeline_status(repo: RepoTarget) -> Pipeline:
-    """Get the default branch's latest pipeline. Failed workflows are included."""
+async def pipeline_status(
+    repo: RepoTarget,
+    branch: Annotated[str, Field(pattern=r"\S")] | None = None,
+) -> Pipeline:
+    """Get a branch's latest pipeline (defaults to the repository's default branch). Failed workflows are included."""
+    arguments = ["pipeline", "status"]
+    if branch is not None:
+        arguments.append(f"--branch={branch}")
     # tg emits valid JSON and silently exits 1 when workflows failed.
     return await runner.run_json(
-        ["pipeline", "status", "--", repo],
+        [*arguments, "--", repo],
         Pipeline,
         expected_failure=(1, ""),
     )

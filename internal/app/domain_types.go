@@ -144,8 +144,9 @@ type PipelineWorkflow struct {
 	FinishedAt string `json:"finishedAt,omitempty"`
 }
 
-// PipelineStatusResult is the status of a repository's latest pipeline.
+// PipelineStatusResult is the status of a repository's latest pipeline on a branch.
 type PipelineStatusResult struct {
+	Branch      string    `json:"branch,omitempty"`
 	Commit      string    `json:"commit"`
 	Pipeline    *Pipeline `json:"pipeline"`
 	HasFailures bool      `json:"hasFailures"`

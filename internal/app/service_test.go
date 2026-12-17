@@ -227,8 +227,11 @@ func (p *testPDS) GetServiceAuth(_ context.Context, audience, lexiconMethod stri
 
 type testGit struct {
 	branch         string
+	branchErr      error
+	branchCalls    int
 	commit         string
 	commits        map[string]string
+	resolveCalls   []string
 	patch          []byte
 	patchErr       error
 	patchBase      string
@@ -264,14 +267,26 @@ func (g *testGit) GeneratePatch(_ context.Context, _, base, head string) ([]byte
 	}
 	return nil, errors.New("not implemented")
 }
-func (g *testGit) CurrentBranch(context.Context, string) (string, error) { return g.branch, nil }
+
+func (g *testGit) CurrentBranch(context.Context, string) (string, error) {
+	g.branchCalls++
+	if g.branchErr != nil {
+		return "", g.branchErr
+	}
+	return g.branch, nil
+}
+
 func (g *testGit) ResolveCommit(_ context.Context, _, revision string) (string, error) {
+	g.resolveCalls = append(g.resolveCalls, revision)
 	if g.commits != nil {
 		commit, found := g.commits[revision]
 		if !found {
 			return "", errors.New("commit is not available locally")
 		}
 		return commit, nil
+	}
+	if g.commit == "" {
+		return "", errors.New("commit is not available locally")
 	}
 	return g.commit, nil
 }
@@ -328,6 +343,9 @@ type testKnot struct {
 	setDefaultBranchErr     error
 	setDefaultBranchInput   knot.SetDefaultBranchInput
 	defaultBranch           *knot.DefaultBranch
+	gitRefs                 *knot.GitRefs
+	gitRefsErr              error
+	gitRefsCalls            int
 	deleteErr               error
 	deleteCalls             int
 	deleteInput             knot.DeleteRepoInput
@@ -492,6 +510,25 @@ func (k *testKnot) GetDefaultBranch(context.Context, string) (*knot.DefaultBranc
 		return &knot.DefaultBranch{Name: "main"}, nil
 	}
 	return k.defaultBranch, nil
+}
+
+func (k *testKnot) GetGitRefs(ctx context.Context, repo string) (*knot.GitRefs, error) {
+	k.gitRefsCalls++
+	if k.gitRefsErr != nil {
+		return nil, k.gitRefsErr
+	}
+	if k.gitRefs != nil {
+		return k.gitRefs, nil
+	}
+	branch, err := k.GetDefaultBranch(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	refs := map[string]string{}
+	if branch.Hash != "" {
+		refs["refs/heads/"+branch.Name] = branch.Hash
+	}
+	return &knot.GitRefs{DefaultBranch: branch.Name, Refs: refs}, nil
 }
 
 func (k *testKnot) DescribeKnot(context.Context) (*knot.Description, error) {

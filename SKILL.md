@@ -97,14 +97,16 @@ Issue edits, PR edits, and PR updates accept `--repo` or detect the repository f
 Filter pipelines, batch-check commits, inspect the configured Spindle, or stream logs:
 
 ```bash
-tg pipeline list --commit <40-char-sha> --trigger push --limit 10 --json
+tg pipeline list --revision HEAD --trigger push --limit 10 --json
+tg pipeline list --commit <40-char-sha> --json
+tg pipeline status --branch main --json
 tg pipeline status --commit <sha1> --commit <sha2> --json
 tg pipeline spindle --json
 tg pipeline view <id> --json
 tg pipeline logs <id> --json
 ```
 
-Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Use `tg pipeline status --json` for that pipeline. Failed or timed-out workflows produce output and an unsuccessful exit.
+Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Without `--branch`, `tg pipeline status` checks the checked-out branch in a local checkout and falls back to the repository's default branch (or uses the default branch when a repository is passed explicitly). Failed or timed-out workflows produce output and an unsuccessful exit.
 
 ## Inspect actors, knots, identities, records, and live streams
 
