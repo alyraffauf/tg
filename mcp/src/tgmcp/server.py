@@ -523,21 +523,45 @@ async def list_pull_requests(
 
 @mcp.tool(annotations=READ_ONLY)
 async def view_pull_request(
-    rkey: TicketRef,
+    rkey: TicketRef | None = None,
     repo: RepoTarget | None = None,
     comments: bool = False,
     checks: bool = False,
+    working_directory: AbsolutePath | None = None,
+    source_repo: RepoTarget | None = None,
 ) -> ViewResult:
     """Read a pull request (including all patch rounds, and optionally comments and CI checks).
 
     Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
+    Omit rkey to infer the current branch's open pull request from working_directory
+    (pass repo to override target detection, and source_repo when inferring a fork
+    pull request whose checkout remote is not the fork repository).
     """
-    arguments = ["pr", "view", *ticket_repo_flags(repo, rkey)]
+    if rkey is not None:
+        if source_repo is not None:
+            raise ToolError(
+                "source_repo is only used when omitting rkey to infer a fork pull request"
+            )
+        repo_flags = ticket_repo_flags(repo, rkey)
+    else:
+        if working_directory is None:
+            raise ToolError(
+                "Provide rkey, or provide an absolute working_directory containing a checkout "
+                "to infer the current branch's open pull request"
+            )
+        repo_flags = ["--repo", repo] if repo is not None else []
+    arguments = ["pr", "view", *repo_flags]
+    if source_repo is not None:
+        arguments.append(f"--source-repo={source_repo}")
     if comments:
         arguments.append("--comments")
     if checks:
         arguments.append("--checks")
-    return await runner.run_json([*arguments, "--", rkey], ViewResult)
+    if rkey is not None:
+        arguments.extend(["--", rkey])
+    return await runner.run_json(
+        arguments, ViewResult, working_directory=working_directory
+    )
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -1401,7 +1425,7 @@ async def create_pull_request(
 
 @mcp.tool(annotations=WRITE)
 async def update_pull_request(
-    rkey: TicketRef,
+    rkey: TicketRef | None = None,
     repo: RepoTarget | None = None,
     working_directory: AbsolutePath | None = None,
     base: NonEmptyText | None = None,
@@ -1412,16 +1436,23 @@ async def update_pull_request(
 ) -> PRUpdateResult:
     """Submit published commits as a new patch round for a PR.
 
-    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI, or omit
+    rkey to infer the current branch's open pull request from working_directory.
     base and head accept full 40- or 64-character commit SHAs or local Git
     revisions (local revisions require working_directory). Omit head to use
     the published tip of source_branch (defaulting to the latest round's
-    source branch). Omit base to compute the merge base with the PR's target
-    branch. Set after to perform a client-side pre-submit snapshot check
-    against the expected 0-based latest patch version. Use edit_pull_request
-    for title or body changes.
+    source branch, or the inferred branch when omitting rkey). Omit base to
+    compute the merge base with the PR's target branch. Set after to perform a
+    client-side pre-submit snapshot check against the expected 0-based latest
+    patch version. Use edit_pull_request for title or body changes.
     """
-    require_ticket_repo(repo, rkey)
+    if rkey is not None:
+        require_ticket_repo(repo, rkey)
+    elif working_directory is None:
+        raise ToolError(
+            "Provide rkey, or provide an absolute working_directory containing a checkout "
+            "to infer the current branch's open pull request"
+        )
     if working_directory is None:
         for name, revision in (("base", base), ("head", head)):
             if (
@@ -1446,9 +1477,9 @@ async def update_pull_request(
             source_branch=source_branch,
             after=after,
         ),
-        "--",
-        rkey,
     ]
+    if rkey is not None:
+        arguments.extend(["--", rkey])
     return await runner.run_json(
         arguments, PRUpdateResult, working_directory=working_directory
     )

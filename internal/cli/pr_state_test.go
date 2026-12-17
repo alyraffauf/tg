@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -178,4 +179,102 @@ func TestPRUpdateRejectsInvalidFlagValues(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPRUpdateOmitsRecordKeyToInferCurrentBranch(t *testing.T) {
+	recorder := &pullUpdateRecorder{target: app.Target{Handle: "alice.example", Repo: "project"}}
+	command := newPRUpdateCommand(recorder)
+	command.SetArgs([]string{"--repo", "upstream.example/project", "--source-repo", "alice.example/project", "--base", "upstream/main"})
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+
+	if err := command.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !recorder.called {
+		t.Fatal("UpdatePullRound was not called")
+	}
+	if recorder.got.Rkey != "" || recorder.got.RepoDir == "" || recorder.got.Base != "upstream/main" {
+		t.Fatalf("input = %+v", recorder.got)
+	}
+	if recorder.got.Source == nil || recorder.got.Source.String() != "alice.example/project" {
+		t.Fatalf("source = %+v", recorder.got.Source)
+	}
+}
+
+func TestPRUpdateExplicitRecordKey(t *testing.T) {
+	recorder := &pullUpdateRecorder{target: app.Target{Handle: "alice.example", Repo: "project"}}
+	command := newPRUpdateCommand(recorder)
+	command.SetArgs([]string{"17"})
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+
+	if err := command.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if recorder.got.Rkey != "17" || recorder.got.RepoDir == "" {
+		t.Fatalf("input = %+v", recorder.got)
+	}
+}
+
+func TestPRUpdateRejectsEmptyExplicitRecordKey(t *testing.T) {
+	recorder := &pullUpdateRecorder{target: app.Target{Handle: "alice.example", Repo: "project"}}
+	command := newPRUpdateCommand(recorder)
+	command.SetArgs([]string{""})
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+
+	if err := command.Execute(); err == nil {
+		t.Fatal("Execute() succeeded, want error for empty explicit record key")
+	}
+	if recorder.called {
+		t.Fatal("UpdatePullRound was called for empty explicit record key")
+	}
+}
+
+func TestPRUpdateAcceptsURLAndATURI(t *testing.T) {
+	t.Run("web URL resolves repo and rkey", func(t *testing.T) {
+		recorder := &pullUpdateRecorder{target: app.Target{Handle: "other.example", Repo: "other"}}
+		command := newPRUpdateCommand(recorder)
+		command.SetArgs([]string{"https://tangled.org/upstream.example/project/pulls/42/latest"})
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+
+		if err := command.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if !recorder.called || recorder.got.Rkey != "42" || recorder.got.Target.String() != "upstream.example/project" {
+			t.Fatalf("called=%v input=%+v", recorder.called, recorder.got)
+		}
+	})
+
+	t.Run("AT URI resolves repo DID and rkey", func(t *testing.T) {
+		recorder := &pullUpdateRecorder{}
+		command := newPRUpdateCommand(recorder)
+		command.SetArgs([]string{"at://did:plc:repo/org.tangled.track.ticket/42"})
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+
+		if err := command.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if !recorder.called || recorder.got.Rkey != "42" || recorder.got.Target.RepoDID != "did:plc:repo" {
+			t.Fatalf("called=%v input=%+v", recorder.called, recorder.got)
+		}
+	})
+
+	t.Run("rejects conflicting --repo with URL", func(t *testing.T) {
+		recorder := &pullUpdateRecorder{}
+		command := newPRUpdateCommand(recorder)
+		command.SetArgs([]string{"--repo", "other.example/other", "https://tangled.org/upstream.example/project/pulls/42"})
+		command.SetOut(io.Discard)
+		command.SetErr(io.Discard)
+
+		if err := command.Execute(); err == nil {
+			t.Fatal("Execute() succeeded, want error for conflicting --repo and URL")
+		}
+		if recorder.called {
+			t.Fatal("UpdatePullRound was called for conflicting --repo and URL")
+		}
+	})
 }

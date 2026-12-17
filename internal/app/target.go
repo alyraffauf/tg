@@ -12,6 +12,7 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
+	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/tangled"
 )
 
@@ -64,30 +65,10 @@ func (s *Service) targetFromCWD(ctx context.Context, resolveHosted bool) (Target
 	}
 	var failures []string
 	for _, candidate := range candidates {
-		if candidate.RepoDID != "" {
-			target, repo, err := s.resolveRepoDID(ctx, candidate.RepoDID, candidate.KnotHost)
-			if err != nil {
-				failures = append(failures, fmt.Sprintf("%s: %v", candidate.RepoDID, err))
-				continue
-			}
-			return target, repo, nil
-		}
-		target := Target{Handle: candidate.Handle, Repo: candidate.Repo}
-		if candidate.KnotHost == "" && !resolveHosted {
-			return target, nil, nil
-		}
-		repo, err := s.resolveRepo(ctx, target)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("%s: %v", target, err))
+		target, repo, resolveErr := s.resolveRepoCandidate(ctx, candidate, resolveHosted)
+		if resolveErr != nil {
+			failures = append(failures, resolveErr.Error())
 			continue
-		}
-		if candidate.KnotHost != "" {
-			candidateHost, candidateErr := knotAuthorityFromHost(candidate.KnotHost)
-			recordHost, recordErr := knotAuthorityFromHost(repo.Value.Knot)
-			if candidateErr != nil || recordErr != nil || candidateHost != recordHost {
-				failures = append(failures, fmt.Sprintf("%s: remote Knot %q does not match repository record Knot %q", target, candidate.KnotHost, repo.Value.Knot))
-				continue
-			}
 		}
 		return target, repo, nil
 	}
@@ -95,6 +76,32 @@ func (s *Service) targetFromCWD(ctx context.Context, resolveHosted bool) (Target
 		return Target{}, nil, fmt.Errorf("preferred Git remote %q does not match a Tangled repository record: %s; run \"tg repo set-default --unset\" or pass the repository as handle/repo", candidates[0].PreferredRemote, strings.Join(failures, "; "))
 	}
 	return Target{}, nil, fmt.Errorf("no Git remote matches a Tangled repository record: %s; pass the repository as handle/repo", strings.Join(failures, "; "))
+}
+
+func (s *Service) resolveRepoCandidate(ctx context.Context, candidate gitutil.RepoContext, resolveHosted bool) (Target, *tangled.Repo, error) {
+	if candidate.RepoDID != "" {
+		target, repo, err := s.resolveRepoDID(ctx, candidate.RepoDID, candidate.KnotHost)
+		if err != nil {
+			return Target{}, nil, fmt.Errorf("%s: %w", candidate.RepoDID, err)
+		}
+		return target, repo, nil
+	}
+	target := Target{Handle: candidate.Handle, Repo: candidate.Repo}
+	if candidate.KnotHost == "" && !resolveHosted {
+		return target, nil, nil
+	}
+	repo, err := s.resolveRepo(ctx, target)
+	if err != nil {
+		return Target{}, nil, fmt.Errorf("%s: %w", target, err)
+	}
+	if candidate.KnotHost != "" {
+		candidateHost, candidateErr := knotAuthorityFromHost(candidate.KnotHost)
+		recordHost, recordErr := knotAuthorityFromHost(repo.Value.Knot)
+		if candidateErr != nil || recordErr != nil || candidateHost != recordHost {
+			return Target{}, nil, fmt.Errorf("%s: remote Knot %q does not match repository record Knot %q", target, candidate.KnotHost, repo.Value.Knot)
+		}
+	}
+	return target, repo, nil
 }
 
 func (s *Service) resolveRepoDID(ctx context.Context, did, remoteHost string) (Target, *tangled.Repo, error) {

@@ -437,7 +437,11 @@ func (c *Client) gitOptionalRaw(ctx context.Context, args ...string) ([]byte, er
 }
 
 func (c *Client) newSSHAliasResolver(ctx context.Context) (func(*url.URL) string, error) {
-	enabled, err := c.useSSHAliasResolution(ctx)
+	return c.newSSHAliasResolverIn(ctx, "")
+}
+
+func (c *Client) newSSHAliasResolverIn(ctx context.Context, dir string) (func(*url.URL) string, error) {
+	enabled, err := c.useSSHAliasResolutionIn(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -448,13 +452,13 @@ func (c *Client) newSSHAliasResolver(ctx context.Context) (func(*url.URL) string
 	return func(u *url.URL) string { return aliases.hostname(ctx, u) }, nil
 }
 
-func (c *Client) useSSHAliasResolution(ctx context.Context) (bool, error) {
+func (c *Client) useSSHAliasResolutionIn(ctx context.Context, dir string) (bool, error) {
 	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
 		return false, nil
 	}
 	// A custom transport can use a different configuration. Never run it
 	// just to identify the repository.
-	command, err := c.gitOptionalLines(ctx, "config", "--get", "core.sshCommand")
+	command, err := c.gitOptionalLinesIn(ctx, dir, "config", "--get", "core.sshCommand")
 	if err != nil {
 		return false, err
 	}

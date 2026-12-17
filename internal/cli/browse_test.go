@@ -27,6 +27,7 @@ type fakeWebService struct {
 	gotTarget   app.Target
 	gotID       string
 	gotWorkflow string
+	gotViewOpts app.ViewOptions
 	viewCalled  bool
 }
 
@@ -46,9 +47,12 @@ func (f *fakeWebService) IssueWebURL(_ context.Context, target app.Target, rkey 
 	return f.issueURL, f.err
 }
 
-func (f *fakeWebService) PullWebURL(_ context.Context, target app.Target, rkey string) (string, error) {
+func (f *fakeWebService) PullWebURL(_ context.Context, target app.Target, rkey string, opts ...app.ViewOptions) (string, error) {
 	f.gotTarget = target
 	f.gotID = rkey
+	if len(opts) > 0 {
+		f.gotViewOpts = opts[0]
+	}
 	return f.pullURL, f.err
 }
 
@@ -331,6 +335,13 @@ func TestViewCommandsWebFlag(t *testing.T) {
 			args:    []string{"view", "123", "-R", "alice.test/demo", "-w"},
 			wantURL: "https://tangled.org/alice.test/demo/pulls/123",
 			wantID:  "123",
+		},
+		{
+			name:    "pr view --web infers current branch without record key",
+			build:   func(s *fakeWebService) *cobra.Command { return newPRViewCommand(s) },
+			args:    []string{"view", "-R", "alice.test/demo", "--source-repo", "bob.test/demo", "-w"},
+			wantURL: "https://tangled.org/alice.test/demo/pulls/123",
+			wantID:  "",
 		},
 		{
 			name:         "pipeline view --web with workflow",

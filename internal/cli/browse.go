@@ -18,7 +18,7 @@ type browseService interface {
 	TargetFromCWD(context.Context) (app.Target, error)
 	ResolveRepoWebURL(context.Context, app.Target) (string, error)
 	IssueWebURL(context.Context, app.Target, string) (string, error)
-	PullWebURL(context.Context, app.Target, string) (string, error)
+	PullWebURL(context.Context, app.Target, string, ...app.ViewOptions) (string, error)
 	CommentWebURL(context.Context, app.Target, string) (string, error)
 	PipelineWebURL(context.Context, app.Target, string, string) (string, error)
 }

@@ -151,6 +151,75 @@ func (c *Client) detectPreferredRepoCandidates(ctx context.Context, remotes, pre
 	return candidates, nil
 }
 
+// DetectPushRepoCandidates resolves the configured push destination for branch
+// in dir following Git's push precedence (branch.<name>.pushRemote,
+// remote.pushDefault, branch.<name>.remote, then origin) and parses its push
+// URLs into deduplicated Tangled repository candidates. Unlike
+// DetectRepoCandidatesFromCWD, this intentionally ignores
+// remote.<name>.tangled-resolved so a preferred target remote (e.g. upstream)
+// does not override the branch's push source repository (e.g. fork).
+func (c *Client) DetectPushRepoCandidates(ctx context.Context, dir, branch string) ([]RepoContext, error) {
+	remotes, err := c.gitLinesIn(ctx, dir, "remote")
+	if err != nil {
+		return nil, fmt.Errorf("list git remotes: %w", err)
+	}
+	resolveSSH, err := c.newSSHAliasResolverIn(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	dest, err := c.pushDestination(ctx, dir, branch, remotes)
+	if err != nil {
+		return nil, err
+	}
+	rawURLs, err := c.pushDestinationURLs(ctx, dir, dest, remotes)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []RepoContext
+	for _, raw := range rawURLs {
+		if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok && !slices.Contains(candidates, *candidate) {
+			candidates = append(candidates, *candidate)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("push destination %q for branch %q has no Tangled repository URL", dest, branch)
+	}
+	return candidates, nil
+}
+
+func (c *Client) pushDestination(ctx context.Context, dir, branch string, remotes []string) (string, error) {
+	keys := []string{
+		"branch." + branch + ".pushRemote",
+		"remote.pushDefault",
+		"branch." + branch + ".remote",
+	}
+	for _, key := range keys {
+		values, err := c.gitOptionalLinesIn(ctx, dir, "config", "--get-all", key)
+		if err != nil {
+			return "", fmt.Errorf("read git config %s: %w", key, err)
+		}
+		if len(values) > 0 {
+			// Git uses the last value when a single-valued config key is set multiple times.
+			return values[len(values)-1], nil
+		}
+	}
+	if slices.Contains(remotes, defaultRemote) {
+		return defaultRemote, nil
+	}
+	return "", fmt.Errorf("no push remote configured for branch %q", branch)
+}
+
+func (c *Client) pushDestinationURLs(ctx context.Context, dir, dest string, remotes []string) ([]string, error) {
+	if !slices.Contains(remotes, dest) {
+		return []string{dest}, nil
+	}
+	rawURLs, err := c.gitLinesIn(ctx, dir, "remote", "get-url", "--push", "--all", "--", dest)
+	if err != nil {
+		return nil, fmt.Errorf("get push URLs for remote %q: %w", dest, err)
+	}
+	return rawURLs, nil
+}
+
 // branchRemoteURLs returns the current branch's remote settings that are URLs rather than remote names.
 func (c *Client) branchRemoteURLs(ctx context.Context, remotes []string) ([]string, error) {
 	keys := []string{"remote.pushDefault"}
@@ -311,7 +380,12 @@ func splitHandleRepo(path string) (*RepoContext, bool) {
 
 // gitOptionalLines is gitLines that treats exit status 1 (unset key, detached HEAD) as no lines.
 func (c *Client) gitOptionalLines(ctx context.Context, args ...string) ([]string, error) {
-	lines, err := c.gitLines(ctx, args...)
+	return c.gitOptionalLinesIn(ctx, "", args...)
+}
+
+// gitOptionalLinesIn is gitLinesIn that treats exit status 1 (unset key, detached HEAD) as no lines.
+func (c *Client) gitOptionalLinesIn(ctx context.Context, dir string, args ...string) ([]string, error) {
+	lines, err := c.gitLinesIn(ctx, dir, args...)
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return nil, nil
@@ -321,8 +395,14 @@ func (c *Client) gitOptionalLines(ctx context.Context, args ...string) ([]string
 
 // gitLines runs git with the given args and returns non-empty output lines.
 func (c *Client) gitLines(ctx context.Context, args ...string) ([]string, error) {
+	return c.gitLinesIn(ctx, "", args...)
+}
+
+// gitLinesIn runs git in dir with the given args and returns non-empty output lines.
+func (c *Client) gitLinesIn(ctx context.Context, dir string, args ...string) ([]string, error) {
 	// Output is intentionally captured; diagnostics still go to the client's sink.
 	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git subprocess with controlled arguments
+	cmd.Dir = dir
 	var captured strings.Builder
 	cmd.Stdout = &captured
 	_, stderr := c.writers()

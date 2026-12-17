@@ -272,6 +272,137 @@ func TestDetectRepoCandidatesWithoutAnyTangledRemote(t *testing.T) {
 	}
 }
 
+func TestDetectPushRepoCandidates(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, dir string)
+		want    []RepoContext
+		wantErr string
+	}{
+		{
+			name: "branch pushRemote overrides pushDefault and origin",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				runGit(t, dir, "remote", "add", "origin", "git@tangled.org:upstream.example/project")
+				runGit(t, dir, "remote", "add", "fork", "git@tangled.org:alice.example/project")
+				runGit(t, dir, "remote", "add", "other", "git@tangled.org:other.example/project")
+				runGit(t, dir, "config", "remote.pushDefault", "other")
+				runGit(t, dir, "config", "branch.feature.pushRemote", "fork")
+			},
+			want: []RepoContext{{Handle: "alice.example", Repo: "project"}},
+		},
+		{
+			name: "remote.pushDefault overrides branch.remote and origin",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				runGit(t, dir, "remote", "add", "origin", "git@tangled.org:upstream.example/project")
+				runGit(t, dir, "remote", "add", "fork", "git@tangled.org:alice.example/project")
+				runGit(t, dir, "config", "branch.feature.remote", "origin")
+				runGit(t, dir, "config", "remote.pushDefault", "fork")
+			},
+			want: []RepoContext{{Handle: "alice.example", Repo: "project"}},
+		},
+		{
+			name: "origin pushurl overrides origin fetch url",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				runGit(t, dir, "remote", "add", "origin", "git@tangled.org:upstream.example/project")
+				runGit(t, dir, "remote", "set-url", "--push", "origin", "git@tangled.org:alice.example/project")
+			},
+			want: []RepoContext{{Handle: "alice.example", Repo: "project"}},
+		},
+		{
+			name: "multiple push URLs return all distinct Tangled candidates",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				runGit(t, dir, "remote", "add", "origin", "git@tangled.org:upstream.example/project")
+				runGit(t, dir, "remote", "set-url", "--push", "--add", "origin", "git@tangled.org:upstream.example/project")
+				runGit(t, dir, "remote", "set-url", "--push", "--add", "origin", "git@tangled.org:alice.example/project")
+			},
+			want: []RepoContext{
+				{Handle: "upstream.example", Repo: "project"},
+				{Handle: "alice.example", Repo: "project"},
+			},
+		},
+		{
+			name: "no origin and no push config errors",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				runGit(t, dir, "remote", "add", "upstream", "git@tangled.org:upstream.example/project")
+			},
+			wantErr: `no push remote configured for branch "feature"`,
+		},
+		{
+			name: "non-Tangled push URL errors",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				runGit(t, dir, "remote", "add", "origin", "git@tangled.org:upstream.example/project")
+				runGit(t, dir, "remote", "set-url", "--push", "origin", "https://example.com/not-tangled.git")
+			},
+			wantErr: `has no Tangled repository URL`,
+		},
+		{
+			name: "preferred target remote does not override push source remote",
+			setup: func(t *testing.T, dir string) {
+				t.Helper()
+				runGit(t, dir, "remote", "add", "origin", "https://tangled.org/alice.example/fork")
+				runGit(t, dir, "remote", "add", "upstream", "https://tangled.org/upstream.example/project")
+				runGit(t, dir, "config", "remote.upstream.tangled-resolved", "base")
+			},
+			want: []RepoContext{{Handle: "alice.example", Repo: "fork"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repoDir := newPullBaseTestRepo(t)
+			tt.setup(t, repoDir)
+			got, err := NewClient(nil, nil).DetectPushRepoCandidates(context.Background(), repoDir, "feature")
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("DetectPushRepoCandidates() error = %v, want substring %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("DetectPushRepoCandidates() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("DetectPushRepoCandidates() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPreferredTargetRemoteCoexistsWithPushSourceDetection(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	repoDir := newPullBaseTestRepo(t)
+	runGit(t, repoDir, "remote", "add", "origin", "https://tangled.org/alice.example/fork")
+	runGit(t, repoDir, "remote", "add", "upstream", "https://tangled.org/upstream.example/project")
+	runGit(t, repoDir, "config", "remote.upstream.tangled-resolved", "base")
+	t.Chdir(repoDir)
+
+	client := NewClient(nil, nil)
+	targetCandidates, err := client.DetectRepoCandidatesFromCWD(context.Background())
+	if err != nil {
+		t.Fatalf("DetectRepoCandidatesFromCWD() error = %v", err)
+	}
+	wantTarget := []RepoContext{{Handle: "upstream.example", Repo: "project", PreferredRemote: "upstream"}}
+	if !reflect.DeepEqual(targetCandidates, wantTarget) {
+		t.Fatalf("DetectRepoCandidatesFromCWD() = %+v, want %+v", targetCandidates, wantTarget)
+	}
+
+	pushCandidates, err := client.DetectPushRepoCandidates(context.Background(), repoDir, "feature")
+	if err != nil {
+		t.Fatalf("DetectPushRepoCandidates() error = %v", err)
+	}
+	wantPush := []RepoContext{{Handle: "alice.example", Repo: "fork"}}
+	if !reflect.DeepEqual(pushCandidates, wantPush) {
+		t.Fatalf("DetectPushRepoCandidates() = %+v, want %+v", pushCandidates, wantPush)
+	}
+}
+
 func assertResolvedSSHRemotes(t *testing.T, sshBinDir string) {
 	t.Helper()
 	t.Setenv("GIT_SSH_COMMAND", "")

@@ -232,6 +232,8 @@ type testGit struct {
 	branch             string
 	branchErr          error
 	branchCalls        int
+	branchDir          string
+	branchHook         func(string) (string, error)
 	commit             string
 	commits            map[string]string
 	resolveCalls       []string
@@ -250,6 +252,8 @@ type testGit struct {
 	clones             []gitutil.CloneRepoParams
 	pushes             []gitutil.PushNewRepoParams
 	repoCandidates     []gitutil.RepoContext
+	detectDir          string
+	detectBranch       string
 	detectErr          error
 	ensureRepoErr      error
 	configureAuthErr   error
@@ -289,8 +293,12 @@ func (g *testGit) GeneratePatch(_ context.Context, _, base, head string) ([]byte
 	return nil, errors.New("not implemented")
 }
 
-func (g *testGit) CurrentBranch(context.Context, string) (string, error) {
+func (g *testGit) CurrentBranch(_ context.Context, dir string) (string, error) {
 	g.branchCalls++
+	g.branchDir = dir
+	if g.branchHook != nil {
+		return g.branchHook(dir)
+	}
 	if g.branchErr != nil {
 		return "", g.branchErr
 	}
@@ -330,6 +338,12 @@ func (g *testGit) DefaultPullBase(context.Context, string) (gitutil.PullBase, er
 }
 
 func (g *testGit) DetectRepoCandidatesFromCWD(context.Context) ([]gitutil.RepoContext, error) {
+	return g.repoCandidates, g.detectErr
+}
+
+func (g *testGit) DetectPushRepoCandidates(_ context.Context, dir, branch string) ([]gitutil.RepoContext, error) {
+	g.detectDir = dir
+	g.detectBranch = branch
 	return g.repoCandidates, g.detectErr
 }
 

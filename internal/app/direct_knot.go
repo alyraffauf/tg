@@ -132,6 +132,10 @@ func (s *Service) listTicketsDirectViaKnot(ctx context.Context, t Target, listOp
 	if err != nil {
 		return nil, err
 	}
+	return s.listTicketsForKnotRepo(ctx, repo, listOptions, pull)
+}
+
+func (s *Service) listTicketsForKnotRepo(ctx context.Context, repo *tangled.Repo, listOptions tangled.ListOpts, pull bool) (*tangled.List, error) {
 	repoDID := stringValue(repo.Value.RepoDid)
 	reader, err := s.knotReaderForHost(ctx, repo.Value.Knot, repoDID, repo.IsPrivate(), "com.atproto.repo.listRecords")
 	if err != nil {
@@ -246,12 +250,20 @@ func directKnotTicketItem(rec atproto.RecordItem, wantState string, pull bool) (
 }
 
 func (s *Service) listKnotPatches(ctx context.Context, repo *tangled.Repo, ticketURI string) ([]tangled.Patch, error) {
+	byTicket, err := s.listAllKnotPatches(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	return byTicket[extractRKey(ticketURI)], nil
+}
+
+func (s *Service) listAllKnotPatches(ctx context.Context, repo *tangled.Repo) (map[string][]tangled.Patch, error) {
 	repoDID := stringValue(repo.Value.RepoDid)
 	reader, err := s.knotReaderForHost(ctx, repo.Value.Knot, repoDID, repo.IsPrivate(), "com.atproto.repo.listRecords")
 	if err != nil {
 		return nil, err
 	}
-	var patches []tangled.Patch
+	byTicket := make(map[string][]tangled.Patch)
 	seenCursors := make(map[string]bool)
 	cursor := ""
 	for range maxRecordHistoryPages {
@@ -262,25 +274,23 @@ func (s *Service) listKnotPatches(ctx context.Context, repo *tangled.Repo, ticke
 		if pageErr != nil {
 			return nil, pageErr
 		}
-		patches = appendMatchingKnotPatches(patches, page.Records, ticketURI)
+		appendGroupedKnotPatches(byTicket, page.Records, repoDID)
 		nextCursor, done, cursorErr := nextPaginationCursor(page.Cursor, len(page.Records), seenCursors, "knot patch")
 		if cursorErr != nil {
 			return nil, cursorErr
 		}
 		if done {
-			sortKnotPatches(patches)
-			return patches, nil
+			for ticketKey := range byTicket {
+				sortKnotPatches(byTicket[ticketKey])
+			}
+			return byTicket, nil
 		}
 		cursor = nextCursor
 	}
 	return nil, fmt.Errorf("knot patch list exceeded %d pages", maxRecordHistoryPages)
 }
 
-func appendMatchingKnotPatches(patches []tangled.Patch, records []atproto.RecordItem, ticketURI string) []tangled.Patch {
-	ticketRKey := ticketURI
-	if _, after, ok := strings.CutLast(ticketURI, "/"); ok {
-		ticketRKey = after
-	}
+func appendGroupedKnotPatches(byTicket map[string][]tangled.Patch, records []atproto.RecordItem, repoDID string) {
 	for _, rec := range records {
 		rawVal, err := json.Marshal(rec.Value)
 		if err != nil {
@@ -292,12 +302,27 @@ func appendMatchingKnotPatches(patches []tangled.Patch, records []atproto.Record
 		if err := json.Unmarshal(rawVal, &patch.Value); err != nil {
 			continue
 		}
-		if patch.Value.Ticket != ticketURI && patch.Value.Ticket != ticketRKey {
+		ticketKey, ok := knotPatchTicketKey(patch.Value.Ticket, repoDID)
+		if !ok {
 			continue
 		}
-		patches = append(patches, patch)
+		byTicket[ticketKey] = append(byTicket[ticketKey], patch)
 	}
-	return patches
+}
+
+func knotPatchTicketKey(ticket, repoDID string) (string, bool) {
+	if ticket == "" {
+		return "", false
+	}
+	if strings.HasPrefix(ticket, "at://") {
+		prefix := "at://" + repoDID + "/" + tangled.IssueCollection + "/"
+		rkey, ok := strings.CutPrefix(ticket, prefix)
+		return rkey, ok && rkey != "" && !strings.Contains(rkey, "/")
+	}
+	if strings.Contains(ticket, "/") {
+		return "", false
+	}
+	return ticket, true
 }
 
 func sortKnotPatches(patches []tangled.Patch) {

@@ -26,6 +26,17 @@ func resolveTicketFlag(ctx context.Context, repoFlag, rawArg string, kind app.Ti
 	return app.ResolveTicketRefOffline(ctx, repoFlag, rawArg, kind, service.TargetFromCWD)
 }
 
+// resolveOptionalPullTarget resolves a pull request target and record key when
+// an explicit reference (record key, URL, or AT URI) was given, or just the
+// target repository when rawArg is empty for current-branch inference.
+func resolveOptionalPullTarget(ctx context.Context, repoFlag, rawArg string, service cwdTargetResolver) (app.Target, string, error) {
+	if rawArg == "" {
+		target, err := resolveTargetFlag(ctx, repoFlag, service)
+		return target, "", err
+	}
+	return resolveTicketFlag(ctx, repoFlag, rawArg, app.TicketKindPull, service)
+}
+
 // getwd returns the current working directory, wrapping the common error.
 func getwd() (string, error) {
 	dir, err := os.Getwd()
