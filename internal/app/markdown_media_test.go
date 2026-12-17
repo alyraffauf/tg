@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
 	"github.com/alyraffauf/tg/atproto"
@@ -551,10 +554,10 @@ func TestAttachmentValidationRejectsEmptyPathAndDoesNotWrite(t *testing.T) {
 	dir := t.TempDir()
 	okPath := filepath.Join(dir, "ok.png")
 	badPath := filepath.Join(dir, "notes.txt")
-	if err := os.WriteFile(okPath, testPNGBytes, 0o600); err != nil {
+	if err = os.WriteFile(okPath, testPNGBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(badPath, []byte("not media"), 0o600); err != nil {
+	if err = os.WriteFile(badPath, []byte("not media"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err = service.CreateIssueWithInput(context.Background(), CreateIssueInput{
@@ -660,6 +663,7 @@ func TestUploadMarkdownMediaRejectsMismatchedServerMimeType(t *testing.T) {
 
 type mismatchMimeKnot struct {
 	testKnot
+
 	mimeType string
 }
 
@@ -843,4 +847,122 @@ func TestUploadMarkdownMediaPreflightsBodySizeBeforeUpload(t *testing.T) {
 	if remote.uploadCalls != 0 {
 		t.Fatalf("uploaded %d blobs despite oversized rendered body", remote.uploadCalls)
 	}
+}
+
+type uniqueTokenPDS struct {
+	*testPDS
+}
+
+func (p *uniqueTokenPDS) GetServiceAuth(_ context.Context, audience, lexiconMethod string) (string, error) {
+	p.serviceAuthCalls++
+	p.serviceAuthAudiences = append(p.serviceAuthAudiences, audience)
+	p.serviceAuthLexiconMethods = append(p.serviceAuthLexiconMethods, lexiconMethod)
+	if p.serviceAuthErr != nil {
+		return "", p.serviceAuthErr
+	}
+	return fmt.Sprintf("single-use-jwt-%d", p.serviceAuthCalls), nil
+}
+
+type singleUseTokenKnotFactory struct {
+	base       *testKnot
+	usedTokens map[string]bool
+	seenTokens []string
+}
+
+func (f *singleUseTokenKnotFactory) New(_, token string) knotClient {
+	return &singleUseTokenKnotClient{
+		knotClient: f.base,
+		factory:    f,
+		token:      token,
+	}
+}
+
+func (f *singleUseTokenKnotFactory) NewPublic(string) knotClient { return f.base }
+
+func (f *singleUseTokenKnotFactory) NewRestricted(string, bool) knotClient { return f.base }
+
+type singleUseTokenKnotClient struct {
+	knotClient
+
+	factory *singleUseTokenKnotFactory
+	token   string
+}
+
+func (c *singleUseTokenKnotClient) UploadBlob(ctx context.Context, data []byte, mimeType string) (*atproto.Blob, error) {
+	if c.factory.usedTokens[c.token] {
+		return nil, &atclient.APIError{
+			StatusCode: http.StatusUnauthorized,
+			Name:       "AuthError",
+			Message:    "replayed service auth token",
+		}
+	}
+	c.factory.usedTokens[c.token] = true
+	c.factory.seenTokens = append(c.factory.seenTokens, c.token)
+	return c.knotClient.UploadBlob(ctx, data, mimeType)
+}
+
+func TestMultipleMediaUploadsMintFreshSingleUseServiceAuthTokens(t *testing.T) {
+	dir := t.TempDir()
+	redPath := filepath.Join(dir, "red.png")
+	bluePath := filepath.Join(dir, "blue.mp4")
+	if err := os.WriteFile(redPath, testPNGBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bluePath, testMP4Bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	setup := func(t *testing.T) (*Service, *testKnot, *singleUseTokenKnotFactory) {
+		t.Helper()
+		service, basePDS, remote := migrationService(t)
+		remote.uploadCIDs = []string{testMediaCID1, testMediaCID2}
+		pds := &uniqueTokenPDS{testPDS: basePDS}
+		service.sessions = testSessions{pds: pds}
+		factory := &singleUseTokenKnotFactory{base: remote, usedTokens: map[string]bool{}}
+		service.knot = factory
+		return service, remote, factory
+	}
+
+	t.Run("issue create with repeated ref and two distinct attachments", func(t *testing.T) {
+		service, remote, factory := setup(t)
+		_, err := service.CreateIssueWithInput(context.Background(), CreateIssueInput{
+			Target:      migrationTarget(),
+			Title:       "Two attachments",
+			Body:        "First ![r1](red.png) and again ![r2](red.png)",
+			ImageDir:    dir,
+			Attachments: []string{redPath, bluePath},
+		})
+		if err != nil {
+			t.Fatalf("CreateIssueWithInput() error = %v", err)
+		}
+		if remote.uploadCalls != 2 || len(factory.seenTokens) != 2 {
+			t.Fatalf("uploadCalls=%d seenTokens=%v, want 2 unique uploads", remote.uploadCalls, factory.seenTokens)
+		}
+		if factory.seenTokens[0] == factory.seenTokens[1] {
+			t.Fatalf("reused service-auth token across uploads: %v", factory.seenTokens)
+		}
+	})
+
+	t.Run("issue comment with two distinct attachments", func(t *testing.T) {
+		service, remote, factory := setup(t)
+		view := service.appview.(testAppview)
+		item := listedTicket(t, "3m2zq4c6pmk2a")
+		item.URI = "at://did:plc:repo/" + tangled.IssueCollection + "/3m2zq4c6pmk2a"
+		item.CID = testCID
+		view.ticket = &item
+		service.appview = view
+
+		_, err := service.CommentIssue(context.Background(), migrationTarget(), "3m2zq4c6pmk2a", "", CommentOptions{
+			Attachments: []string{redPath, bluePath},
+		})
+		if err != nil {
+			t.Fatalf("CommentIssue() error = %v", err)
+		}
+		if remote.uploadCalls != 2 || len(factory.seenTokens) != 2 {
+			t.Fatalf("uploadCalls=%d seenTokens=%v, want 2 unique uploads", remote.uploadCalls, factory.seenTokens)
+		}
+		if factory.seenTokens[0] == factory.seenTokens[1] {
+			t.Fatalf("reused service-auth token across uploads: %v", factory.seenTokens)
+		}
+	})
 }

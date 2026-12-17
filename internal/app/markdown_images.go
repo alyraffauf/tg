@@ -388,7 +388,7 @@ func (s *Service) uploadMarkdownMedia(ctx context.Context, repo *tangled.Repo, b
 	if err = s.preflightMarkdownBodySize(stringValue(repo.Value.RepoDid), text, attachments, replacements, staged); err != nil {
 		return nil, err
 	}
-	client, owner, err := s.markdownImageUploadClient(ctx, repo)
+	newClient, owner, err := s.prepareMarkdownMediaUpload(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +396,7 @@ func (s *Service) uploadMarkdownMedia(ctx context.Context, repo *tangled.Repo, b
 	if base == nil {
 		base = &tangled.Markdown{Type: "org.tangled.markup.markdown"}
 	}
-	return s.rewriteMarkdownWithMedia(ctx, client, owner, base, attachments, replacements, spool, staged)
+	return s.rewriteMarkdownWithMedia(ctx, newClient, owner, base, attachments, replacements, spool, staged)
 }
 
 // resolveMediaPath resolves symlinks before calling filepath.Abs so paths like
@@ -596,7 +596,7 @@ func isNestedInsideImageAlt(image markdownImage, altSpans [][2]int) bool {
 	return false
 }
 
-func (s *Service) markdownImageUploadClient(ctx context.Context, repo *tangled.Repo) (knotClient, string, error) {
+func (s *Service) prepareMarkdownMediaUpload(ctx context.Context, repo *tangled.Repo) (func(context.Context) (knotClient, error), string, error) {
 	if repo.DeclarationURI != "" {
 		if err := s.verifyRepositoryClaim(ctx, repo); err != nil {
 			return nil, "", err
@@ -610,11 +610,16 @@ func (s *Service) markdownImageUploadClient(ctx context.Context, repo *tangled.R
 		return nil, "", err
 	}
 	owner := stringValue(repo.Value.RepoDid)
-	token, err := pds.GetServiceAuth(ctx, owner, "com.atproto.repo.uploadBlob")
-	if err != nil {
-		return nil, "", fmt.Errorf("authorize media upload: %w", err)
+	// Mint a fresh service-auth JWT per blob upload so knot2's single-use jti
+	// replay protection never rejects subsequent uploads in the same command.
+	newClient := func(callCtx context.Context) (knotClient, error) {
+		token, tokenErr := pds.GetServiceAuth(callCtx, owner, "com.atproto.repo.uploadBlob")
+		if tokenErr != nil {
+			return nil, fmt.Errorf("authorize media upload: %w", tokenErr)
+		}
+		return s.knot.New(repo.Value.Knot, token), nil
 	}
-	return s.knot.New(repo.Value.Knot, token), owner, nil
+	return newClient, owner, nil
 }
 
 type uploadedMedia struct {
@@ -647,7 +652,7 @@ func (s *Service) preflightMarkdownBodySize(
 
 func (s *Service) rewriteMarkdownWithMedia(
 	ctx context.Context,
-	client knotClient,
+	newClient func(context.Context) (knotClient, error),
 	owner string,
 	body *tangled.Markdown,
 	attachments []explicitAttachment,
@@ -667,7 +672,7 @@ func (s *Service) rewriteMarkdownWithMedia(
 			return item.url, nil
 		}
 		file := staged[key]
-		destURL, cid, blob, err := s.uploadStagedMarkdownMedia(ctx, client, owner, spool, file)
+		destURL, cid, blob, err := s.uploadStagedMarkdownMedia(ctx, newClient, owner, spool, file)
 		if err != nil {
 			return "", err
 		}
@@ -772,7 +777,7 @@ func mediaEmbedForBlob(kind mediaKind, blob *atproto.Blob) tangled.MediaEmbed {
 
 func (s *Service) uploadStagedMarkdownMedia(
 	ctx context.Context,
-	client knotClient,
+	newClient func(context.Context) (knotClient, error),
 	owner string,
 	spool *os.File,
 	file stagedMarkdownMedia,
@@ -780,6 +785,10 @@ func (s *Service) uploadStagedMarkdownMedia(
 	data := make([]byte, file.size)
 	if _, err := spool.ReadAt(data, file.offset); err != nil {
 		return "", "", nil, fmt.Errorf("read staged media: %w", err)
+	}
+	client, err := newClient(ctx)
+	if err != nil {
+		return "", "", nil, err
 	}
 	blob, err := client.UploadBlob(ctx, data, file.mimeType)
 	if err != nil {
