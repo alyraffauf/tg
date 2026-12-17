@@ -7,10 +7,14 @@ import (
 )
 
 func TestDefaultScopesIncludeFeedComment(t *testing.T) {
-	if slices.Contains(DefaultScopes, "rpc:com.atproto.repo.createRecord?aud=*") {
-		return
+	for _, want := range []string{
+		"rpc:com.atproto.repo.createRecord?aud=*",
+		"rpc:com.atproto.repo.listRecords?aud=*",
+	} {
+		if !slices.Contains(DefaultScopes, want) {
+			t.Fatalf("DefaultScopes does not include %s", want)
+		}
 	}
-	t.Fatal("DefaultScopes does not include rpc:com.atproto.repo.createRecord?aud=*")
 }
 
 func TestDefaultScopesExcludeDeprecatedCommentCollections(t *testing.T) {

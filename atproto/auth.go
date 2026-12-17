@@ -49,7 +49,7 @@ const (
 var DefaultScopes = []string{
 	"atproto", "blob:text/plain", "blob:image/*", "blob:video/*",
 	"repo:org.tangled.repo.declaration", "repo:org.tangled.graph.attestation", "repo:org.tangled.key.sshKey", "repo:org.tangled.snippet.string",
-	"rpc:com.atproto.repo.createRecord?aud=*", "rpc:com.atproto.repo.getRecord?aud=*", "rpc:com.atproto.repo.putRecord?aud=*", "rpc:com.atproto.repo.deleteRecord?aud=*", "rpc:com.atproto.repo.uploadBlob?aud=*",
+	"rpc:com.atproto.repo.createRecord?aud=*", "rpc:com.atproto.repo.getRecord?aud=*", "rpc:com.atproto.repo.listRecords?aud=*", "rpc:com.atproto.repo.putRecord?aud=*", "rpc:com.atproto.repo.deleteRecord?aud=*", "rpc:com.atproto.repo.uploadBlob?aud=*",
 	"rpc:com.atproto.sync.getBlocks?aud=*",
 	"rpc:com.bad-example.pocket.getRecord?aud=did:web:tangled.org%23tangled_pocket", "rpc:com.bad-example.pocket.putRecord?aud=did:web:tangled.org%23tangled_pocket", "rpc:com.bad-example.pocket.deleteRecord?aud=did:web:tangled.org%23tangled_pocket",
 	"rpc:org.tangled.temp.viewer.createToken?aud=*",

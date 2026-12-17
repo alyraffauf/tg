@@ -40,6 +40,39 @@ class Label(TGOutput):
     uri: str
 
 
+class LabelDefinition(TGOutput):
+    """A repository label definition with its key, display name, and optional hex color."""
+
+    key: str
+    name: str
+    color: str = ""
+    uri: str
+    cid: str = ""
+    created_at: str = ""
+
+
+class LabelListResult(TGOutput):
+    items: list[LabelDefinition] = Field(default_factory=list)
+    total: int | None = None
+    warnings: list[RecordWarning] = Field(default_factory=list)
+
+
+class LabelMutationResult(TGOutput):
+    key: str
+    name: str
+    color: str = ""
+    uri: str
+    cid: str = ""
+    created_at: str = ""
+    warnings: list[str] = Field(default_factory=list)
+
+
+class LabelDeleteResult(TGOutput):
+    key: str
+    name: str = ""
+    uri: str
+
+
 class Item(TGOutput):
     """Issue or pull request listing entry."""
 

@@ -36,7 +36,17 @@ tg repo branches alice.example.com/project --json
 tg repo archive alice.example.com/project --ref main --format tar.gz --output /tmp/repo.tar.gz --json
 ```
 
-Pass `--via knot` with a bare repository DID (`did:plc:...`) to read manifests, trees, commits, branches, archives, collaborators, issues, and PRs directly from the Knot without Bobbin (`repo blob` requires Bobbin).
+Pass `--via knot` with a bare repository DID (`did:plc:...`) to read manifests, trees, commits, branches, archives, collaborators, labels, issues, and PRs directly from the Knot without Bobbin (`repo blob` requires Bobbin).
+
+Manage repository label definitions (names, immutable keys, and optional hex background colors):
+
+```bash
+tg label list alice.example.com/project --json
+tg label create 'needs review' --color a855f7 --json
+tg label edit 'needs review' --name review --color 22c55e --json
+tg label edit review --clear-color --json
+tg label delete review --json
+```
 
 When creating a repository, set metadata, CI, or the default branch at creation time with `--website <url>`, repeatable `--topic <topic>`, `--spindle <host|did>`, and `--default-branch <name>`.
 

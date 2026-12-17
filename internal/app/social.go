@@ -342,6 +342,34 @@ func cloneRecordWithoutEditor(record map[string]any) (map[string]any, error) {
 	return cloned, nil
 }
 
+func (s *Service) deleteGuardedSocialRecord(ctx context.Context, repo *tangled.Repo, collection, rkey, swapCID string) error {
+	if repo.DeclarationURI != "" {
+		if err := s.verifyRepositoryClaim(ctx, repo); err != nil {
+			return err
+		}
+	}
+	if err := s.requireNative(ctx, repo); err != nil {
+		return err
+	}
+	pds, _, err := s.authenticatedPDS(ctx)
+	if err != nil {
+		return err
+	}
+	const method = "com.atproto.repo.deleteRecord"
+	repoDID := stringValue(repo.Value.RepoDid)
+	token, err := pds.GetServiceAuth(ctx, repoDID, method)
+	if err != nil {
+		return fmt.Errorf("authorize %s; renew OAuth grants with tg auth login if needed: %w", method, err)
+	}
+	input := map[string]any{
+		"repo":       repoDID,
+		"collection": collection,
+		"rkey":       rkey,
+		"swapRecord": swapCID,
+	}
+	return s.knot.New(repo.Value.Knot, token).Procedure(ctx, method, input, nil)
+}
+
 func validateSocialReceipt(method, repoDID string, input map[string]any, receipt knot.Receipt) error {
 	if receipt.URI == "" || receipt.CID == "" {
 		return fmt.Errorf("knot accepted %s but omitted its record receipt; inspect the repository before retrying", method)

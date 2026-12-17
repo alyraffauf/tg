@@ -818,9 +818,9 @@ func stateSymbol(state string) string {
 
 func labelDisplayName(label app.Label) string {
 	if label.Name != "" {
-		return sanitizeSingleLine(label.Name)
+		return sanitizeTerminalText(label.Name)
 	}
-	return sanitizeSingleLine(label.URI)
+	return sanitizeTerminalText(label.URI)
 }
 
 // sanitizeSingleLine replaces control whitespace such as tabs and newlines
@@ -1157,22 +1157,33 @@ func (theme uiTheme) contrastForeground(bg color.Color) color.Color {
 	return theme.badgeLightText
 }
 
-// parseHexColor parses #RGB, RGB, #RRGGBB, and RRGGBB hex strings into RGBA.
+// parseHexColor parses #RGB, #RGBA, #RRGGBB, and #RRGGBBAA (with or without
+// leading #) into RGBA using the RGB channels for terminal color rendering.
 func parseHexColor(raw string) (color.RGBA, bool) {
 	cleaned := strings.TrimPrefix(strings.TrimSpace(raw), "#")
 	switch len(cleaned) {
-	case 3:
+	case 3, 4:
 		r, errR := strconv.ParseUint(strings.Repeat(cleaned[0:1], 2), 16, 8)
 		g, errG := strconv.ParseUint(strings.Repeat(cleaned[1:2], 2), 16, 8)
 		b, errB := strconv.ParseUint(strings.Repeat(cleaned[2:3], 2), 16, 8)
 		if errR != nil || errG != nil || errB != nil {
 			return color.RGBA{}, false
 		}
+		if len(cleaned) == 4 {
+			if _, errA := strconv.ParseUint(cleaned[3:4], 16, 8); errA != nil {
+				return color.RGBA{}, false
+			}
+		}
 		return color.RGBA{R: uint8(r), G: uint8(g), B: uint8(b), A: 0xff}, true
-	case 6:
-		value, err := strconv.ParseUint(cleaned, 16, 32)
+	case 6, 8:
+		value, err := strconv.ParseUint(cleaned[:6], 16, 32)
 		if err != nil {
 			return color.RGBA{}, false
+		}
+		if len(cleaned) == 8 {
+			if _, errA := strconv.ParseUint(cleaned[6:8], 16, 8); errA != nil {
+				return color.RGBA{}, false
+			}
 		}
 		return color.RGBA{
 			R: uint8((value >> 16) & 0xff),

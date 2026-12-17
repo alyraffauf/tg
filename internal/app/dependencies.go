@@ -52,6 +52,7 @@ type appviewClient interface {
 	GetProfileActivity(context.Context, string, int) (*tangled.ProfileActivityOutput, error)
 	SearchActorsTypeahead(context.Context, string, int) ([]tangled.ActorMatch, error)
 	ListLabelDefinitions(context.Context, string) (*tangled.LabelDefinitionList, error)
+	ListLabelDefinitionsWithOptions(context.Context, string, tangled.LabelDefinitionListOpts) (*tangled.LabelDefinitionList, error)
 	Search(context.Context, string, int64) (*tangled.SearchResult, error)
 	CountStars(context.Context, string) (int64, error)
 	CreateViewerToken(context.Context, string) (*tangled.ViewerToken, error)

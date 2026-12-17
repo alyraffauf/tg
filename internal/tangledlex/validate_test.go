@@ -18,6 +18,9 @@ func TestValidatePinnedRecords(t *testing.T) {
 		{"bad time", "org.tangled.repo.declaration", `{"$type":"org.tangled.repo.declaration","repo":"did:plc:repository","createdAt":"yesterday"}`, false},
 		{"space strongRef attestation", "org.tangled.graph.attestation", `{"$type":"org.tangled.graph.attestation","subject":{"uri":"at:space/did:plc:repository/org.tangled.track.ticket/3m2zq4c6pmk2a","cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"},"createdAt":"2026-12-09T00:00:00Z"}`, true},
 		{"bad at-uri attestation", "org.tangled.graph.attestation", `{"$type":"org.tangled.graph.attestation","subject":{"uri":"https://example.com/not-at-uri","cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"},"createdAt":"2026-12-09T00:00:00Z"}`, false},
+		{"label definition", "org.tangled.label.definition", `{"$type":"org.tangled.label.definition","name":"bug","color":"#D73A4A","createdAt":"2026-10-01T00:00:00Z"}`, true},
+		{"label definition without color", "org.tangled.label.definition", `{"$type":"org.tangled.label.definition","name":"docs","createdAt":"2026-10-01T00:00:00Z"}`, true},
+		{"label definition missing name", "org.tangled.label.definition", `{"$type":"org.tangled.label.definition","createdAt":"2026-10-01T00:00:00Z"}`, false},
 		{"legacy", "sh.tangled.repo", `{"$type":"sh.tangled.repo"}`, false},
 	}
 	for _, test := range tests {

@@ -709,19 +709,20 @@ type testAppview struct {
 	gitArchive       []byte
 	gitArchiveErr    error
 
-	listPullsHook        func(tangled.ListOpts) (*tangled.List, error)
-	listIssuesHook       func(tangled.ListOpts) (*tangled.List, error)
-	searchTicketsHook    func(string, tangled.TicketSearchOpts, bool) (*tangled.List, error)
-	collaborators        *tangled.CollaboratorList
-	collaboratorsErr     error
-	profile              *tangled.ActorProfileRecord
-	profileErr           error
-	profileActivity      *tangled.ProfileActivityOutput
-	profileActivityErr   error
-	actorMatches         []tangled.ActorMatch
-	actorMatchesErr      error
-	labelDefinitionsHook func(repoDID string) (*tangled.LabelDefinitionList, error)
-	xrpcHook             func(tangled.XRPCRequest) (*tangled.XRPCResponse, error)
+	listPullsHook               func(tangled.ListOpts) (*tangled.List, error)
+	listIssuesHook              func(tangled.ListOpts) (*tangled.List, error)
+	searchTicketsHook           func(string, tangled.TicketSearchOpts, bool) (*tangled.List, error)
+	collaborators               *tangled.CollaboratorList
+	collaboratorsErr            error
+	profile                     *tangled.ActorProfileRecord
+	profileErr                  error
+	profileActivity             *tangled.ProfileActivityOutput
+	profileActivityErr          error
+	actorMatches                []tangled.ActorMatch
+	actorMatchesErr             error
+	labelDefinitionsHook        func(repoDID string) (*tangled.LabelDefinitionList, error)
+	labelDefinitionsWithOptHook func(repoDID string, opts tangled.LabelDefinitionListOpts) (*tangled.LabelDefinitionList, error)
+	xrpcHook                    func(tangled.XRPCRequest) (*tangled.XRPCResponse, error)
 }
 
 func (a testAppview) GetRepo(_ context.Context, uri string) (*tangled.Repo, error) {
@@ -865,6 +866,13 @@ func (a testAppview) ListLabelDefinitions(_ context.Context, repoDID string) (*t
 		return a.labelDefinitionsHook(repoDID)
 	}
 	return &tangled.LabelDefinitionList{}, nil
+}
+
+func (a testAppview) ListLabelDefinitionsWithOptions(ctx context.Context, repoDID string, opts tangled.LabelDefinitionListOpts) (*tangled.LabelDefinitionList, error) {
+	if a.labelDefinitionsWithOptHook != nil {
+		return a.labelDefinitionsWithOptHook(repoDID, opts)
+	}
+	return a.ListLabelDefinitions(ctx, repoDID)
 }
 
 func (a testAppview) Search(context.Context, string, int64) (*tangled.SearchResult, error) {
