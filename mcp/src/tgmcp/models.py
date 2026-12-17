@@ -594,6 +594,26 @@ class PipelineRetryResult(TGOutput):
     workflows: list[str] = Field(default_factory=list)
 
 
+class SecretItem(TGOutput):
+    key: str
+    created_at: str
+    created_by: Author
+
+
+class SecretListResult(TGOutput):
+    items: list[SecretItem] = Field(default_factory=list)
+
+
+class SecretAddResult(TGOutput):
+    key: str
+    added: bool
+
+
+class SecretDeleteResult(TGOutput):
+    key: str
+    deleted: bool
+
+
 class PullWatchEvent(TGOutput):
     version: int
     id: str

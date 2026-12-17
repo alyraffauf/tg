@@ -45,7 +45,12 @@ func TestAuthManagerOAuthSessionHasScope(t *testing.T) {
 }
 
 func TestDefaultScopesCoverCurrentCIMutations(t *testing.T) {
-	for _, method := range []string{"org.tangled.event.notifyEvent", "org.tangled.ci.approvePipeline", "org.tangled.ci.retryPipeline", "org.tangled.ci.cancelPipeline"} {
+	for _, method := range []string{
+		"org.tangled.event.notifyEvent",
+		"org.tangled.ci.approvePipeline",
+		"org.tangled.ci.retryPipeline",
+		"org.tangled.ci.cancelPipeline",
+	} {
 		found := false
 		for _, scope := range DefaultScopes {
 			found = found || scope == "rpc:"+method+"?aud=*"
@@ -57,6 +62,23 @@ func TestDefaultScopesCoverCurrentCIMutations(t *testing.T) {
 	for _, scope := range DefaultScopes {
 		if scope == "rpc:org.tangled.ci.triggerPipeline?aud=*" {
 			t.Fatal("requested obsolete trigger scope")
+		}
+	}
+}
+
+func TestSecretScopesAreOptionalOnUpgradeAndRequestedOnLogin(t *testing.T) {
+	requested := loginScopes()
+	for _, method := range []string{
+		"org.tangled.secret.listSecrets",
+		"org.tangled.secret.addSecret",
+		"org.tangled.secret.removeSecret",
+	} {
+		scope := "rpc:" + method + "?aud=*"
+		if slices.Contains(DefaultScopes, scope) {
+			t.Errorf("DefaultScopes must not require %s (would sign out existing OAuth sessions)", scope)
+		}
+		if !slices.Contains(requested, scope) {
+			t.Errorf("loginScopes() missing %s", scope)
 		}
 	}
 }

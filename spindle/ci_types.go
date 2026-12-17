@@ -17,6 +17,9 @@ const (
 	nsidRetryPipeline   syntax.NSID = "org.tangled.ci.retryPipeline"
 	nsidSubscribeLogs   syntax.NSID = "org.tangled.ci.subscribePipelineLogs"
 	nsidDescribeSpindle syntax.NSID = "org.tangled.spindle.describeSpindle"
+	nsidListSecrets     syntax.NSID = "org.tangled.secret.listSecrets"  //nolint:gosec // ATProto XRPC NSID, not a credential
+	nsidAddSecret       syntax.NSID = "org.tangled.secret.addSecret"    //nolint:gosec // ATProto XRPC NSID, not a credential
+	nsidRemoveSecret    syntax.NSID = "org.tangled.secret.removeSecret" //nolint:gosec // ATProto XRPC NSID, not a credential
 )
 
 // QueryPipelinesInput filters and paginates org.tangled.ci.queryPipelines.

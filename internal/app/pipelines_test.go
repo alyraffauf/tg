@@ -492,33 +492,39 @@ func TestTriggerPipelineRejectsInvalidRefAndInputsBeforeAuth(t *testing.T) {
 }
 
 type testPipelineClient struct {
-	responses      []*spindle.QueryPipelinesOutput
-	cursors        []string
-	queryInputs    []spindle.QueryPipelinesInput
-	err            error
-	cancelInput    spindle.CancelPipelineInput
-	pipeline       *spindle.Pipeline
-	pipelines      []*spindle.Pipeline
-	getErrs        []error
-	getCalls       int
-	pipelineID     string
-	triggerInput   spindle.TriggerPipelineInput
-	triggerOutput  *spindle.TriggerPipelineOutput
-	approveInput   spindle.ApprovePipelineInput
-	retryInput     spindle.RetryPipelineInput
-	retryOutput    *spindle.RetryPipelineOutput
-	logEvents      []spindle.PipelineLogEvent
-	subscribeErr   error
-	subscribeOpts  []spindle.SubscribeLogsOptions
-	description    *spindle.Description
-	describeErr    error
-	health         *spindle.Health
-	healthErr      error
-	cancelCalls    int
-	retryCalls     int
-	subscribeCalls int
-	declaredRepos  []string
-	declareErr     error
+	responses         []*spindle.QueryPipelinesOutput
+	cursors           []string
+	queryInputs       []spindle.QueryPipelinesInput
+	err               error
+	cancelInput       spindle.CancelPipelineInput
+	pipeline          *spindle.Pipeline
+	pipelines         []*spindle.Pipeline
+	getErrs           []error
+	getCalls          int
+	pipelineID        string
+	triggerInput      spindle.TriggerPipelineInput
+	triggerOutput     *spindle.TriggerPipelineOutput
+	approveInput      spindle.ApprovePipelineInput
+	retryInput        spindle.RetryPipelineInput
+	retryOutput       *spindle.RetryPipelineOutput
+	secretsOutput     *spindle.ListSecretsOutput
+	listSecretsRepos  []string
+	addSecretInput    spindle.AddSecretInput
+	addSecretCalls    int
+	removeSecretIn    spindle.RemoveSecretInput
+	removeSecretCalls int
+	logEvents         []spindle.PipelineLogEvent
+	subscribeErr      error
+	subscribeOpts     []spindle.SubscribeLogsOptions
+	description       *spindle.Description
+	describeErr       error
+	health            *spindle.Health
+	healthErr         error
+	cancelCalls       int
+	retryCalls        int
+	subscribeCalls    int
+	declaredRepos     []string
+	declareErr        error
 }
 
 func (c *testPipelineClient) DeclareRepo(_ context.Context, repoDID string) error {
@@ -626,6 +632,23 @@ func (c *testPipelineClient) RetryPipeline(_ context.Context, input spindle.Retr
 	c.retryCalls++
 	c.retryInput = input
 	return c.retryOutput, c.err
+}
+
+func (c *testPipelineClient) ListSecrets(_ context.Context, repoDID string) (*spindle.ListSecretsOutput, error) {
+	c.listSecretsRepos = append(c.listSecretsRepos, repoDID)
+	return c.secretsOutput, c.err
+}
+
+func (c *testPipelineClient) AddSecret(_ context.Context, input spindle.AddSecretInput) error {
+	c.addSecretCalls++
+	c.addSecretInput = input
+	return c.err
+}
+
+func (c *testPipelineClient) RemoveSecret(_ context.Context, input spindle.RemoveSecretInput) error {
+	c.removeSecretCalls++
+	c.removeSecretIn = input
+	return c.err
 }
 
 func TestPipelineApprovalAndRetryUseRepositoryAuth(t *testing.T) {

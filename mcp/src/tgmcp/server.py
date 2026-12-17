@@ -58,6 +58,8 @@ from tgmcp.models import (
     RepoItem,
     RepoListResult,
     RepoPermissionsResult,
+    SecretDeleteResult,
+    SecretListResult,
     SpindleInfoResult,
     SSHKeyAddResult,
     SSHKeyListResult,
@@ -133,6 +135,13 @@ type CommitSHA = Annotated[
 ]
 type AbsolutePath = Annotated[
     str, Field(description="Absolute path on the server's filesystem", pattern=r"^/")
+]
+type SecretKey = Annotated[
+    str,
+    Field(
+        description="CI secret environment variable name (1-50 ASCII identifier characters: letters, digits, underscores, starting with a letter or underscore)",
+        pattern=r"^[a-zA-Z_][a-zA-Z0-9_]{0,49}$",
+    ),
 ]
 
 
@@ -1648,6 +1657,26 @@ async def retry_pipeline(
     return await runner.run_json(
         [*arguments, "--", pipeline_id],
         PipelineRetryResult,
+    )
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_secrets(repo: RepoTarget) -> SecretListResult:
+    """List CI pipeline secret keys and metadata (values are never returned).
+
+    Requires owner or collaborator authentication on the repository. To add a
+    secret without passing its value through the model, ask the user to run
+    `tg secret add <key> --repo <repo>` on the host.
+    """
+    return await runner.run_json(["secret", "list", "--", repo], SecretListResult)
+
+
+@mcp.tool(annotations={**WRITE, "destructiveHint": True})
+async def delete_secret(repo: RepoTarget, key: SecretKey) -> SecretDeleteResult:
+    """Delete a CI pipeline secret from a repository's spindle."""
+    return await runner.run_json(
+        ["secret", "delete", *optional_flags(repo=repo), "--", key],
+        SecretDeleteResult,
     )
 
 

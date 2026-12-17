@@ -119,7 +119,7 @@ tg pr merge <key> --rebase --json
 
 ## Inspect CI and Spindles
 
-Filter pipelines, batch-check commits, inspect the configured Spindle, stream logs, or trigger manual runs:
+Filter pipelines, batch-check commits, inspect the configured Spindle, stream logs, trigger manual runs, or manage CI secrets:
 
 ```bash
 tg pipeline list --revision HEAD --trigger push --limit 10 --json
@@ -134,9 +134,13 @@ tg pipeline logs <id> --json
 tg pipeline logs <id> --exit-status
 tg pipeline trigger <revision> --ref main -w deploy.yml -i ENVIRONMENT=staging --json
 tg pipeline retry <id> --failed --json
+tg secret list --json
+tg secret delete DEPLOY_TOKEN --json
 ```
 
 Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Without `--branch`, `tg pipeline status` checks the checked-out branch in a local checkout and falls back to the repository's default branch (or uses the default branch when a repository is passed explicitly). Both `tg pipeline status` and `tg pipeline logs` exit 0 by default; pass `--exit-status` (in branch or `--commit` mode) to exit with status 1 when a pipeline or any selected workflow did not succeed.
+
+`tg secret list` returns secret keys and metadata only (never values) and requires owner or collaborator auth. To add a secret without placing its value on the command line, pipe stdin (`printf '%s\n' "$TOKEN" | tg secret add DEPLOY_TOKEN`, which strips one trailing newline) or run `tg secret add DEPLOY_TOKEN` in a terminal for a hidden prompt. Secrets are immutable: delete and add again to rotate.
 
 ## Inspect actors, knots, identities, records, and live streams
 

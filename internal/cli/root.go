@@ -72,6 +72,10 @@ func newRootWithAccount(service *app.Service, defaultKnot, defaultSSHPort, defau
 	pipeline.AddCommand(newPipelineListCommand(service), newPipelineViewCommand(service), newPipelineStatusCommand(service), newPipelineCancelCommand(service), newPipelineTriggerCommand(service), newPipelineApproveCommand(service), newPipelineRetryCommand(service), newPipelineLogsCommand(service), newPipelineSpindleCommand(service))
 	rootCmd.AddCommand(pipeline)
 
+	secrets := newSecretCommand(service)
+	secrets.AddCommand(newSecretListCommand(service), newSecretAddCommand(service), newSecretDeleteCommand(service))
+	rootCmd.AddCommand(secrets)
+
 	keys := newSSHKeyCommand(service)
 	keys.AddCommand(newSSHKeyAddCommand(service), newSSHKeyListCommand(service), newSSHKeyDeleteCommand(service))
 	rootCmd.AddCommand(keys)

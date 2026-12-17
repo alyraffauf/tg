@@ -60,6 +60,22 @@ var DefaultScopes = []string{
 	"rpc:org.tangled.ci.approvePipeline?aud=*", "rpc:org.tangled.ci.retryPipeline?aud=*", "rpc:org.tangled.ci.declareRepo?aud=*",
 }
 
+// OptionalScopes are requested on new OAuth logins without invalidating
+// existing sessions that predate them. Modern knots use knot-repo-token-mint
+// (covered by DefaultScopes); legacy knots check these scopes lazily on fallback.
+var OptionalScopes = []string{
+	"rpc:org.tangled.secret.listSecrets?aud=*",
+	"rpc:org.tangled.secret.addSecret?aud=*",
+	"rpc:org.tangled.secret.removeSecret?aud=*",
+}
+
+func loginScopes() []string {
+	scopes := make([]string, 0, len(DefaultScopes)+len(OptionalScopes))
+	scopes = append(scopes, DefaultScopes...)
+	scopes = append(scopes, OptionalScopes...)
+	return scopes
+}
+
 // LoginOptions configures how a login session is stored and activated.
 type LoginOptions struct {
 	UseInsecureFileStore bool
@@ -353,7 +369,7 @@ func NewAuthManager() *AuthManager {
 // until a callback server is bound, so it is configured per login via
 // SetCallbackURL before StartLogin.
 func NewAuthManagerWithClient(httpClient *http.Client) *AuthManager {
-	config := oauth.NewLocalhostConfig("", DefaultScopes)
+	config := oauth.NewLocalhostConfig("", loginScopes())
 	config.UserAgent = "tg"
 	store := NewKeyringStore()
 	app := oauth.NewClientApp(&config, store)
@@ -383,7 +399,7 @@ func NewAuthManagerWithClient(httpClient *http.Client) *AuthManager {
 // ephemeral port per login, so this must be called with the bound listener's
 // address before StartLogin.
 func (m *AuthManager) SetCallbackURL(callbackURL string) {
-	updated := oauth.NewLocalhostConfig(callbackURL, DefaultScopes)
+	updated := oauth.NewLocalhostConfig(callbackURL, loginScopes())
 	updated.UserAgent = m.app.Config.UserAgent
 	*m.app.Config = updated
 }
