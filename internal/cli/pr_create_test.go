@@ -70,8 +70,102 @@ func TestPullCreateBodyWithoutTitleDoesNotOpenEditor(t *testing.T) {
 	command.SetArgs([]string{"--body", "Pull details"})
 	command.SetErr(io.Discard)
 	err := command.Execute()
-	if err == nil || err.Error() != "provide --title when --body or --body-file is used" {
+	if err == nil || err.Error() != "provide --title or --fill when --body or --body-file is used" {
 		t.Fatalf("Execute() error = %v", err)
+	}
+}
+
+func TestPullCreateFillDoesNotOpenEditor(t *testing.T) {
+	t.Setenv("EDITOR", filepath.Join(t.TempDir(), "missing-editor"))
+	service := &testPullCreateService{}
+	command := newPRCreateCommand(service)
+	command.SetArgs([]string{"--fill", "--repo", "alice.example/project"})
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+
+	if err := command.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if !service.input.Fill || service.input.TitleSet || service.input.BodySet || service.input.Title != "" || service.input.Body != "" {
+		t.Fatalf("CreatePull() input = %+v", service.input)
+	}
+}
+
+func TestPullCreateFillAllowsExplicitOverrides(t *testing.T) {
+	dir := t.TempDir()
+	bodyFile := filepath.Join(dir, "body.md")
+	if err := os.WriteFile(bodyFile, []byte("Body from file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	emptyBodyFile := filepath.Join(dir, "empty.md")
+	if err := os.WriteFile(emptyBodyFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name         string
+		args         []string
+		wantTitle    string
+		wantTitleSet bool
+		wantBody     string
+		wantBodySet  bool
+		wantImageDir string
+	}{
+		{
+			name:         "title override",
+			args:         []string{"--fill", "--title", "Custom title", "--repo", "alice.example/project"},
+			wantTitle:    "Custom title",
+			wantTitleSet: true,
+		},
+		{
+			name:        "body override",
+			args:        []string{"--fill", "--body", "Custom body", "--repo", "alice.example/project"},
+			wantBody:    "Custom body",
+			wantBodySet: true,
+		},
+		{
+			name:        "empty body override",
+			args:        []string{"--fill", "--body", "", "--repo", "alice.example/project"},
+			wantBody:    "",
+			wantBodySet: true,
+		},
+		{
+			name:         "body file override",
+			args:         []string{"--fill", "--body-file", bodyFile, "--repo", "alice.example/project"},
+			wantBody:     "Body from file",
+			wantBodySet:  true,
+			wantImageDir: dir,
+		},
+		{
+			name:         "empty body file override",
+			args:         []string{"--fill", "--body-file", emptyBodyFile, "--repo", "alice.example/project"},
+			wantBody:     "",
+			wantBodySet:  true,
+			wantImageDir: dir,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("EDITOR", filepath.Join(t.TempDir(), "missing-editor"))
+			service := &testPullCreateService{}
+			command := newPRCreateCommand(service)
+			command.SetArgs(tt.args)
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+
+			if err := command.Execute(); err != nil {
+				t.Fatalf("Execute() error = %v", err)
+			}
+			if !service.input.Fill ||
+				service.input.Title != tt.wantTitle ||
+				service.input.TitleSet != tt.wantTitleSet ||
+				service.input.Body != tt.wantBody ||
+				service.input.BodySet != tt.wantBodySet ||
+				service.input.ImageDir != tt.wantImageDir {
+				t.Fatalf("CreatePull() input = %+v", service.input)
+			}
+		})
 	}
 }
 

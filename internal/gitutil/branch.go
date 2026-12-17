@@ -131,3 +131,16 @@ func (c *Client) MergeBase(ctx context.Context, dir, base, head string) (string,
 	}
 	return strings.TrimSpace(string(data)), nil
 }
+
+// CommitMessage returns the raw commit message of revision.
+func (c *Client) CommitMessage(ctx context.Context, dir, revision string) (string, error) {
+	commit, err := c.ResolveCommit(ctx, dir, revision)
+	if err != nil {
+		return "", err
+	}
+	data, err := c.gitOutput(ctx, dir, "show", "-s", "--no-notes", "--no-show-signature", "--format=%B", commit)
+	if err != nil {
+		return "", fmt.Errorf("read commit message for %q in %q: %w", revision, dir, err)
+	}
+	return strings.TrimSuffix(string(data), "\n"), nil
+}

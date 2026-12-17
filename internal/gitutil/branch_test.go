@@ -125,6 +125,38 @@ func TestResolveCommitHandlesRevisionsAndRejectsOptions(t *testing.T) {
 	}
 }
 
+func TestCommitMessageReadsRawCommitSubjectAndBody(t *testing.T) {
+	repoDir := newPullBaseTestRepo(t)
+	want := "Add --fill flag\n\nPopulate title and body.\n\n    indented code\n"
+	commitTestFile(t, repoDir, "feature.txt", "feature\n", want)
+	featureCommit := gitOutputForTest(t, repoDir, "rev-parse", "HEAD")
+
+	runGit(t, repoDir, "commit", "--allow-empty", "--allow-empty-message", "-m", "")
+	emptyCommit := gitOutputForTest(t, repoDir, "rev-parse", "HEAD")
+
+	client := NewClient(nil, nil)
+
+	got, err := client.CommitMessage(t.Context(), repoDir, featureCommit)
+	if err != nil {
+		t.Fatalf("CommitMessage(feature) error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("CommitMessage(feature) = %q, want %q", got, want)
+	}
+
+	gotEmpty, err := client.CommitMessage(t.Context(), repoDir, emptyCommit)
+	if err != nil {
+		t.Fatalf("CommitMessage(empty) error = %v", err)
+	}
+	if strings.TrimSpace(gotEmpty) != "" {
+		t.Fatalf("CommitMessage(empty) = %q, want blank message", gotEmpty)
+	}
+
+	if _, err := client.CommitMessage(t.Context(), repoDir, "nonexistent-ref"); err == nil {
+		t.Fatal("CommitMessage(nonexistent-ref) succeeded, want error")
+	}
+}
+
 func newPullBaseTestRepo(t *testing.T) string {
 	t.Helper()
 	tempDir := t.TempDir()

@@ -1130,22 +1130,29 @@ async def set_repo_default_branch(
 async def create_pull_request(
     repo: RepoTarget,
     working_directory: AbsolutePath,
-    title: RecordTitle,
-    body: str = "",
+    title: RecordTitle | None = None,
+    body: str | None = None,
+    fill: bool = False,
     base: NonEmptyText | None = None,
     head: NonEmptyText | None = None,
     source_repo: RepoTarget | None = None,
 ) -> PRCreateResult:
     """Create a pull request using published commits from a local checkout.
 
-    head defaults to the current branch. For a fork, provide source_repo and base.
-    base selects the target branch using a local or remote-tracking ref.
-    Fetch the target remote first; tg uses the target's published tip.
-    Use an existing checkout as working_directory. Unservable patches are rejected
-    before the PR is created. If patch submission fails after the ticket exists,
-    the error includes the partial result; patch_status reports whether the
-    patch was rejected or may have been saved.
+    Provide title, or set fill=True to populate title and body from the last
+    commit on the source branch. Explicit title or body values override the
+    filled commit message. head defaults to the current branch. For a fork,
+    provide source_repo and base. base selects the target branch using a local
+    or remote-tracking ref. Fetch the target remote first; tg uses the target's
+    published tip. Use an existing checkout as working_directory. Unservable
+    patches are rejected before the PR is created. If patch submission fails
+    after the ticket exists, the error includes the partial result;
+    patch_status reports whether the patch was rejected or may have been saved.
     """
+    if not fill and title is None:
+        raise ToolError(
+            "Provide title, or set fill=True to populate from the last commit."
+        )
     arguments = [
         "pr",
         "create",
@@ -1158,6 +1165,8 @@ async def create_pull_request(
             source_repo=source_repo,
         ),
     ]
+    if fill:
+        arguments.append("--fill")
     return await runner.run_json(
         arguments, PRCreateResult, working_directory=working_directory
     )

@@ -2343,3 +2343,85 @@ async def test_auth_status_and_list_accounts_pinned(
         "credential.https://tangled.org.useHttpPath",
     ]
     assert parsed.warnings == ['remote "origin" pushes over SSH']
+
+
+async def test_create_pull_request_fill(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    response = json.dumps(
+        {
+            "uri": "at://did:plc:repo/org.tangled.track.ticket/key",
+            "cid": "bafy123",
+            "title": "From commit",
+            "base": "main",
+            "head": "feature",
+            "patchStatus": "submitted",
+        }
+    )
+    fake_tg.configure(stdout=response)
+    result = await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+        },
+    )
+    assert result.structured_content is not None
+    assert result.structured_content["title"] == "From commit"
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--fill",
+    ]
+    assert fake_tg.requests[0]["cwd"] == str(tmp_path)
+
+    fake_tg.configure(stdout=response)
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+            "title": "Override title",
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--title=Override title",
+        "--fill",
+    ]
+
+    fake_tg.configure(stdout=response)
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+            "body": "",
+        },
+    )
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--body=",
+        "--fill",
+    ]
+
+    with pytest.raises(ToolError, match="Provide title, or set fill=True"):
+        await client.call_tool(
+            "create_pull_request",
+            {
+                "repo": "alice.example/repo",
+                "working_directory": str(tmp_path),
+            },
+        )
+    assert len(fake_tg.requests) == 3

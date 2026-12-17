@@ -91,10 +91,11 @@ tg pr comment-pin <comment-key> --unpin --json
 tg pr watch <key> --batch --timeout 20s --json
 ```
 
-Push your source branch, write the description to `body.md`, then create the PR:
+Push your source branch, write the description to `body.md`, then create the PR (or pass `--fill` to populate the title and body from the last commit on the source branch):
 
 ```bash
 tg pr create --title 'Fix clone failure' --body-file body.md --json
+tg pr create --fill --json
 ```
 
 tg submits a published commit range. For forks, set `--repo` to the target and `--source-repo` to the fork. Fetch the target branch, then pass that remote-tracking branch as `--base`.

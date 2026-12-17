@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/knot"
@@ -15,7 +16,10 @@ type CreatePullInput struct {
 	ImageDir string
 	RepoDir  string
 	Title    string
+	TitleSet bool
 	Body     string
+	BodySet  bool
+	Fill     bool
 	Base     string
 	Head     string
 	Target   Target
@@ -151,8 +155,56 @@ func (s *Service) submitPullPatch(ctx context.Context, repo *tangled.Repo, ticke
 	return receipt, warnings, err
 }
 
+func (s *Service) resolvePullText(ctx context.Context, in CreatePullInput, headOID string) (string, string, error) {
+	hasTitle := in.TitleSet || in.Title != ""
+	hasBody := in.BodySet || in.Body != ""
+	if !in.Fill || (hasTitle && hasBody) {
+		return in.Title, in.Body, nil
+	}
+	message, err := s.git.CommitMessage(ctx, in.RepoDir, headOID)
+	if err != nil {
+		return "", "", err
+	}
+	filledTitle, filledBody := splitCommitMessage(message)
+	title, body := in.Title, in.Body
+	if !hasTitle {
+		title = filledTitle
+	}
+	if !hasBody {
+		body = filledBody
+	}
+	if strings.TrimSpace(title) == "" {
+		return "", "", errors.New("last commit message is empty; provide --title")
+	}
+	return title, body, nil
+}
+
+func splitCommitMessage(message string) (string, string) {
+	message = strings.ReplaceAll(message, "\r\n", "\n")
+	message = trimLeadingBlankLines(message)
+	subject, rest, _ := strings.Cut(message, "\n")
+	title := strings.TrimSpace(subject)
+	body := strings.TrimRightFunc(trimLeadingBlankLines(rest), unicode.IsSpace)
+	return title, body
+}
+
+func trimLeadingBlankLines(text string) string {
+	for text != "" {
+		line, rest, hasNewline := strings.Cut(text, "\n")
+		if strings.TrimSpace(line) != "" {
+			return text
+		}
+		if !hasNewline {
+			return ""
+		}
+		text = rest
+	}
+	return ""
+}
+
 func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreateResult, error) {
-	if strings.TrimSpace(in.Title) == "" {
+	hasTitle := in.TitleSet || in.Title != ""
+	if (!in.Fill || hasTitle) && strings.TrimSpace(in.Title) == "" {
 		return nil, errors.New("title must not be empty")
 	}
 	repo, err := s.resolveRepo(ctx, in.Target)
@@ -166,7 +218,11 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 	if err != nil {
 		return nil, err
 	}
-	record := ticketRecord(in.Title, in.Body, change.Branch)
+	title, body, err := s.resolvePullText(ctx, in, change.Head)
+	if err != nil {
+		return nil, err
+	}
+	record := ticketRecord(title, body, change.Branch)
 	record.Body, err = s.uploadMarkdownImages(ctx, repo, record.Body, in.ImageDir)
 	if err != nil {
 		return nil, err
@@ -175,7 +231,7 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 	if err != nil {
 		return nil, err
 	}
-	result := &PRCreateResult{PatchStatus: PatchSubmitted, URI: receipt.URI, CID: receipt.CID, Title: in.Title, Base: change.Branch, Head: change.SourceBranch, Warnings: warnings}
+	result := &PRCreateResult{PatchStatus: PatchSubmitted, URI: receipt.URI, CID: receipt.CID, Title: title, Base: change.Branch, Head: change.SourceBranch, Warnings: warnings}
 	_, patchWarnings, err := s.submitPullPatch(ctx, repo, receipt.URI, change)
 	if err == nil {
 		result.Warnings = append(result.Warnings, patchWarnings...)
