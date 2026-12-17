@@ -193,22 +193,26 @@ func (c *Client) checkHigherScopeOverride(ctx context.Context, remote string) er
 // to push URLs when no fetch URL is configured. URL-less remotes (such as
 // fetch-refspec-only entries) return nil without failing.
 func (c *Client) remoteURLs(ctx context.Context, name string) ([]string, error) {
-	hasFetchURL, err := c.hasRemoteConfigKey(ctx, name, "url")
+	return c.remoteURLsForRepo(ctx, nil, name)
+}
+
+func (c *Client) remoteURLsForRepo(ctx context.Context, repo *LocalRepo, name string) ([]string, error) {
+	hasFetchURL, err := c.hasRemoteConfigKeyForRepo(ctx, repo, name, "url")
 	if err != nil {
 		return nil, err
 	}
 	if hasFetchURL {
-		urls, urlErr := c.gitLines(ctx, "remote", "get-url", "--all", "--", name)
+		urls, urlErr := c.gitLinesForRepo(ctx, repo, "remote", "get-url", "--all", "--", name)
 		if urlErr == nil {
 			return urls, nil
 		}
 	}
-	hasPushURL, err := c.hasRemoteConfigKey(ctx, name, "pushurl")
+	hasPushURL, err := c.hasRemoteConfigKeyForRepo(ctx, repo, name, "pushurl")
 	if err != nil {
 		return nil, err
 	}
 	if hasPushURL {
-		urls, urlErr := c.gitLines(ctx, "remote", "get-url", "--push", "--all", "--", name)
+		urls, urlErr := c.gitLinesForRepo(ctx, repo, "remote", "get-url", "--push", "--all", "--", name)
 		if urlErr == nil {
 			return urls, nil
 		}
@@ -216,8 +220,8 @@ func (c *Client) remoteURLs(ctx context.Context, name string) ([]string, error) 
 	return nil, nil
 }
 
-func (c *Client) hasRemoteConfigKey(ctx context.Context, remote, key string) (bool, error) {
-	values, err := c.gitOptionalLines(ctx, "config", "--get-all", "--", "remote."+remote+"."+key)
+func (c *Client) hasRemoteConfigKeyForRepo(ctx context.Context, repo *LocalRepo, remote, key string) (bool, error) {
+	values, err := c.gitOptionalLinesForRepo(ctx, repo, "config", "--get-all", "--", "remote."+remote+"."+key)
 	if err != nil {
 		return false, fmt.Errorf("read git config remote.%s.%s: %w", remote, key, err)
 	}
@@ -403,7 +407,11 @@ func parseLocalResolvedRemoteKeys(raw []byte) []string {
 }
 
 func (c *Client) readEffectivePreferredRemotes(ctx context.Context) ([]string, map[string]resolvedRemoteState, error) {
-	raw, err := c.gitOptionalRaw(ctx, "config", "--show-scope", "--null", "--get-regexp", resolvedRemoteConfigPattern)
+	return c.readEffectivePreferredRemotesForRepo(ctx, nil)
+}
+
+func (c *Client) readEffectivePreferredRemotesForRepo(ctx context.Context, repo *LocalRepo) ([]string, map[string]resolvedRemoteState, error) {
+	raw, err := c.gitOptionalRawForRepo(ctx, repo, "config", "--show-scope", "--null", "--get-regexp", resolvedRemoteConfigPattern)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read preferred git remote config: %w", err)
 	}
@@ -420,7 +428,15 @@ func (c *Client) readLocalPreferredRemoteKeys(ctx context.Context) ([]string, er
 }
 
 func (c *Client) gitOptionalRaw(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git subprocess with controlled arguments
+	return c.gitOptionalRawForRepo(ctx, nil, args...)
+}
+
+func (c *Client) gitOptionalRawForRepo(ctx context.Context, repo *LocalRepo, args ...string) ([]byte, error) {
+	fullArgs := gitArgsForRepo(repo, args...)
+	cmd := exec.CommandContext(ctx, "git", fullArgs...) //nolint:gosec // executes git subprocess with controlled arguments
+	if repo != nil && repo.Root != "" {
+		cmd.Dir = repo.Root
+	}
 	var captured bytes.Buffer
 	cmd.Stdout = &captured
 	_, stderr := c.writers()

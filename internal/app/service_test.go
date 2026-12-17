@@ -269,6 +269,10 @@ type testGit struct {
 	setPreferredErr    error
 	unsetPreferredRes  gitutil.PreferredRemoteClear
 	unsetPreferredErr  error
+	repoKind           gitutil.RepoKind
+	candidateBranches  []string
+	candidateErr       error
+	candidateOnto      []string
 }
 
 func (g *testGit) CloneRepo(_ context.Context, input gitutil.CloneRepoParams) error {
@@ -293,6 +297,10 @@ func (g *testGit) GeneratePatch(_ context.Context, _, base, head string) ([]byte
 	return nil, errors.New("not implemented")
 }
 
+func (g *testGit) RepoKind(context.Context, string) (gitutil.RepoKind, error) {
+	return g.repoKind, nil
+}
+
 func (g *testGit) CurrentBranch(_ context.Context, dir string) (string, error) {
 	g.branchCalls++
 	g.branchDir = dir
@@ -303,6 +311,20 @@ func (g *testGit) CurrentBranch(_ context.Context, dir string) (string, error) {
 		return "", g.branchErr
 	}
 	return g.branch, nil
+}
+
+func (g *testGit) CandidateBranches(_ context.Context, _, onto string) ([]string, error) {
+	g.candidateOnto = append(g.candidateOnto, onto)
+	if g.candidateErr != nil {
+		return nil, g.candidateErr
+	}
+	if g.candidateBranches != nil {
+		return g.candidateBranches, nil
+	}
+	if g.branch != "" {
+		return []string{g.branch}, nil
+	}
+	return nil, nil
 }
 
 func (g *testGit) ResolveCommit(_ context.Context, _, revision string) (string, error) {
@@ -419,6 +441,7 @@ type testKnot struct {
 	gitRefs                 *knot.GitRefs
 	gitRefsErr              error
 	gitRefsCalls            int
+	defaultBranchErr        error
 	deleteErr               error
 	deleteCalls             int
 	deleteInput             knot.DeleteRepoInput
@@ -579,6 +602,9 @@ func (k *testKnot) SetDefaultBranch(_ context.Context, input knot.SetDefaultBran
 }
 
 func (k *testKnot) GetDefaultBranch(context.Context, string) (*knot.DefaultBranch, error) {
+	if k.defaultBranchErr != nil {
+		return nil, k.defaultBranchErr
+	}
 	if k.defaultBranch == nil {
 		return &knot.DefaultBranch{Name: "main"}, nil
 	}
@@ -667,6 +693,7 @@ type testAppview struct {
 	formatErr        error
 	patches          []tangled.Patch
 	listPatchesHook  func(string) ([]tangled.Patch, error)
+	listPatchesErr   error
 	viewerToken      *tangled.ViewerToken
 	viewerTokenErr   error
 	pocket           map[string]json.RawMessage
@@ -968,6 +995,9 @@ func (a testAppview) AwaitRecord(context.Context, string, string) error { return
 func (a testAppview) ListPatches(_ context.Context, ticket string) ([]tangled.Patch, error) {
 	if a.listPatchesHook != nil {
 		return a.listPatchesHook(ticket)
+	}
+	if a.listPatchesErr != nil {
+		return nil, a.listPatchesErr
 	}
 	if a.patches != nil {
 		return a.patches, nil

@@ -19,13 +19,15 @@ func newPipelineTriggerCommand(service *app.Service) *cobra.Command {
 
 	command := &cobra.Command{
 		Use:   "trigger <revision>",
-		Short: "Trigger pipelines for a Git revision",
-		Long: `Trigger pipelines for a commit or branch.
+		Short: "Trigger pipelines for a Git or jj revision",
+		Long: `Trigger pipelines for a commit, branch, or jj bookmark/revset.
 
-A full commit SHA works outside a Git checkout. tg resolves other revisions in
-the current checkout. Use --ref to pass an explicit branch or tag ref (such as
-main or refs/tags/v1) and -i/--input KEY=VALUE to pass repeatable workflow
-inputs exposed as TANGLED_INPUT_<KEY>. Without --repo, tg uses the origin remote.`,
+A full commit SHA works outside a checkout. tg resolves other revisions
+(including HEAD, branches, tags, jj bookmarks, @, @-, and change IDs) in the
+current Git or jj checkout. Use --ref to pass an explicit branch or tag ref
+(such as main or refs/tags/v1) and -i/--input KEY=VALUE to pass repeatable
+workflow inputs exposed as TANGLED_INPUT_<KEY>. Without --repo, tg detects the
+remote from the current checkout.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("ref") && strings.TrimSpace(ref) == "" {

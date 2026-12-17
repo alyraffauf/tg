@@ -89,7 +89,9 @@ type gitClient interface {
 	PushNewRepo(context.Context, gitutil.PushNewRepoParams) error
 	CheckoutPatch(context.Context, gitutil.CheckoutPatchParams) error
 	GeneratePatch(context.Context, string, string, string) ([]byte, error)
+	RepoKind(context.Context, string) (gitutil.RepoKind, error)
 	CurrentBranch(context.Context, string) (string, error)
+	CandidateBranches(context.Context, string, string) ([]string, error)
 	ResolveCommit(context.Context, string, string) (string, error)
 	ResolvePullBase(context.Context, string, string) (gitutil.PullBase, error)
 	DefaultPullBase(context.Context, string) (gitutil.PullBase, error)

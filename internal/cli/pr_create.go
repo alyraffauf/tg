@@ -33,13 +33,16 @@ func newPRCreateCommand(service pullCreateService) *cobra.Command {
 
 	command := &cobra.Command{
 		Use:   "create",
-		Short: "Create a pull request from the current branch",
-		Long: `Create a pull request from the current Git repository.
+		Short: "Create a pull request from the current branch or jj bookmark",
+		Long: `Create a pull request from the current Git or jj repository.
 
-The current branch is the source branch. The origin remote and its default
-branch are the target. For a fork, set --repo, --source-repo, and --base.
-Push the source branch first. tg submits published commits without pushing.
-The base selects the target branch by name. tg uses its published tip; fetch
+In a Git checkout, the current branch is the source branch. In a jj workspace,
+tg detects the local bookmark on @ or its ancestors above the target branch
+(disambiguating stacked bookmarks by skipping ones that already have open pull
+requests). The origin remote and its default branch are the target. For a fork,
+set --repo, --source-repo, and --base. Push the source branch or bookmark first;
+tg submits published commits without pushing. The base selects the target branch
+by name (including jj bookmark@remote syntax). tg uses its published tip; fetch
 the target remote first so that commit is available locally.
 
 Use --fill to populate the title and body from the last commit on the source
@@ -74,8 +77,8 @@ files, and remote image URLs are left unchanged.`,
 	command.MarkFlagsMutuallyExclusive("body", "body-file")
 	command.Flags().BoolVar(&opts.fill, "fill", false, "Populate title and body from the last commit")
 	command.Flags().StringArrayVarP(&opts.attachments, "attach", "a", nil, "Attach an image or MP4 video file (repeatable)")
-	command.Flags().StringVarP(&opts.base, "base", "B", "", "Local or remote-tracking ref selecting the target branch; uses its published tip (required for forks)")
-	command.Flags().StringVarP(&opts.head, "head", "H", "", "Source branch (default: current branch)")
+	command.Flags().StringVarP(&opts.base, "base", "B", "", "Local or remote-tracking branch/bookmark selecting the target branch (supports bookmark@remote in jj); uses its published tip (required for forks)")
+	command.Flags().StringVarP(&opts.head, "head", "H", "", "Source branch or jj bookmark (default: current branch or nearest jj bookmark)")
 	command.Flags().StringArrayVar(&opts.labels, "label", nil, "Label name or key to apply (repeatable)")
 	command.Flags().StringVarP(&opts.repository, "repo", "R", "", "Target repository as handle/repo")
 	command.Flags().StringVar(&opts.sourceRepository, "source-repo", "", "Source repository as handle/repo")

@@ -27,13 +27,14 @@ func newPipelineListCommand(service pipelineListService) *cobra.Command {
 		Short: "List pipelines",
 		Long: `List pipelines for a repository.
 
-Use --revision (-r) to filter by a commit SHA, branch, tag, or Git revision
-(such as HEAD or HEAD~1). Inside a checkout without an explicit repository,
-revisions follow standard Git revision resolution with fallback to remote refs.
-With an explicit repository, full commit SHAs and remote branch or tag refs are
-resolved directly (pass refs/heads/<name> or refs/tags/<name> if ambiguous).
+Use --revision (-r) to filter by a commit SHA, branch, tag, Git revision
+(such as HEAD or HEAD~1), or jj bookmark/revset (such as @ or @-). Inside a
+Git or jj checkout without an explicit repository, revisions resolve locally
+with fallback to remote refs. With an explicit repository, full commit SHAs and
+remote branch or tag refs are resolved directly (pass refs/heads/<name> or
+refs/tags/<name> if ambiguous).
 
-Without a repository, tg uses the origin remote in the current directory.`,
+Without a repository, tg detects the remote from the current Git or jj checkout.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("limit") && limit <= 0 {
@@ -59,7 +60,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 		},
 	}
 	command.Flags().StringArrayVar(&commits, "commit", nil, "Filter by full commit SHA (repeat for multiple commits)")
-	command.Flags().StringArrayVarP(&revisions, "revision", "r", nil, "Filter by commit-ish revision: hash, branch, tag, or HEAD (repeat for multiple)")
+	command.Flags().StringArrayVarP(&revisions, "revision", "r", nil, "Filter by revision: hash, branch, tag, HEAD, or jj bookmark/revset (repeat for multiple)")
 	command.Flags().StringArrayVar(&triggers, "trigger", nil, "Filter by trigger kind: push, pr, manual, schedule, or NSID (repeat for multiple)")
 	command.Flags().IntVar(&limit, "limit", 0, "Maximum number of pipelines to return")
 	return command

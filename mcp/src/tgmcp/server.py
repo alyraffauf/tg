@@ -159,6 +159,7 @@ type SecretKey = Annotated[
         pattern=r"^[a-zA-Z_][a-zA-Z0-9_]{0,49}$",
     ),
 ]
+type NonEmptyText = Annotated[str, Field(min_length=1)]
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -908,11 +909,13 @@ async def list_pipelines(
     revisions: list[Annotated[str, Field(pattern=r"\S")]] | None = None,
     triggers: list[PipelineTriggerKind] | None = None,
     limit: ResultLimit | None = None,
+    working_directory: AbsolutePath | None = None,
 ) -> PipelineListResult:
     """Find pipeline IDs for view_pipeline, pipeline_logs, or cancel_pipeline.
 
     Optionally filter by full commit SHAs, revisions (HEAD, branch/tag names,
-    full refs, or commit SHAs), trigger kinds, or a result limit.
+    full refs, commit SHAs, or local Git/jj revisions when working_directory is
+    provided), trigger kinds, or a result limit.
     """
     arguments = ["pipeline", "list"]
     arguments.extend(repeated_flags("commit", commits))
@@ -920,7 +923,11 @@ async def list_pipelines(
     arguments.extend(repeated_flags("trigger", triggers))
     if limit is not None:
         arguments.extend(["--limit", str(limit)])
-    return await runner.run_json([*arguments, "--", repo], PipelineListResult)
+    return await runner.run_json(
+        [*arguments, "--", repo],
+        PipelineListResult,
+        working_directory=working_directory,
+    )
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -1111,7 +1118,6 @@ async def record_history(
     return await runner.run_json(arguments, RecordHistoryResult)
 
 
-type NonEmptyText = Annotated[str, Field(min_length=1)]
 type XRPCNSID = Annotated[
     str,
     Field(
@@ -1416,22 +1422,24 @@ async def create_pull_request(
     attachments: list[AbsolutePath] | None = None,
     labels: list[LabelRef] | None = None,
 ) -> PRCreateResult:
-    """Create a pull request using published commits from a local checkout.
+    """Create a pull request using published commits from a local Git or jj checkout.
 
     Provide title, or set fill=True to populate title and body from the last
     commit on the source branch. Explicit title or body values override the
     filled commit message. Commit-derived bodies from fill=True are not scanned
     for local Markdown images; explicit attachments are appended. Pass
     attachments with absolute paths to local images (up to 1,000,000 bytes) or
-    MP4 videos (up to 5,000,000 bytes). head defaults to the current branch.
-    For a fork, provide source_repo and base. base selects the target branch
-    using a local or remote-tracking ref. Fetch the target remote first; tg
-    uses the target's published tip. Pass labels to apply repository labels by
-    exact name, definition key, or definition AT-URI. Use an existing checkout
-    as working_directory. Unservable patches are rejected before the PR is
-    created. If patch submission fails after the ticket exists, the error
-    includes the partial result; patch_status reports whether the patch was
-    rejected or may have been saved.
+    MP4 videos (up to 5,000,000 bytes). head defaults to the current Git branch
+    or nearest jj bookmark on @ or its ancestors above the target branch. For a
+    fork, provide source_repo and base. base selects the target branch using a
+    local or remote-tracking branch or bookmark (including bookmark@remote in
+    jj). Fetch the target remote first; tg uses the target's published tip.
+    Pass labels to apply repository labels by exact name, definition key, or
+    definition AT-URI. Use an existing checkout as working_directory.
+    Unservable patches are rejected before the PR is created. If patch
+    submission fails after the ticket exists, the error includes the partial
+    result; patch_status reports whether the patch was rejected or may have
+    been saved.
     """
     if not fill and title is None:
         raise ToolError(
@@ -1599,7 +1607,7 @@ async def trigger_pipeline(
     inputs: list[PipelineInputArg] | None = None,
     working_directory: AbsolutePath | None = None,
 ) -> PipelineTriggerResult:
-    """Start CI for a commit or branch. Branch names need a local checkout.
+    """Start CI for a commit, branch, or jj bookmark/revset. Non-SHA revisions need a local checkout.
 
     Pass ref (such as main or refs/tags/v1) to attach an explicit branch or tag
     ref. Pass inputs as repeatable {key, value} entries exposed to workflows as

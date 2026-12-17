@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 // CheckoutPatchParams configures a local branch reconstructed from a patch.
@@ -22,6 +24,15 @@ type CheckoutPatchParams struct {
 // CheckoutPatch creates a branch at the current target branch and applies a
 // pull request patch series to it.
 func (c *Client) CheckoutPatch(ctx context.Context, params CheckoutPatchParams) error {
+	repo, found, err := discoverRepo(params.RepoDir)
+	if err != nil {
+		return fmt.Errorf("discover repository: %w", err)
+	}
+	if found && repo.Kind == RepoKindJJ {
+		if _, statErr := os.Stat(filepath.Join(repo.Root, ".git")); statErr != nil {
+			return errors.New("pull request checkout requires a Git working tree or colocated jj repository")
+		}
+	}
 	if err := c.requireCleanWorktree(ctx, params.RepoDir); err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/spindle"
 )
@@ -20,14 +21,14 @@ type PipelineStatusOptions struct {
 
 // PipelineStatus returns the most recent pipeline for a repository branch.
 // When Branch is empty and UseCurrentBranch is true, tg checks the current
-// checkout branch and falls back to the repository's default branch if no
-// local branch is checked out.
+// Git branch or nearest jj bookmark above the repository's default branch,
+// falling back to the repository's default branch if none is found.
 func (s *Service) PipelineStatus(ctx context.Context, target Target, opts ...PipelineStatusOptions) (*PipelineStatusResult, error) {
 	var options PipelineStatusOptions
 	if len(opts) > 0 {
 		options = opts[0]
 	}
-	requestedBranch, explicitBranch, err := s.requestedStatusBranch(ctx, options)
+	explicitBranchName, err := normalizeBranchOption(options.Branch)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +48,11 @@ func (s *Service) PipelineStatus(ctx context.Context, target Target, opts ...Pip
 	if err != nil {
 		return nil, err
 	}
-	branchName, branchHash, usedDefaultFallback, err := selectStatusBranch(target, refs, requestedBranch, explicitBranch)
+	requestedBranch, explicitBranch, isJJ, err := s.requestedStatusBranch(ctx, options, explicitBranchName, refs.DefaultBranch)
+	if err != nil {
+		return nil, err
+	}
+	branchName, branchHash, usedDefaultFallback, err := selectStatusBranch(target, refs, requestedBranch, explicitBranch, isJJ)
 	if err != nil {
 		return nil, err
 	}
@@ -71,24 +76,30 @@ func (s *Service) PipelineStatus(ctx context.Context, target Target, opts ...Pip
 	}, nil
 }
 
-func (s *Service) requestedStatusBranch(ctx context.Context, options PipelineStatusOptions) (branch string, explicit bool, err error) {
-	branch, err = normalizeBranchOption(options.Branch)
-	if err != nil {
-		return "", false, err
-	}
-	if branch != "" {
-		return branch, true, nil
+func (s *Service) requestedStatusBranch(ctx context.Context, options PipelineStatusOptions, explicitBranchName, defaultBranch string) (branch string, explicit, isJJ bool, err error) {
+	if explicitBranchName != "" {
+		return explicitBranchName, true, false, nil
 	}
 	if !options.UseCurrentBranch {
-		return "", false, nil
+		return "", false, false, nil
+	}
+	if kind, kindErr := s.git.RepoKind(ctx, ""); kindErr == nil && kind == gitutil.RepoKindJJ {
+		candidates, candErr := s.git.CandidateBranches(ctx, "", defaultBranch)
+		if candErr != nil {
+			return "", false, true, fmt.Errorf("detect current branch or bookmark: %w", candErr)
+		}
+		if len(candidates) == 0 || candidates[0] == defaultBranch {
+			return "", false, true, nil
+		}
+		return strings.TrimSpace(candidates[0]), false, true, nil
 	}
 	if current, branchErr := s.git.CurrentBranch(ctx, ""); branchErr == nil {
-		return strings.TrimSpace(current), false, nil
+		return strings.TrimSpace(current), false, false, nil
 	}
-	return "", false, nil
+	return "", false, false, nil
 }
 
-func selectStatusBranch(target Target, refs *knot.GitRefs, requestedBranch string, explicitBranch bool) (branchName, branchHash string, usedDefaultFallback bool, err error) {
+func selectStatusBranch(target Target, refs *knot.GitRefs, requestedBranch string, explicitBranch, isJJ bool) (branchName, branchHash string, usedDefaultFallback bool, err error) {
 	if requestedBranch == "" {
 		branchName = refs.DefaultBranch
 		if branchName == "" {
@@ -105,6 +116,9 @@ func selectStatusBranch(target Target, refs *knot.GitRefs, requestedBranch strin
 	if !found {
 		if explicitBranch {
 			return "", "", false, fmt.Errorf("branch %q not found in %s", branchName, target.String())
+		}
+		if isJJ {
+			return "", "", false, fmt.Errorf("bookmark %q not found in %s; run `jj git push --bookmark %s` or pass --branch", branchName, target.String(), branchName)
 		}
 		return "", "", false, fmt.Errorf("branch %q not found in %s; push the branch first or pass --branch", branchName, target.String())
 	}

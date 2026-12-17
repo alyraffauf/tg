@@ -29,10 +29,11 @@ func newPipelineStatusCommand(service pipelineStatusService) *cobra.Command {
 		Long: `Show the latest pipeline for the tip commit of a branch, or batch-query
 the latest pipeline status for one or more commits with --commit.
 
-Without --branch, tg checks the branch currently checked out when the
-repository is detected from the current directory, falling back to the
-repository's default branch when HEAD is detached or when a repository is
-passed explicitly. The pipeline is the newest one on the pushed tip commit.
+Without --branch, tg checks the checked-out Git branch or nearest jj bookmark
+on @ or its ancestors above the default branch when the repository is detected
+from the current directory, falling back to the repository's default branch
+when HEAD is detached, no bookmark is found, or a repository is passed
+explicitly. The pipeline is the newest one on the pushed tip commit.
 With --exit-status, tg exits with status 1 if the pipeline did not succeed
 (or, with --commit, if any requested commit has no succeeding pipeline).`,
 		Args: cobra.MaximumNArgs(1),
@@ -54,7 +55,7 @@ With --exit-status, tg exits with status 1 if the pipeline did not succeed
 			}, exitStatus)
 		},
 	}
-	command.Flags().StringVarP(&branch, "branch", "b", "", "Branch to check (defaults to current checkout branch, or repository default branch)")
+	command.Flags().StringVarP(&branch, "branch", "b", "", "Branch or bookmark to check (defaults to current branch/bookmark, or repository default branch)")
 	command.Flags().StringArrayVar(&commits, "commit", nil, "Check latest pipeline status for a commit SHA (repeat for multiple commits)")
 	command.Flags().BoolVar(&exitStatus, "exit-status", false, "Exit with status 1 if the pipeline did not succeed")
 	return command

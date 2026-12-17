@@ -52,7 +52,7 @@ When creating a repository, set metadata, CI, or the default branch at creation 
 
 When editing a repository with `tg repo edit`, use `--topic` (repeatable) to replace all topics, `--no-topics` to remove all topics, or `--add-topic`/`--remove-topic` to update topics incrementally.
 
-Run the repository-scoped recipes below inside a checkout (tg detects the repository from Git remotes, honoring any preferred remote set via `tg repo set-default <remote>` or checking `origin` first), or supply the target explicitly:
+Run the repository-scoped recipes below inside a Git or Jujutsu (`jj`) checkout (tg detects the repository from remotes, honoring any preferred remote set via `tg repo set-default <remote>` or checking `origin` first), or supply the target explicitly:
 
 - Persist, inspect, or unset a checkout's preferred Git remote: `tg repo set-default --json`, `tg repo set-default upstream --json`, `tg repo set-default --unset --json`.
 
@@ -111,16 +111,16 @@ tg pr comment-pin <comment-key> --unpin --json
 tg pr watch <key> --batch --timeout 20s --json
 ```
 
-Omit `<key>` in `tg pr view` or `tg pr update` inside a checkout to infer the open PR for the current Git branch and checkout repository (pass `--source-repo` to override fork detection).
+Omit `<key>` in `tg pr view` or `tg pr update` inside a Git or Jujutsu (`jj`) checkout to infer the open PR for the current branch or `jj` bookmark and checkout repository (pass `--source-repo` to override fork detection).
 
-Push your source branch, write the description to `body.md`, then create the PR (or pass `--fill` to populate the title and body from the last commit on the source branch):
+Push your source branch (or `jj git push --bookmark <name>`), write the description to `body.md`, then create the PR (or pass `--fill` to populate the title and body from the last commit on the source branch):
 
 ```bash
 tg pr create --title 'Fix clone failure' --body-file body.md --label bugfix --json
 tg pr create --fill --label bugfix --json
 ```
 
-tg submits a published commit range. For forks, set `--repo` to the target and `--source-repo` to the fork. Fetch the target branch, then pass that remote-tracking branch as `--base`.
+In a `jj` workspace, `tg pr create` detects the bookmark on `@` or its ancestors above the target branch (skipping stacked bookmarks that already have open PRs) and accepts `bookmark@remote` for `--base`. tg submits a published commit range. For forks, set `--repo` to the target and `--source-repo` to the fork. Fetch the target branch, then pass that remote-tracking branch as `--base`.
 
 To submit revised commits, push first and run `tg pr update` (or `tg pr update <key>`). By default it submits the published tip of the PR's recorded source branch against the merge base with the target branch (including for forks). Override revisions with `--head <rev>` and `--base <rev>` (full commit hashes or local Git revisions), change the branch with `--source-branch <branch>`, and add a client-side pre-submit snapshot check with `--after <version>` (0-based latest observed patch version).
 
@@ -154,7 +154,7 @@ tg secret list --json
 tg secret delete DEPLOY_TOKEN --json
 ```
 
-Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Without `--branch`, `tg pipeline status` checks the checked-out branch in a local checkout and falls back to the repository's default branch (or uses the default branch when a repository is passed explicitly). Both `tg pipeline status` and `tg pipeline logs` exit 0 by default; pass `--exit-status` (in branch or `--commit` mode) to exit with status 1 when a pipeline or any selected workflow did not succeed.
+Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Without `--branch`, `tg pipeline status` checks the checked-out Git branch or nearest `jj` bookmark above the default branch in a local checkout and falls back to the repository's default branch (or uses the default branch when a repository is passed explicitly). Both `tg pipeline status` and `tg pipeline logs` exit 0 by default; pass `--exit-status` (in branch or `--commit` mode) to exit with status 1 when a pipeline or any selected workflow did not succeed.
 
 `tg secret list` returns secret keys and metadata only (never values) and requires owner or collaborator auth. To add a secret without placing its value on the command line, pipe stdin (`printf '%s\n' "$TOKEN" | tg secret add DEPLOY_TOKEN`, which strips one trailing newline) or run `tg secret add DEPLOY_TOKEN` in a terminal for a hidden prompt. Secrets are immutable: delete and add again to rotate.
 

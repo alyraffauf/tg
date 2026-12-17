@@ -39,6 +39,9 @@ type PullBaseUnavailableError struct {
 }
 
 func (err *PullBaseUnavailableError) Error() string {
+	if err.LocalCommit == "" {
+		return fmt.Sprintf("target branch %s is published at %s, which is not available locally; fetch the target repository and retry: %v", err.Branch, err.PublishedCommit, err.Err)
+	}
 	return fmt.Sprintf("target branch %s is published at %s, but local base %s cannot provide that commit; fetch the target repository and retry: %v", err.Branch, err.PublishedCommit, err.LocalCommit, err.Err)
 }
 
@@ -57,11 +60,11 @@ func (s *Service) resolvePullRange(ctx context.Context, in CreatePullInput, targ
 	if err != nil {
 		return pullRange{}, err
 	}
-	head, headOID, err := s.resolvePullHead(ctx, in.RepoDir, in.Head)
+	base, targetTip, err := s.resolvePublishedPullBase(ctx, in, source, target)
 	if err != nil {
 		return pullRange{}, err
 	}
-	base, targetTip, err := s.resolvePublishedPullBase(ctx, in, source, target)
+	head, headOID, err := s.resolvePullHead(ctx, in.RepoDir, in.Head, base.Branch, targetTip, source, target)
 	if err != nil {
 		return pullRange{}, err
 	}
@@ -72,7 +75,7 @@ func (s *Service) resolvePullRange(ctx context.Context, in CreatePullInput, targ
 	if mergeBase == headOID {
 		return pullRange{}, errors.New("no commits to propose")
 	}
-	sourceBranch, err := s.verifyPublishedPullSource(ctx, source, head, headOID)
+	sourceBranch, err := s.verifyPublishedPullSource(ctx, in.RepoDir, source, head, headOID)
 	if err != nil {
 		return pullRange{}, err
 	}
@@ -90,12 +93,29 @@ func (s *Service) resolvePullSourceRepo(ctx context.Context, sourceTarget *Targe
 	return s.resolveRepo(ctx, *sourceTarget)
 }
 
-func (s *Service) resolvePullHead(ctx context.Context, repoDir, head string) (string, string, error) {
+func (s *Service) resolvePullHead(ctx context.Context, repoDir, head, targetBranch, targetTip string, source, target *tangled.Repo) (string, string, error) {
 	var err error
 	if head == "" {
-		head, err = s.git.CurrentBranch(ctx, repoDir)
-		if err != nil {
-			return "", "", err
+		kind, kindErr := s.git.RepoKind(ctx, repoDir)
+		if kindErr == nil && kind == gitutil.RepoKindJJ {
+			onto := targetTip
+			if !isFullCommitSHA(onto) {
+				onto = targetBranch
+			}
+			candidates, candErr := s.git.CandidateBranches(ctx, repoDir, onto)
+			if candErr != nil {
+				return "", "", candErr
+			}
+			candidates = filterOutBranch(candidates, targetBranch)
+			head, err = s.chooseJJSourceBookmark(ctx, candidates, targetBranch, source, target)
+			if err != nil {
+				return "", "", err
+			}
+		} else {
+			head, err = s.git.CurrentBranch(ctx, repoDir)
+			if err != nil {
+				return "", "", err
+			}
 		}
 	}
 	headOID, err := s.git.ResolveCommit(ctx, repoDir, head)
@@ -105,17 +125,84 @@ func (s *Service) resolvePullHead(ctx context.Context, repoDir, head string) (st
 	return head, headOID, nil
 }
 
-func (s *Service) resolvePublishedPullBase(ctx context.Context, in CreatePullInput, source, target *tangled.Repo) (gitutil.PullBase, string, error) {
-	var base gitutil.PullBase
-	var err error
-	if in.Base != "" {
-		base, err = s.git.ResolvePullBase(ctx, in.RepoDir, in.Base)
-	} else {
-		if stringValue(source.Value.RepoDid) != stringValue(target.Value.RepoDid) {
-			return gitutil.PullBase{}, "", errForkPullBaseRequired
-		}
-		base, err = s.git.DefaultPullBase(ctx, in.RepoDir)
+func filterOutBranch(candidates []string, branch string) []string {
+	if branch == "" {
+		return candidates
 	}
+	filtered := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate != branch {
+			filtered = append(filtered, candidate)
+		}
+	}
+	return filtered
+}
+
+func (s *Service) chooseJJSourceBookmark(ctx context.Context, candidates []string, targetBranch string, source, target *tangled.Repo) (string, error) {
+	switch len(candidates) {
+	case 0:
+		if targetBranch != "" {
+			return "", fmt.Errorf("no jj bookmark found on @ or its ancestors above %q; create one with `jj bookmark create NAME -r @-` or pass --head", targetBranch)
+		}
+		return "", errors.New("no jj bookmark found on @ or its ancestors; create one with `jj bookmark create NAME -r @-` or pass --head")
+	case 1:
+		return candidates[0], nil
+	}
+
+	openByBranch, err := s.openPullRkeysBySourceBranch(ctx, target, stringValue(source.Value.RepoDid))
+	if err != nil {
+		return "", fmt.Errorf("multiple jj bookmarks found on @ and its ancestors above %q (%s); pass --head to choose one", targetBranch, strings.Join(candidates, ", "))
+	}
+
+	var withoutOpen []string
+	var withOpen []string
+	for _, candidate := range candidates {
+		if rkeys := openByBranch[candidate]; len(rkeys) > 0 {
+			withOpen = append(withOpen, fmt.Sprintf("%s (%s)", candidate, strings.Join(rkeys, ", ")))
+		} else {
+			withoutOpen = append(withoutOpen, candidate)
+		}
+	}
+	if len(withoutOpen) == 1 {
+		return withoutOpen[0], nil
+	}
+	if len(withoutOpen) > 1 {
+		return "", fmt.Errorf("multiple jj bookmarks found on @ and its ancestors above %q without an open pull request (%s); pass --head to choose one", targetBranch, strings.Join(withoutOpen, ", "))
+	}
+	return "", fmt.Errorf("all jj bookmarks on @ and its ancestors above %q already have open pull requests (%s); create a new bookmark or pass --head", targetBranch, strings.Join(withOpen, ", "))
+}
+
+func (s *Service) openPullRkeysBySourceBranch(ctx context.Context, target *tangled.Repo, sourceRepoDID string) (map[string][]string, error) {
+	if target == nil || target.URI == "" {
+		return nil, errors.New("missing target repository URI")
+	}
+	list, err := s.appview.ListPulls(ctx, target.URI, tangled.ListOpts{State: "open"})
+	if err != nil {
+		return nil, err
+	}
+	byBranch := make(map[string][]string)
+	for _, item := range list.Items {
+		patches, patchErr := s.appview.ListPatches(ctx, item.URI)
+		if patchErr != nil {
+			return nil, fmt.Errorf("read patches for open pull request %s: %w", extractRKey(item.URI), patchErr)
+		}
+		if len(patches) == 0 {
+			continue
+		}
+		latest := patches[len(patches)-1]
+		if latest.Value.Source == nil || latest.Value.Source.Branch == "" {
+			continue
+		}
+		if sourceRepoDID != "" && latest.Value.Source.Repo != "" && latest.Value.Source.Repo != sourceRepoDID {
+			continue
+		}
+		byBranch[latest.Value.Source.Branch] = append(byBranch[latest.Value.Source.Branch], extractRKey(item.URI))
+	}
+	return byBranch, nil
+}
+
+func (s *Service) resolvePublishedPullBase(ctx context.Context, in CreatePullInput, source, target *tangled.Repo) (gitutil.PullBase, string, error) {
+	base, err := s.resolveLocalPullBase(ctx, in, source, target)
 	if err != nil {
 		return gitutil.PullBase{}, "", err
 	}
@@ -131,13 +218,50 @@ func (s *Service) resolvePublishedPullBase(ctx context.Context, in CreatePullInp
 	return base, targetTip, nil
 }
 
-func (s *Service) verifyPublishedPullSource(ctx context.Context, source *tangled.Repo, head, headOID string) (string, error) {
+func (s *Service) resolveLocalPullBase(ctx context.Context, in CreatePullInput, source, target *tangled.Repo) (gitutil.PullBase, error) {
+	if in.Base != "" {
+		return s.git.ResolvePullBase(ctx, in.RepoDir, in.Base)
+	}
+	if stringValue(source.Value.RepoDid) != stringValue(target.Value.RepoDid) {
+		return gitutil.PullBase{}, errForkPullBaseRequired
+	}
+	base, err := s.git.DefaultPullBase(ctx, in.RepoDir)
+	if err == nil {
+		return base, nil
+	}
+	if kind, kindErr := s.git.RepoKind(ctx, in.RepoDir); kindErr == nil && kind == gitutil.RepoKindJJ {
+		if remoteBase, remoteErr := s.defaultBranchPullBase(ctx, target); remoteErr == nil {
+			return remoteBase, nil
+		}
+	}
+	return gitutil.PullBase{}, err
+}
+
+func (s *Service) defaultBranchPullBase(ctx context.Context, target *tangled.Repo) (gitutil.PullBase, error) {
+	reader, err := s.knotReader(ctx, target)
+	if err != nil {
+		return gitutil.PullBase{}, err
+	}
+	defaultBranch, err := reader.GetDefaultBranch(ctx, stringValue(target.Value.RepoDid))
+	if err != nil {
+		return gitutil.PullBase{}, err
+	}
+	if defaultBranch == nil || defaultBranch.Name == "" {
+		return gitutil.PullBase{}, errors.New("repository has no default branch")
+	}
+	return gitutil.PullBase{Branch: defaultBranch.Name}, nil
+}
+
+func (s *Service) verifyPublishedPullSource(ctx context.Context, repoDir string, source *tangled.Repo, head, headOID string) (string, error) {
 	sourceBranch := strings.TrimPrefix(head, "refs/heads/")
 	remoteHead, err := s.appview.GetRef(ctx, stringValue(source.Value.RepoDid), "refs/heads/"+sourceBranch)
 	if err != nil {
 		return "", fmt.Errorf("confirm published source branch %s: %w; retry once the source repository is available in the Git mirror", sourceBranch, err)
 	}
 	if remoteHead != headOID {
+		if kind, kindErr := s.git.RepoKind(ctx, repoDir); kindErr == nil && kind == gitutil.RepoKindJJ {
+			return "", fmt.Errorf("source commit %s is not the published tip of bookmark %s; run `jj git push --bookmark %s` and wait for the Git mirror before submitting the PR", headOID, sourceBranch, sourceBranch)
+		}
 		return "", fmt.Errorf("source commit %s is not the published tip of %s; push that branch to the source Tangled repository and wait for the Git mirror before submitting the PR", headOID, sourceBranch)
 	}
 	return sourceBranch, nil

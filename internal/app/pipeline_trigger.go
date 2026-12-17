@@ -10,6 +10,7 @@ import (
 
 	lexutil "github.com/bluesky-social/indigo/lex/util"
 
+	"github.com/alyraffauf/tg/internal/gitutil"
 	"github.com/alyraffauf/tg/spindle"
 	"github.com/alyraffauf/tg/tangled"
 )
@@ -251,6 +252,9 @@ func (s *Service) resolvePipelineRevision(ctx context.Context, revision string) 
 	if err != nil {
 		return "", "", err
 	}
+	if kind, kindErr := s.git.RepoKind(ctx, ""); kindErr == nil && kind == gitutil.RepoKindJJ {
+		return commit, s.resolveJJPipelineRef(ctx, revision, commit), nil
+	}
 	if revision == "HEAD" {
 		if branch, branchErr := s.git.CurrentBranch(ctx, ""); branchErr == nil {
 			return commit, "refs/heads/" + branch, nil
@@ -258,6 +262,35 @@ func (s *Service) resolvePipelineRevision(ctx context.Context, revision string) 
 		return commit, "", nil
 	}
 	return commit, revision, nil
+}
+
+func (s *Service) resolveJJPipelineRef(ctx context.Context, revision, commit string) string {
+	if revision == "HEAD" || revision == "@" || revision == "@-" {
+		candidates, err := s.git.CandidateBranches(ctx, "", "")
+		if err != nil || len(candidates) == 0 {
+			return ""
+		}
+		var matched []string
+		for _, candidate := range candidates {
+			tip, tipErr := s.git.ResolveCommit(ctx, "", candidate)
+			if tipErr != nil {
+				continue
+			}
+			if strings.EqualFold(tip, commit) {
+				matched = append(matched, candidate)
+			}
+		}
+		if len(matched) == 1 {
+			return "refs/heads/" + matched[0]
+		}
+		return ""
+	}
+	if base, err := s.git.ResolvePullBase(ctx, "", revision); err == nil && strings.EqualFold(base.Revision, commit) {
+		if strings.HasPrefix(revision, "refs/heads/") || base.Branch == revision {
+			return "refs/heads/" + base.Branch
+		}
+	}
+	return ""
 }
 
 func isFullCommitSHA(revision string) bool {

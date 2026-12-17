@@ -72,6 +72,9 @@ func TestPipelineStatusCommand(t *testing.T) {
 	if branchFlag == nil || branchFlag.Shorthand != "b" {
 		t.Fatalf("branch flag = %+v, want -b/--branch", branchFlag)
 	}
+	if command.Flags().Lookup("commit") == nil {
+		t.Fatal("pipeline status missing --commit flag")
+	}
 	exitFlag := command.Flags().Lookup("exit-status")
 	if exitFlag == nil || exitFlag.DefValue != "false" {
 		t.Fatalf("exit-status flag = %+v", exitFlag)

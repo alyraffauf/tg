@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -74,11 +75,20 @@ type RepoContext struct {
 	PreferredRemote string
 }
 
-// DetectRepoCandidatesFromCWD scans the git remotes in the current directory
-// for hosted Tangled URLs and untrusted custom-Knot SSH or HTTPS candidates.
-// When a preferred remote is configured via remote.<name>.tangled-resolved,
-// only that remote is used; otherwise the default remote is checked first.
+// DetectRepoCandidatesFromCWD scans the Git or jj remotes in the current
+// directory for hosted Tangled URLs and untrusted custom-Knot SSH or HTTPS
+// candidates. When a preferred remote is configured via
+// remote.<name>.tangled-resolved, only that remote is used; otherwise the
+// default remote is checked first.
 func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext, error) {
+	repo, found, err := discoverRepo("")
+	if err != nil {
+		return nil, fmt.Errorf("discover local repository: %w", err)
+	}
+	if found && repo.Kind == RepoKindJJ {
+		return c.detectJJRepoCandidates(ctx, &repo)
+	}
+
 	remotes, err := c.gitLines(ctx, "remote")
 	if err != nil {
 		return nil, fmt.Errorf("list git remotes: %w", err)
@@ -94,27 +104,15 @@ func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext
 	if len(preferred) > 0 {
 		return c.detectPreferredRepoCandidates(ctx, remotes, preferred, resolveSSH)
 	}
-	var candidates []RepoContext
-	for _, name := range originFirst(remotes) {
-		remoteURLs, urlErr := c.remoteURLs(ctx, name)
-		if urlErr != nil {
-			return nil, fmt.Errorf("get URLs for remote %q: %w", name, urlErr)
-		}
-		for _, raw := range remoteURLs {
-			if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok {
-				candidates = append(candidates, *candidate)
-			}
-		}
+	candidates, err := c.collectRemoteCandidates(ctx, nil, remotes, resolveSSH)
+	if err != nil {
+		return nil, err
 	}
 	urls, err := c.branchRemoteURLs(ctx, remotes)
 	if err != nil {
 		return nil, err
 	}
-	for _, raw := range urls {
-		if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok {
-			candidates = append(candidates, *candidate)
-		}
-	}
+	candidates = appendParsedCandidates(candidates, urls, resolveSSH)
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("no Tangled remote candidate found among %d remote(s) %q or the current branch's remote settings; pass the repository as handle/repo", len(remotes), remotes)
 	}
@@ -122,6 +120,10 @@ func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext
 }
 
 func (c *Client) detectPreferredRepoCandidates(ctx context.Context, remotes, preferred []string, resolveSSH func(*url.URL) string) ([]RepoContext, error) {
+	return c.detectPreferredRepoCandidatesForRepo(ctx, nil, remotes, preferred, resolveSSH)
+}
+
+func (c *Client) detectPreferredRepoCandidatesForRepo(ctx context.Context, repo *LocalRepo, remotes, preferred []string, resolveSSH func(*url.URL) string) ([]RepoContext, error) {
 	ordered := orderPreferredNames(preferred, remotes)
 	var existing []string
 	for _, name := range ordered {
@@ -134,7 +136,7 @@ func (c *Client) detectPreferredRepoCandidates(ctx context.Context, remotes, pre
 	}
 	var candidates []RepoContext
 	for _, name := range existing {
-		remoteURLs, urlErr := c.remoteURLs(ctx, name)
+		remoteURLs, urlErr := c.remoteURLsForRepo(ctx, repo, name)
 		if urlErr != nil {
 			return nil, fmt.Errorf("get URLs for remote %q: %w", name, urlErr)
 		}
@@ -159,42 +161,91 @@ func (c *Client) detectPreferredRepoCandidates(ctx context.Context, remotes, pre
 // remote.<name>.tangled-resolved so a preferred target remote (e.g. upstream)
 // does not override the branch's push source repository (e.g. fork).
 func (c *Client) DetectPushRepoCandidates(ctx context.Context, dir, branch string) ([]RepoContext, error) {
-	remotes, err := c.gitLinesIn(ctx, dir, "remote")
+	repo, found, err := discoverRepo(dir)
+	if err != nil {
+		return nil, fmt.Errorf("discover local repository in %q: %w", dir, err)
+	}
+	if found && repo.Kind == RepoKindJJ {
+		return c.detectJJPushRepoCandidates(ctx, &repo, branch)
+	}
+	return c.detectGitPushRepoCandidates(ctx, nil, dir, branch)
+}
+
+func (c *Client) detectJJPushRepoCandidates(ctx context.Context, repo *LocalRepo, branch string) ([]RepoContext, error) {
+	if repo.GitDir != "" {
+		return c.detectGitPushRepoCandidates(ctx, repo, repo.Root, branch)
+	}
+	remotes, urlsByRemote, err := c.jjRemotes(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("list jj remotes: %w", err)
+	}
+	if !slices.Contains(remotes, defaultRemote) {
+		return nil, fmt.Errorf("no push remote configured for branch %q", branch)
+	}
+	var resolveSSH func(*url.URL) string
+	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
+		aliases := make(sshAliases)
+		resolveSSH = func(u *url.URL) string { return aliases.hostname(ctx, u) }
+	}
+	candidates := appendUniqueParsedCandidates(nil, urlsByRemote[defaultRemote], resolveSSH)
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("push destination %q for branch %q has no Tangled repository URL", defaultRemote, branch)
+	}
+	return candidates, nil
+}
+
+func (c *Client) detectGitPushRepoCandidates(ctx context.Context, repo *LocalRepo, dir, branch string) ([]RepoContext, error) {
+	remotes, err := c.gitLinesWith(ctx, repo, dir, "remote")
 	if err != nil {
 		return nil, fmt.Errorf("list git remotes: %w", err)
 	}
-	resolveSSH, err := c.newSSHAliasResolverIn(ctx, dir)
+	resolveSSH, err := c.pushSSHResolver(ctx, repo, dir)
 	if err != nil {
 		return nil, err
 	}
-	dest, err := c.pushDestination(ctx, dir, branch, remotes)
+	dest, err := c.pushDestinationForRepo(ctx, repo, dir, branch, remotes)
 	if err != nil {
 		return nil, err
 	}
-	rawURLs, err := c.pushDestinationURLs(ctx, dir, dest, remotes)
+	rawURLs, err := c.pushDestinationURLsForRepo(ctx, repo, dir, dest, remotes)
 	if err != nil {
 		return nil, err
 	}
-	var candidates []RepoContext
-	for _, raw := range rawURLs {
-		if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok && !slices.Contains(candidates, *candidate) {
-			candidates = append(candidates, *candidate)
-		}
-	}
+	candidates := appendUniqueParsedCandidates(nil, rawURLs, resolveSSH)
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("push destination %q for branch %q has no Tangled repository URL", dest, branch)
 	}
 	return candidates, nil
 }
 
-func (c *Client) pushDestination(ctx context.Context, dir, branch string, remotes []string) (string, error) {
+func (c *Client) pushSSHResolver(ctx context.Context, repo *LocalRepo, dir string) (func(*url.URL) string, error) {
+	if repo != nil {
+		sshCfg, err := c.sshAliasResolver(ctx, repo)
+		if err != nil {
+			return nil, err
+		}
+		return sshCfg.resolve, nil
+	}
+	return c.newSSHAliasResolverIn(ctx, dir)
+}
+
+func appendUniqueParsedCandidates(candidates []RepoContext, urls []string, resolveSSH func(*url.URL) string) []RepoContext {
+	for _, raw := range urls {
+		if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok && !slices.Contains(candidates, *candidate) {
+			candidates = append(candidates, *candidate)
+		}
+	}
+	return candidates
+}
+
+func (c *Client) pushDestinationForRepo(ctx context.Context, repo *LocalRepo, dir, branch string, remotes []string) (string, error) {
 	keys := []string{
 		"branch." + branch + ".pushRemote",
 		"remote.pushDefault",
 		"branch." + branch + ".remote",
 	}
 	for _, key := range keys {
-		values, err := c.gitOptionalLinesIn(ctx, dir, "config", "--get-all", key)
+		values, err := c.gitOptionalLinesWith(ctx, repo, dir, "config", "--get-all", key)
 		if err != nil {
 			return "", fmt.Errorf("read git config %s: %w", key, err)
 		}
@@ -209,15 +260,125 @@ func (c *Client) pushDestination(ctx context.Context, dir, branch string, remote
 	return "", fmt.Errorf("no push remote configured for branch %q", branch)
 }
 
-func (c *Client) pushDestinationURLs(ctx context.Context, dir, dest string, remotes []string) ([]string, error) {
+func (c *Client) pushDestinationURLsForRepo(ctx context.Context, repo *LocalRepo, dir, dest string, remotes []string) ([]string, error) {
 	if !slices.Contains(remotes, dest) {
 		return []string{dest}, nil
 	}
-	rawURLs, err := c.gitLinesIn(ctx, dir, "remote", "get-url", "--push", "--all", "--", dest)
+	rawURLs, err := c.gitLinesWith(ctx, repo, dir, "remote", "get-url", "--push", "--all", "--", dest)
 	if err != nil {
 		return nil, fmt.Errorf("get push URLs for remote %q: %w", dest, err)
 	}
 	return rawURLs, nil
+}
+
+func (c *Client) detectJJRepoCandidates(ctx context.Context, repo *LocalRepo) ([]RepoContext, error) {
+	if repo.GitDir != "" {
+		return c.detectJJBackingGitCandidates(ctx, repo)
+	}
+	remotes, urlsByRemote, err := c.jjRemotes(ctx, repo)
+	if err != nil {
+		return nil, fmt.Errorf("list jj remotes: %w", err)
+	}
+	var resolveSSH func(*url.URL) string
+	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
+		aliases := make(sshAliases)
+		resolveSSH = func(u *url.URL) string { return aliases.hostname(ctx, u) }
+	}
+	var candidates []RepoContext
+	for _, name := range originFirst(remotes) {
+		candidates = appendParsedCandidates(candidates, urlsByRemote[name], resolveSSH)
+	}
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("no Tangled remote candidate found among %d jj remote(s) %q; pass the repository as handle/repo", len(remotes), remotes)
+	}
+	return candidates, nil
+}
+
+func (c *Client) detectJJBackingGitCandidates(ctx context.Context, repo *LocalRepo) ([]RepoContext, error) {
+	remotes, err := c.gitLinesForRepo(ctx, repo, "remote")
+	if err != nil {
+		return nil, fmt.Errorf("list jj git remotes: %w", err)
+	}
+	preferred, _, err := c.readEffectivePreferredRemotesForRepo(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	sshCfg, err := c.sshAliasResolver(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	if len(preferred) > 0 {
+		return c.detectPreferredRepoCandidatesForRepo(ctx, repo, remotes, preferred, sshCfg.resolve)
+	}
+	candidates, err := c.collectRemoteCandidates(ctx, repo, remotes, sshCfg.resolve)
+	if err != nil {
+		return nil, err
+	}
+	pushURLs, err := c.pushDefaultURLsForRepo(ctx, repo, remotes)
+	if err != nil {
+		return nil, err
+	}
+	candidates = appendParsedCandidates(candidates, pushURLs, sshCfg.resolve)
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("no Tangled remote candidate found among %d jj remote(s) %q or remote.pushDefault; pass the repository as handle/repo", len(remotes), remotes)
+	}
+	return candidates, nil
+}
+
+func (c *Client) collectRemoteCandidates(ctx context.Context, repo *LocalRepo, remotes []string, resolveSSH func(*url.URL) string) ([]RepoContext, error) {
+	var candidates []RepoContext
+	for _, name := range originFirst(remotes) {
+		remoteURLs, urlErr := c.remoteURLsForRepo(ctx, repo, name)
+		if urlErr != nil {
+			return nil, fmt.Errorf("get URLs for remote %q: %w", name, urlErr)
+		}
+		candidates = appendParsedCandidates(candidates, remoteURLs, resolveSSH)
+	}
+	return candidates, nil
+}
+
+func appendParsedCandidates(candidates []RepoContext, urls []string, resolveSSH func(*url.URL) string) []RepoContext {
+	for _, raw := range urls {
+		if candidate, ok := parseRepoCandidate(raw, resolveSSH); ok {
+			candidates = append(candidates, *candidate)
+		}
+	}
+	return candidates
+}
+
+func (c *Client) pushDefaultURLsForRepo(ctx context.Context, repo *LocalRepo, remotes []string) ([]string, error) {
+	pushDefaults, err := c.gitOptionalLinesForRepo(ctx, repo, "config", "--get-all", "remote.pushDefault")
+	if err != nil {
+		return nil, fmt.Errorf("read git config remote.pushDefault: %w", err)
+	}
+	var pushURLs []string
+	for _, value := range pushDefaults {
+		if !slices.Contains(remotes, value) && !slices.Contains(pushURLs, value) {
+			pushURLs = append(pushURLs, value)
+		}
+	}
+	return pushURLs, nil
+}
+
+type sshAliasConfig struct {
+	resolve func(*url.URL) string
+}
+
+func (c *Client) sshAliasResolver(ctx context.Context, repo *LocalRepo) (sshAliasConfig, error) {
+	if os.Getenv("GIT_SSH_COMMAND") != "" || os.Getenv("GIT_SSH") != "" {
+		return sshAliasConfig{}, nil
+	}
+	// A custom transport can use a different configuration. Never run it
+	// just to identify the repository.
+	command, cmdErr := c.gitOptionalLinesForRepo(ctx, repo, "config", "--get", "core.sshCommand")
+	if cmdErr != nil {
+		return sshAliasConfig{}, cmdErr
+	}
+	if len(command) != 0 {
+		return sshAliasConfig{}, nil
+	}
+	aliases := make(sshAliases)
+	return sshAliasConfig{resolve: func(u *url.URL) string { return aliases.hostname(ctx, u) }}, nil
 }
 
 // branchRemoteURLs returns the current branch's remote settings that are URLs rather than remote names.
@@ -380,12 +541,20 @@ func splitHandleRepo(path string) (*RepoContext, bool) {
 
 // gitOptionalLines is gitLines that treats exit status 1 (unset key, detached HEAD) as no lines.
 func (c *Client) gitOptionalLines(ctx context.Context, args ...string) ([]string, error) {
-	return c.gitOptionalLinesIn(ctx, "", args...)
+	return c.gitOptionalLinesWith(ctx, nil, "", args...)
 }
 
 // gitOptionalLinesIn is gitLinesIn that treats exit status 1 (unset key, detached HEAD) as no lines.
 func (c *Client) gitOptionalLinesIn(ctx context.Context, dir string, args ...string) ([]string, error) {
-	lines, err := c.gitLinesIn(ctx, dir, args...)
+	return c.gitOptionalLinesWith(ctx, nil, dir, args...)
+}
+
+func (c *Client) gitOptionalLinesForRepo(ctx context.Context, repo *LocalRepo, args ...string) ([]string, error) {
+	return c.gitOptionalLinesWith(ctx, repo, "", args...)
+}
+
+func (c *Client) gitOptionalLinesWith(ctx context.Context, repo *LocalRepo, dir string, args ...string) ([]string, error) {
+	lines, err := c.gitLinesWith(ctx, repo, dir, args...)
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return nil, nil
@@ -395,14 +564,22 @@ func (c *Client) gitOptionalLinesIn(ctx context.Context, dir string, args ...str
 
 // gitLines runs git with the given args and returns non-empty output lines.
 func (c *Client) gitLines(ctx context.Context, args ...string) ([]string, error) {
-	return c.gitLinesIn(ctx, "", args...)
+	return c.gitLinesWith(ctx, nil, "", args...)
 }
 
-// gitLinesIn runs git in dir with the given args and returns non-empty output lines.
-func (c *Client) gitLinesIn(ctx context.Context, dir string, args ...string) ([]string, error) {
+func (c *Client) gitLinesForRepo(ctx context.Context, repo *LocalRepo, args ...string) ([]string, error) {
+	return c.gitLinesWith(ctx, repo, "", args...)
+}
+
+func (c *Client) gitLinesWith(ctx context.Context, repo *LocalRepo, dir string, args ...string) ([]string, error) {
+	fullArgs := gitArgsForRepo(repo, args...)
 	// Output is intentionally captured; diagnostics still go to the client's sink.
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git subprocess with controlled arguments
-	cmd.Dir = dir
+	cmd := exec.CommandContext(ctx, "git", fullArgs...) //nolint:gosec // executes git subprocess with controlled arguments
+	if repo != nil && repo.Root != "" {
+		cmd.Dir = repo.Root
+	} else {
+		cmd.Dir = dir
+	}
 	var captured strings.Builder
 	cmd.Stdout = &captured
 	_, stderr := c.writers()

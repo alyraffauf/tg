@@ -116,6 +116,15 @@ func TestPipelineTrigger(t *testing.T) {
 	}
 }
 
+func TestPipelineListCommandFlags(t *testing.T) {
+	command := newPipelineListCommand(&app.Service{})
+	for _, flag := range []string{"commit", "revision", "trigger", "limit"} {
+		if command.Flags().Lookup(flag) == nil {
+			t.Errorf("pipeline list missing --%s flag", flag)
+		}
+	}
+}
+
 func TestPipelineScheduleAndApprovalDisplay(t *testing.T) {
 	if got := pipelineTrigger(map[string]any{"$type": "org.tangled.ci.trigger.schedule", "ref": "refs/heads/main"}); got != "schedule refs/heads/main" {
 		t.Fatalf("trigger=%s", got)

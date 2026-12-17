@@ -3788,3 +3788,57 @@ async def test_edit_labels_accept_ticket_url_and_at_uri_without_repo(
     with pytest.raises(ToolError, match="Provide repo"):
         await client.call_tool(tool, {"rkey": "130", "clear_labels": True})
     assert len(fake_tg.requests) == 1
+
+
+async def test_pipeline_status_passes_branch_flag(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "id": "pipe-1",
+                "commit": "a" * 40,
+                "createdAt": "2026-10-01T00:00:00Z",
+                "trigger": {"$type": "org.tangled.event.push"},
+                "workflows": [],
+            }
+        )
+    )
+    result = await client.call_tool(
+        "pipeline_status", {"repo": "alice.example/repo", "branch": "feat/jj"}
+    )
+    assert result.structured_content is not None
+    assert result.structured_content["id"] == "pipe-1"
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pipeline",
+        "status",
+        "--branch=feat/jj",
+        "--",
+        "alice.example/repo",
+    ]
+
+
+async def test_list_pipelines_passes_revisions_and_working_directory(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    fake_tg.configure(stdout=json.dumps([]))
+    result = await client.call_tool(
+        "list_pipelines",
+        {
+            "repo": "alice.example/repo",
+            "revisions": ["@-", "main"],
+            "working_directory": str(tmp_path),
+        },
+    )
+    assert result.structured_content is not None
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pipeline",
+        "list",
+        "--revision=@-",
+        "--revision=main",
+        "--",
+        "alice.example/repo",
+    ]
+    assert fake_tg.requests[0]["cwd"] == str(tmp_path)

@@ -43,7 +43,7 @@ branch and push repository (pass --source-repo to override fork detection).
 By default, --head uses the published tip of the source branch and --base
 computes the merge base with the pull request's target branch. Override either
 with a full 40- or 64-character commit hash or a revision in the current Git
-checkout (such as HEAD or HEAD~1).
+or jj checkout (such as HEAD, HEAD~1, @-, or a jj bookmark).
 
 Use --source-branch to set the branch containing the head commit (default: the
 latest round's source branch unless --source-repo is changed). Use --after to
@@ -64,9 +64,9 @@ roundCount - 1 is the latest).`,
 	}
 	command.Flags().StringVarP(&opts.repository, "repo", "R", "", "Target repository as handle/repo")
 	command.Flags().StringVar(&opts.sourceRepository, "source-repo", "", "Source repository as handle/repo (default: latest round's source repo)")
-	command.Flags().StringVar(&opts.sourceBranch, "source-branch", "", "Branch containing the head commit (default: latest round's source branch)")
-	command.Flags().StringVarP(&opts.head, "head", "H", "", "Head commit hash or local revision (default: published tip of the source branch)")
-	command.Flags().StringVarP(&opts.base, "base", "B", "", "Base commit hash or local revision (default: merge base with target branch)")
+	command.Flags().StringVar(&opts.sourceBranch, "source-branch", "", "Branch or jj bookmark containing the head commit (default: latest round's source branch)")
+	command.Flags().StringVarP(&opts.head, "head", "H", "", "Head commit hash or local Git/jj revision (default: published tip of the source branch)")
+	command.Flags().StringVarP(&opts.base, "base", "B", "", "Base commit hash or local Git/jj revision (default: merge base with target branch)")
 	command.Flags().StringVar(&opts.after, "after", "", "Only update if the latest observed patch version matches this 0-based decimal index")
 	return command
 }
