@@ -564,6 +564,158 @@ async def test_update_pull_request_requires_version_in_cli_output(
         )
 
 
+async def test_update_pull_request_omits_rkey_to_infer_branch(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    fake_tg.configure(
+        stdout='{"rkey":"42","uri":"at://example/p1","cid":"bafy","version":1}'
+    )
+    result = await client.call_tool(
+        "update_pull_request",
+        {
+            "repo": "upstream.example/repo",
+            "working_directory": str(tmp_path),
+            "source_repo": "alice.example/repo",
+            "base": "upstream/main",
+        },
+    )
+    assert result.structured_content is not None
+    assert result.structured_content["rkey"] == "42"
+    assert fake_tg.requests[0]["cwd"] == str(tmp_path)
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "update",
+        "--repo=upstream.example/repo",
+        "--base=upstream/main",
+        "--source-repo=alice.example/repo",
+    ]
+
+
+async def test_update_pull_request_without_rkey_requires_working_directory(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    with pytest.raises(ToolError, match="working_directory"):
+        await client.call_tool(
+            "update_pull_request",
+            {"repo": "alice.example/repo"},
+        )
+    assert fake_tg.requests == []
+
+
+async def test_view_pull_request_infers_branch_from_working_directory(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "42",
+                "title": "Inferred PR",
+                "state": "open",
+                "author": {"did": "did:plc:alice", "handle": "alice.example"},
+                "createdAt": "2026-01-01T00:00:00Z",
+                "sourceBranch": "feature",
+                "targetBranch": "main",
+            }
+        )
+    )
+    result = await client.call_tool(
+        "view_pull_request",
+        {
+            "repo": "upstream.example/repo",
+            "working_directory": str(tmp_path),
+            "source_repo": "alice.example/repo",
+            "comments": True,
+            "checks": True,
+        },
+    )
+    assert result.structured_content is not None
+    assert result.structured_content["rkey"] == "42"
+    assert fake_tg.requests[0]["cwd"] == str(tmp_path)
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "view",
+        "--repo",
+        "upstream.example/repo",
+        "--source-repo=alice.example/repo",
+        "--comments",
+        "--checks",
+    ]
+
+
+async def test_view_pull_request_rejects_source_repo_with_rkey(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    with pytest.raises(ToolError, match="source_repo"):
+        await client.call_tool(
+            "view_pull_request",
+            {
+                "repo": "upstream.example/repo",
+                "rkey": "42",
+                "source_repo": "alice.example/repo",
+            },
+        )
+    assert fake_tg.requests == []
+
+
+async def test_view_pull_request_without_rkey_requires_working_directory(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    with pytest.raises(ToolError, match="working_directory"):
+        await client.call_tool(
+            "view_pull_request",
+            {"repo": "alice.example/repo"},
+        )
+    assert fake_tg.requests == []
+
+
+async def test_pr_infer_without_rkey_or_repo_uses_working_directory(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "42",
+                "title": "Inferred PR",
+                "state": "open",
+                "author": {"did": "did:plc:alice", "handle": "alice.example"},
+                "createdAt": "2026-01-01T00:00:00Z",
+                "sourceBranch": "feature",
+                "targetBranch": "main",
+            }
+        )
+    )
+    view_res = await client.call_tool(
+        "view_pull_request", {"working_directory": str(tmp_path)}
+    )
+    assert view_res.structured_content is not None
+    assert view_res.structured_content["rkey"] == "42"
+    assert fake_tg.requests[0]["cwd"] == str(tmp_path)
+    assert fake_tg.requests[0]["arguments"] == ["--json", "pr", "view"]
+
+    fake_tg.configure(
+        stdout='{"rkey":"42","uri":"at://example/p1","cid":"bafy","version":1}'
+    )
+    update_res = await client.call_tool(
+        "update_pull_request", {"working_directory": str(tmp_path)}
+    )
+    assert update_res.structured_content is not None
+    assert update_res.structured_content["rkey"] == "42"
+    assert fake_tg.requests[1]["cwd"] == str(tmp_path)
+    assert fake_tg.requests[1]["arguments"] == ["--json", "pr", "update"]
+
+    with pytest.raises(ToolError, match="source_repo"):
+        await client.call_tool(
+            "view_pull_request",
+            {
+                "rkey": "https://tangled.org/upstream.example/repo/pulls/42",
+                "source_repo": "alice.example/repo",
+            },
+        )
+    assert len(fake_tg.requests) == 2
+
+
 @pytest.mark.parametrize(
     "tool, arguments, flag, values, payload",
     [

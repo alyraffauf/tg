@@ -30,12 +30,15 @@ func newPRUpdateCommand(service pullUpdateService) *cobra.Command {
 	var opts prUpdateOptions
 
 	command := &cobra.Command{
-		Use:   "update <record-key|url|at-uri>",
+		Use:   "update [record-key|url|at-uri]",
 		Short: "Submit a new round for a pull request",
 		Long: `Submit a new immutable patch round for an open pull request.
 
 Accepts a record key, Tangled web URL, or at:// URI. Push the commits first; tg
 does not push automatically.
+
+Without a record key, tg infers the open pull request for the current Git
+branch and push repository (pass --source-repo to override fork detection).
 
 By default, --head uses the published tip of the source branch and --base
 computes the merge base with the pull request's target branch. Override either
@@ -47,9 +50,16 @@ latest round's source branch unless --source-repo is changed). Use --after to
 perform a client-side pre-submit snapshot check requiring the latest observed
 patch version to match a 0-based decimal index (0 is the first patch,
 roundCount - 1 is the latest).`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runPRUpdate(cmd, service, opts, args[0])
+			var rkey string
+			if len(args) == 1 {
+				if strings.TrimSpace(args[0]) == "" {
+					return errors.New("pull request record key must not be empty")
+				}
+				rkey = args[0]
+			}
+			return runPRUpdate(cmd, service, opts, rkey)
 		},
 	}
 	command.Flags().StringVarP(&opts.repository, "repo", "R", "", "Target repository as handle/repo")
@@ -77,7 +87,7 @@ func runPRUpdate(cmd *cobra.Command, service pullUpdateService, opts prUpdateOpt
 	if err != nil {
 		return err
 	}
-	target, resolvedRkey, err := resolveTicketFlag(cmd.Context(), opts.repository, rkey, app.TicketKindPull, service)
+	target, resolvedRkey, err := resolveOptionalPullTarget(cmd.Context(), opts.repository, rkey, service)
 	if err != nil {
 		return err
 	}

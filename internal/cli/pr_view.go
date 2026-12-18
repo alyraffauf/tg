@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -12,67 +14,101 @@ import (
 )
 
 type prViewService interface {
-	TargetFromCWD(context.Context) (app.Target, error)
+	cwdTargetResolver
 	ViewPull(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error)
-	PullWebURL(context.Context, app.Target, string) (string, error)
+	PullWebURL(context.Context, app.Target, string, ...app.ViewOptions) (string, error)
 }
 
 func newPRViewCommand(service prViewService) *cobra.Command {
-	var repository string
+	var repository, sourceRepository string
 	var showComments bool
 	var showChecks bool
 	var openWeb bool
 
 	command := &cobra.Command{
-		Use:   "view <record-key|url|at-uri>",
+		Use:   "view [record-key|url|at-uri]",
 		Short: "View a pull request",
 		Long: `View a pull request by its record key, Tangled web URL, or at:// URI.
 
-When a URL or at:// URI is given, tg resolves the repository from it and
-rejects conflicting --repo values. Without --repo or a repository-qualified
-reference, tg uses the origin remote in the current directory. Pass --web to
-open the pull request in your browser instead of printing it. To open an
-individual comment in your browser, use "tg browse --comment <record-key | at://...>".`,
-		Args: cobra.ExactArgs(1),
+Without a record key, tg infers the open pull request for the current Git
+branch and checkout repository (or --source-repo for forks). When a URL or
+at:// URI is given, tg resolves the repository from it and rejects conflicting
+--repo values. Without --repo or a repository-qualified reference, tg uses the
+origin remote in the current directory. Pass --web to open the pull request in
+your browser instead of printing it. To open an individual comment in your
+browser, use "tg browse --comment <record-key | at://...>".`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if openWeb {
-				if err := rejectWebOutputConflict(cmd); err != nil {
-					return err
-				}
-			}
-			ctx := cmd.Context()
-			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindPull, service)
-			if err != nil {
-				return err
-			}
-			if openWeb {
-				targetURL, urlErr := service.PullWebURL(ctx, target, rkey)
-				if urlErr != nil {
-					return urlErr
-				}
-				return openInBrowser(cmd, targetURL)
-			}
-			view, err := service.ViewPull(ctx, target, rkey, app.ViewOptions{
-				Comments: showComments,
-				Checks:   showChecks,
-			})
-			if err != nil {
-				return err
-			}
-			return output(cmd, view, func(view *app.ViewResult) {
-				out := cmd.OutOrStdout()
-				fetcher, _ := service.(avatarFetcher)
-				avatars := loadAvatarsForWriter(ctx, fetcher, out, ticketViewAvatarDIDs(view, showComments))
-				avatars.transmit(out)
-				renderPRView(out, view, avatars, showChecks, showComments)
+			return runPRView(cmd, args, service, prViewFlags{
+				repository:       repository,
+				sourceRepository: sourceRepository,
+				showComments:     showComments,
+				showChecks:       showChecks,
+				openWeb:          openWeb,
 			})
 		},
 	}
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
+	command.Flags().StringVar(&sourceRepository, "source-repo", "", "Source repository as handle/repo when inferring a fork pull request")
 	command.Flags().BoolVarP(&showComments, "comments", "c", false, "Show comments on the pull request")
 	command.Flags().BoolVar(&showChecks, "checks", false, "Show CI pipelines for the pull request")
 	command.Flags().BoolVarP(&openWeb, "web", "w", false, "Open the pull request in your browser")
 	return command
+}
+
+type prViewFlags struct {
+	repository       string
+	sourceRepository string
+	showComments     bool
+	showChecks       bool
+	openWeb          bool
+}
+
+func runPRView(cmd *cobra.Command, args []string, service prViewService, flags prViewFlags) error {
+	if flags.openWeb {
+		if err := rejectWebOutputConflict(cmd); err != nil {
+			return err
+		}
+	}
+	ctx := cmd.Context()
+	rkey, repoDir, err := optionalPullRecordKey(args)
+	if err != nil {
+		return err
+	}
+	source, err := parseOptionalViewSource(rkey, flags.sourceRepository)
+	if err != nil {
+		return err
+	}
+	target, resolvedRkey, err := resolveOptionalPullTarget(ctx, flags.repository, rkey, service)
+	if err != nil {
+		return err
+	}
+	if flags.openWeb {
+		targetURL, urlErr := service.PullWebURL(ctx, target, resolvedRkey, app.ViewOptions{
+			RepoDir: repoDir,
+			Source:  source,
+		})
+		if urlErr != nil {
+			return urlErr
+		}
+		return openInBrowser(cmd, targetURL)
+	}
+	view, err := service.ViewPull(ctx, target, resolvedRkey, app.ViewOptions{
+		Comments: flags.showComments,
+		Checks:   flags.showChecks,
+		RepoDir:  repoDir,
+		Source:   source,
+	})
+	if err != nil {
+		return err
+	}
+	return output(cmd, view, func(view *app.ViewResult) {
+		out := cmd.OutOrStdout()
+		fetcher, _ := service.(avatarFetcher)
+		avatars := loadAvatarsForWriter(ctx, fetcher, out, ticketViewAvatarDIDs(view, flags.showComments))
+		avatars.transmit(out)
+		renderPRView(out, view, avatars, flags.showChecks, flags.showComments)
+	})
 }
 
 func renderPRView(out io.Writer, view *app.ViewResult, avatars *avatarSet, showChecks, showComments bool) {
@@ -119,6 +155,31 @@ func renderPRView(out io.Writer, view *app.ViewResult, avatars *avatarSet, showC
 	if showComments {
 		renderTicketCommentsWithAvatars(out, view.Comments, avatars)
 	}
+}
+
+func optionalPullRecordKey(args []string) (rkey, repoDir string, err error) {
+	if len(args) == 1 {
+		if strings.TrimSpace(args[0]) == "" {
+			return "", "", errors.New("pull request record key must not be empty")
+		}
+		return args[0], "", nil
+	}
+	repoDir, err = getwd()
+	if err != nil {
+		return "", "", err
+	}
+	return "", repoDir, nil
+}
+
+func parseOptionalViewSource(rkey, sourceRepository string) (*app.Target, error) {
+	parsedSource, ok, err := parseOptionalTarget(sourceRepository)
+	if err != nil || !ok {
+		return nil, err
+	}
+	if rkey != "" {
+		return nil, errors.New("--source-repo is only used when omitting the pull request record key")
+	}
+	return &parsedSource, nil
 }
 
 func renderPatchRounds(writer io.Writer, rounds []app.PatchRound) {

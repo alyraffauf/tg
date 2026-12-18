@@ -7,7 +7,21 @@ func (s *Service) ViewPull(ctx context.Context, t Target, rkey string, opts ...V
 	if len(opts) > 0 {
 		options = opts[0]
 	}
-	return s.viewTicket(ctx, t, rkey, true, options)
+	if err := s.validateDirectViewOptions(true, options); err != nil {
+		return nil, err
+	}
+	repo, err := s.resolveRepo(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	if rkey == "" {
+		inferred, inferErr := s.inferCurrentBranchPull(ctx, t, repo, options.Source, options.RepoDir)
+		if inferErr != nil {
+			return nil, inferErr
+		}
+		rkey = inferred.rkey
+	}
+	return s.viewResolvedTicket(ctx, t, repo, rkey, true, options)
 }
 
 // PullPipelines lists CI pipelines triggered for a pull request's patch rounds.

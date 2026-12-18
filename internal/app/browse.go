@@ -43,8 +43,22 @@ func (s *Service) IssueWebURL(ctx context.Context, target Target, rkey string) (
 }
 
 // PullWebURL verifies that a pull request exists and returns its Tangled web URL.
-func (s *Service) PullWebURL(ctx context.Context, target Target, rkey string) (string, error) {
-	return s.ticketWebURL(ctx, target, rkey, true)
+// When rkey is empty and opts are provided, it infers the open pull request for
+// the current Git branch using opts.RepoDir and optional fork opts.Source.
+func (s *Service) PullWebURL(ctx context.Context, target Target, rkey string, opts ...ViewOptions) (string, error) {
+	rkey = strings.TrimSpace(rkey)
+	repo, err := s.resolveRepo(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	if rkey == "" && len(opts) > 0 {
+		inferred, inferErr := s.inferCurrentBranchPull(ctx, target, repo, opts[0].Source, opts[0].RepoDir)
+		if inferErr != nil {
+			return "", inferErr
+		}
+		rkey = inferred.rkey
+	}
+	return s.resolvedTicketWebURL(ctx, target, repo, rkey, true)
 }
 
 // PipelineWebURL fetches a pipeline from its Spindle and returns its Tangled web URL.
@@ -112,7 +126,11 @@ func (s *Service) ticketWebURL(ctx context.Context, target Target, rkey string, 
 	if err != nil {
 		return "", err
 	}
-	if _, _, err = s.readTicket(ctx, repo, rkey, pull); err != nil {
+	return s.resolvedTicketWebURL(ctx, target, repo, rkey, pull)
+}
+
+func (s *Service) resolvedTicketWebURL(ctx context.Context, target Target, repo *tangled.Repo, rkey string, pull bool) (string, error) {
+	if _, _, err := s.readTicket(ctx, repo, rkey, pull); err != nil {
 		return "", err
 	}
 	base, err := s.repoWebURLFromRepo(ctx, target, repo)

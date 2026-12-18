@@ -93,6 +93,7 @@ type gitClient interface {
 	ResolvePullBase(context.Context, string, string) (gitutil.PullBase, error)
 	DefaultPullBase(context.Context, string) (gitutil.PullBase, error)
 	DetectRepoCandidatesFromCWD(context.Context) ([]gitutil.RepoContext, error)
+	DetectPushRepoCandidates(context.Context, string, string) ([]gitutil.RepoContext, error)
 	EnsureGitRepository(context.Context) error
 	ConfigureGitAuth(context.Context, gitutil.ConfigureGitAuthParams) error
 	CheckHTTPSPushRemotes(context.Context, string) (gitutil.PushRemoteStatus, error)

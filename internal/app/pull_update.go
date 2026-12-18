@@ -60,28 +60,32 @@ func (s *Service) UpdatePullRound(ctx context.Context, in UpdatePullRoundInput) 
 	if err != nil {
 		return nil, err
 	}
-	item, ticket, err := s.confirmOpenPullForUpdate(ctx, repo, in.Rkey)
+	rkey, inferred, err := s.resolveUpdatePullKey(ctx, in, repo)
 	if err != nil {
 		return nil, err
 	}
-	patches, err := s.listPullRoundPatches(ctx, repo, item.URI)
+	item, ticket, err := s.confirmOpenPullForUpdate(ctx, repo, rkey)
 	if err != nil {
 		return nil, err
 	}
-	latest, err := checkPullRoundAfter(in.Rkey, patches, in.After)
+	patches, err := s.loadPullPatches(ctx, repo, item.URI)
 	if err != nil {
 		return nil, err
 	}
-	change, err := s.resolveUpdatePullRange(ctx, in, repo, ticket.TargetBranch, latest, sourceBranch)
+	targetDID := stringValue(repo.Value.RepoDid)
+	if err = validateInferredPullMatch(inferred, ticket, patches, targetDID); err != nil {
+		return nil, err
+	}
+	latest, err := checkPullRoundAfter(rkey, patches, in.After)
 	if err != nil {
 		return nil, err
 	}
-	if latest != nil && patchMatchesLatest(*latest, stringValue(repo.Value.RepoDid), change) {
-		return nil, &PullRoundUnchangedError{
-			Rkey:         in.Rkey,
-			Version:      len(patches) - 1,
-			HeadExplicit: in.Head != "",
-		}
+	change, err := s.resolveUpdatePullRange(ctx, in, rkey, repo, ticket.TargetBranch, latest, effectiveUpdateSourceBranch(sourceBranch, inferred))
+	if err != nil {
+		return nil, err
+	}
+	if err = checkPullRoundChanged(rkey, targetDID, len(patches)-1, latest, change, in.Head != ""); err != nil {
+		return nil, err
 	}
 	patchData, err := s.formatPullPatch(ctx, change)
 	if err != nil {
@@ -98,12 +102,54 @@ func (s *Service) UpdatePullRound(ctx context.Context, in UpdatePullRoundInput) 
 	defer cancel()
 	version := s.resolveSubmittedPatchVersion(lookupCtx, repo, item.URI, receipt.URI, len(patches))
 	return &PRUpdateResult{
-		Rkey:     in.Rkey,
+		Rkey:     rkey,
 		URI:      receipt.URI,
 		CID:      receipt.CID,
 		Version:  version,
 		Warnings: warnings,
 	}, nil
+}
+
+func (s *Service) resolveUpdatePullKey(ctx context.Context, in UpdatePullRoundInput, repo *tangled.Repo) (string, *inferredBranchPull, error) {
+	if in.Rkey != "" {
+		return in.Rkey, nil, nil
+	}
+	match, err := s.inferCurrentBranchPull(ctx, in.Target, repo, in.Source, in.RepoDir)
+	if err != nil {
+		return "", nil, err
+	}
+	return match.rkey, &match, nil
+}
+
+func effectiveUpdateSourceBranch(sourceBranch string, inferred *inferredBranchPull) string {
+	if sourceBranch == "" && inferred != nil {
+		return inferred.branch
+	}
+	return sourceBranch
+}
+
+func checkPullRoundChanged(rkey, targetDID string, latestVersion int, latest *tangled.Patch, change pullRange, headExplicit bool) error {
+	if latest != nil && patchMatchesLatest(*latest, targetDID, change) {
+		return &PullRoundUnchangedError{
+			Rkey:         rkey,
+			Version:      latestVersion,
+			HeadExplicit: headExplicit,
+		}
+	}
+	return nil
+}
+
+func validateInferredPullMatch(inferred *inferredBranchPull, ticket tangled.Ticket, patches []tangled.Patch, targetDID string) error {
+	if inferred == nil {
+		return nil
+	}
+	if ticket.State != pullStateOpen {
+		return fmt.Errorf("inferred pull request %s is no longer open (state %q); pass a pull request record key", inferred.rkey, normalizeViewTicketState(ticket.State, true))
+	}
+	if !latestPatchMatchesBranch(patches, targetDID, inferred.sourceDID, inferred.branch) {
+		return fmt.Errorf("inferred pull request %s no longer matches branch %q; inspect the pull request and pass its record key explicitly", inferred.rkey, inferred.branch)
+	}
+	return nil
 }
 
 func validatePullRoundInput(in UpdatePullRoundInput) (string, error) {
@@ -164,7 +210,7 @@ func (s *Service) confirmOpenPullForUpdate(ctx context.Context, repo *tangled.Re
 }
 
 func (s *Service) resolveSubmittedPatchVersion(ctx context.Context, repo *tangled.Repo, ticketURI, patchURI string, fallback int) int {
-	patches, err := s.listPullRoundPatches(ctx, repo, ticketURI)
+	patches, err := s.loadPullPatches(ctx, repo, ticketURI)
 	if err != nil {
 		return fallback
 	}
@@ -174,13 +220,6 @@ func (s *Service) resolveSubmittedPatchVersion(ctx context.Context, repo *tangle
 		}
 	}
 	return fallback
-}
-
-func (s *Service) listPullRoundPatches(ctx context.Context, repo *tangled.Repo, ticketURI string) ([]tangled.Patch, error) {
-	if s.readVia == "knot" {
-		return s.listKnotPatches(ctx, repo, ticketURI)
-	}
-	return s.appview.ListPatches(ctx, ticketURI)
 }
 
 func checkPullRoundAfter(rkey string, patches []tangled.Patch, after *int) (*tangled.Patch, error) {
@@ -201,7 +240,7 @@ func checkPullRoundAfter(rkey string, patches []tangled.Patch, after *int) (*tan
 	return latest, nil
 }
 
-func (s *Service) resolveUpdatePullRange(ctx context.Context, in UpdatePullRoundInput, target *tangled.Repo, targetBranch string, latest *tangled.Patch, explicitSourceBranch string) (pullRange, error) {
+func (s *Service) resolveUpdatePullRange(ctx context.Context, in UpdatePullRoundInput, rkey string, target *tangled.Repo, targetBranch string, latest *tangled.Patch, explicitSourceBranch string) (pullRange, error) {
 	targetRepoDID := stringValue(target.Value.RepoDid)
 	sourceRepoDID, err := s.resolvePullRoundSourceRepo(ctx, in.Source, latest, targetRepoDID)
 	if err != nil {
@@ -211,7 +250,7 @@ func (s *Service) resolveUpdatePullRange(ctx context.Context, in UpdatePullRound
 	if sourceBranch == "" && in.Source == nil && latest != nil && latest.Value.Source != nil {
 		sourceBranch = latest.Value.Source.Branch
 	}
-	headOID, err := s.resolvePullRoundHead(ctx, in, sourceRepoDID, sourceBranch)
+	headOID, err := s.resolvePullRoundHead(ctx, in, rkey, sourceRepoDID, sourceBranch)
 	if err != nil {
 		return pullRange{}, err
 	}
@@ -245,7 +284,7 @@ func (s *Service) resolvePullRoundSourceRepo(ctx context.Context, source *Target
 	return targetRepoDID, nil
 }
 
-func (s *Service) resolvePullRoundHead(ctx context.Context, in UpdatePullRoundInput, sourceRepoDID, sourceBranch string) (string, error) {
+func (s *Service) resolvePullRoundHead(ctx context.Context, in UpdatePullRoundInput, rkey, sourceRepoDID, sourceBranch string) (string, error) {
 	if in.Head != "" {
 		oid, err := s.resolvePatchRevision(ctx, in.RepoDir, in.Head)
 		if err != nil {
@@ -254,7 +293,7 @@ func (s *Service) resolvePullRoundHead(ctx context.Context, in UpdatePullRoundIn
 		return oid, nil
 	}
 	if sourceBranch == "" {
-		return "", fmt.Errorf("pull request %s has no recorded source branch; pass --head or --source-branch", in.Rkey)
+		return "", fmt.Errorf("pull request %s has no recorded source branch; pass --head or --source-branch", rkey)
 	}
 	oid, err := s.appview.GetRef(ctx, sourceRepoDID, "refs/heads/"+sourceBranch)
 	if err != nil {

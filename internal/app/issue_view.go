@@ -16,6 +16,12 @@ const pullPipelineCommitBatchSize = 25
 type ViewOptions struct {
 	Comments bool
 	Checks   bool
+	// RepoDir is the local Git repository directory used by ViewPull when rkey
+	// is omitted to infer the current branch's open pull request.
+	RepoDir string
+	// Source optionally identifies the source repository when ViewPull infers a
+	// fork pull request without an explicit rkey.
+	Source *Target
 }
 
 func (s *Service) ViewIssue(ctx context.Context, t Target, rkey string, opts ...ViewOptions) (*ViewResult, error) {
@@ -34,6 +40,10 @@ func (s *Service) viewTicket(ctx context.Context, t Target, rkey string, pull bo
 	if err != nil {
 		return nil, err
 	}
+	return s.viewResolvedTicket(ctx, t, repo, rkey, pull, options)
+}
+
+func (s *Service) viewResolvedTicket(ctx context.Context, t Target, repo *tangled.Repo, rkey string, pull bool, options ViewOptions) (*ViewResult, error) {
 	item, ticket, err := s.readTicket(ctx, repo, rkey, pull)
 	if err != nil {
 		return nil, err
@@ -103,14 +113,15 @@ func normalizeViewTicketState(state string, pull bool) string {
 	return state
 }
 
-func (s *Service) loadPullViewPatches(ctx context.Context, repo *tangled.Repo, ticketURI string) ([]tangled.Patch, pullViewPatchSummary, error) {
-	var patches []tangled.Patch
-	var err error
+func (s *Service) loadPullPatches(ctx context.Context, repo *tangled.Repo, ticketURI string) ([]tangled.Patch, error) {
 	if s.readVia == "knot" {
-		patches, err = s.listKnotPatches(ctx, repo, ticketURI)
-	} else {
-		patches, err = s.appview.ListPatches(ctx, ticketURI)
+		return s.listKnotPatches(ctx, repo, ticketURI)
 	}
+	return s.appview.ListPatches(ctx, ticketURI)
+}
+
+func (s *Service) loadPullViewPatches(ctx context.Context, repo *tangled.Repo, ticketURI string) ([]tangled.Patch, pullViewPatchSummary, error) {
+	patches, err := s.loadPullPatches(ctx, repo, ticketURI)
 	if err != nil {
 		return nil, pullViewPatchSummary{}, err
 	}

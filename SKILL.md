@@ -92,7 +92,7 @@ Find a PR and inspect its patch, comments, and CI checks:
 
 ```bash
 tg pr list --state open --json
-tg pr view <key> --comments --checks --json
+tg pr view [key] --comments --checks --json
 tg pr checks <key> --json
 tg pr diff <key>
 tg pr comment <key> --body 'Check this commit.' --revision HEAD --json
@@ -100,6 +100,8 @@ tg pr comment-pin <comment-key> --revision <sha-or-rev> --json
 tg pr comment-pin <comment-key> --unpin --json
 tg pr watch <key> --batch --timeout 20s --json
 ```
+
+Omit `<key>` in `tg pr view` or `tg pr update` inside a checkout to infer the open PR for the current Git branch and checkout repository (pass `--source-repo` to override fork detection).
 
 Push your source branch, write the description to `body.md`, then create the PR (or pass `--fill` to populate the title and body from the last commit on the source branch):
 
@@ -110,7 +112,7 @@ tg pr create --fill --label bugfix --json
 
 tg submits a published commit range. For forks, set `--repo` to the target and `--source-repo` to the fork. Fetch the target branch, then pass that remote-tracking branch as `--base`.
 
-To submit revised commits, push first and run `tg pr update <key>`. By default it submits the published tip of the PR's recorded source branch against the merge base with the target branch (including for forks). Override revisions with `--head <rev>` and `--base <rev>` (full commit hashes or local Git revisions), change the branch with `--source-branch <branch>`, and add a client-side pre-submit snapshot check with `--after <version>` (0-based latest observed patch version).
+To submit revised commits, push first and run `tg pr update` (or `tg pr update <key>`). By default it submits the published tip of the PR's recorded source branch against the merge base with the target branch (including for forks). Override revisions with `--head <rev>` and `--base <rev>` (full commit hashes or local Git revisions), change the branch with `--source-branch <branch>`, and add a client-side pre-submit snapshot check with `--after <version>` (0-based latest observed patch version).
 
 Issue edits, PR edits, `issue label`/`pr label`, PR updates, and PR deletes accept `--repo` (`handle/repo`, or a repository DID when using `--via knot`) or detect the repository from the checkout. For edits, use `--title`, `--body`, `--add-label`, `--remove-label`, or `--clear-labels`. Permanent PR deletion requires `--yes` (and `--force` for merged PRs) and owner or collaborator permissions: `tg pr delete <key> --yes --json` (pass `--expected-cid <cid>` to guard against concurrent edits).
 
