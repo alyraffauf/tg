@@ -1,8 +1,11 @@
 package backend
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -675,5 +678,137 @@ func TestSkillPathConcurrentWrites(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		t.Fatalf("concurrent SkillPath() error = %v", err)
+	}
+}
+
+type declareRepoTestPDS struct {
+	PDSClient
+
+	tokens []string
+}
+
+func (p *declareRepoTestPDS) GetServiceAuth(_ context.Context, audience, method string) (string, error) {
+	if method != "org.tangled.ci.declareRepo" {
+		return "", fmt.Errorf("unexpected service auth method %q", method)
+	}
+	token := fmt.Sprintf("tok-%d-%s", len(p.tokens)+1, audience)
+	p.tokens = append(p.tokens, token)
+	return token, nil
+}
+
+type declareRepoTestSpindle struct {
+	PipelineClient
+
+	tokens []string
+	errs   []error
+	calls  int
+}
+
+func (f *declareRepoTestSpindle) New(string) (PipelineClient, error) { return f, nil }
+
+func (f *declareRepoTestSpindle) NewPublicOnly(string) (PipelineClient, error) { return f, nil }
+
+func (f *declareRepoTestSpindle) NewWithToken(_, token string) (PipelineClient, error) {
+	f.tokens = append(f.tokens, token)
+	return f, nil
+}
+
+func (f *declareRepoTestSpindle) DeclareRepo(_ context.Context, _ string) error {
+	idx := f.calls
+	f.calls++
+	if idx < len(f.errs) {
+		return f.errs[idx]
+	}
+	return nil
+}
+
+func TestDeclarePrivateRepoOnSpindleRetriesTransientNotReady(t *testing.T) {
+	tests := []struct {
+		name       string
+		errs       []error
+		wantErr    bool
+		wantCalls  int
+		wantSleeps []time.Duration
+	}{
+		{
+			name:      "succeeds on first attempt",
+			errs:      []error{nil},
+			wantCalls: 1,
+		},
+		{
+			name: "retries 404 then 503 and succeeds on third attempt",
+			errs: []error{
+				&atclient.APIError{StatusCode: http.StatusNotFound, Name: "RepoNotFound"},
+				&atclient.APIError{StatusCode: http.StatusServiceUnavailable, Name: "Unavailable"},
+				nil,
+			},
+			wantCalls:  3,
+			wantSleeps: []time.Duration{2 * time.Second, 5 * time.Second},
+		},
+		{
+			name:       "returns final error after exhausting retries",
+			errs:       []error{&atclient.APIError{StatusCode: http.StatusNotFound}, &atclient.APIError{StatusCode: http.StatusNotFound}, &atclient.APIError{StatusCode: http.StatusServiceUnavailable}},
+			wantErr:    true,
+			wantCalls:  3,
+			wantSleeps: []time.Duration{2 * time.Second, 5 * time.Second},
+		},
+		{
+			name:      "does not retry non-transient client errors",
+			errs:      []error{&atclient.APIError{StatusCode: http.StatusForbidden, Name: "Forbidden"}},
+			wantErr:   true,
+			wantCalls: 1,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pds := &declareRepoTestPDS{}
+			spindleFake := &declareRepoTestSpindle{errs: tc.errs}
+			var sleeps []time.Duration
+			client := &Client{
+				Spindle: spindleFake,
+				WriteSleep: func(_ context.Context, d time.Duration) error {
+					sleeps = append(sleeps, d)
+					return nil
+				},
+			}
+
+			err := client.DeclarePrivateRepoOnSpindle(context.Background(), pds, "spindle.example", "did:plc:repo")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("DeclarePrivateRepoOnSpindle() error = %v, wantErr = %v", err, tc.wantErr)
+			}
+			if spindleFake.calls != tc.wantCalls {
+				t.Fatalf("DeclareRepo calls = %d, want %d", spindleFake.calls, tc.wantCalls)
+			}
+			if !slices.Equal(sleeps, tc.wantSleeps) {
+				t.Fatalf("sleeps = %v, want %v", sleeps, tc.wantSleeps)
+			}
+			if len(pds.tokens) != tc.wantCalls || !slices.Equal(spindleFake.tokens, pds.tokens) {
+				t.Fatalf("expected fresh service-auth token per attempt: minted=%v used=%v", pds.tokens, spindleFake.tokens)
+			}
+		})
+	}
+}
+
+func TestDeclarePrivateRepoOnSpindleHonorsContextCancelDuringBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	pds := &declareRepoTestPDS{}
+	spindleFake := &declareRepoTestSpindle{
+		errs: []error{&atclient.APIError{StatusCode: http.StatusNotFound}},
+	}
+	client := &Client{
+		Spindle: spindleFake,
+		WriteSleep: func(c context.Context, _ time.Duration) error {
+			cancel()
+			return c.Err()
+		},
+	}
+
+	err := client.DeclarePrivateRepoOnSpindle(ctx, pds, "spindle.example", "did:plc:repo")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("DeclarePrivateRepoOnSpindle() error = %v, want context.Canceled", err)
+	}
+	if spindleFake.calls != 1 {
+		t.Fatalf("DeclareRepo calls = %d, want 1", spindleFake.calls)
 	}
 }
