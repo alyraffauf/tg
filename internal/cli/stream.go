@@ -37,15 +37,13 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			jsonOut, _ := cmd.Flags().GetBool("json")
-			mdOut, _ := cmd.Flags().GetBool("markdown")
-			if pretty && mdOut {
-				return errors.New("--pretty and --markdown cannot be used together")
+			if err = validateStreamFlags(cmd, pretty, timeout); err != nil {
+				return err
 			}
-			if cmd.Flags().Changed("timeout") && timeout <= 0 {
-				return errors.New("stream --timeout must be greater than zero")
+			mode, err := resolveStreamOutputMode(cmd, pretty)
+			if err != nil {
+				return err
 			}
-
 			out := cmd.OutOrStdout()
 			encoder := json.NewEncoder(out)
 
@@ -60,7 +58,7 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 				Timeout:      timeout,
 				NoReconnect:  noReconnect,
 			}, func(event app.StreamEvent) error {
-				return writeStreamEvent(out, encoder, event, jsonOut, mdOut, pretty)
+				return writeStreamEvent(cmd, out, encoder, event, mode, pretty)
 			})
 		},
 	}
@@ -110,17 +108,45 @@ func resolveStreamTicketTarget(ctx context.Context, service *app.Service, repoFl
 	return nil, "", false, nil
 }
 
-func writeStreamEvent(out io.Writer, encoder *json.Encoder, event app.StreamEvent, jsonOut, mdOut, pretty bool) error {
-	switch {
-	case pretty:
+func validateStreamFlags(cmd *cobra.Command, pretty bool, timeout time.Duration) error {
+	mdOut, _ := cmd.Flags().GetBool("markdown")
+	if pretty && mdOut {
+		return errors.New("--pretty and --markdown cannot be used together")
+	}
+	if pretty && cmd.Flags().Changed("template") {
+		return errors.New("--pretty and --template cannot be used together")
+	}
+	if cmd.Flags().Changed("timeout") && timeout <= 0 {
+		return errors.New("stream --timeout must be greater than zero")
+	}
+	return nil
+}
+
+func resolveStreamOutputMode(cmd *cobra.Command, pretty bool) (resolvedOutputMode, error) {
+	if pretty {
+		return resolvedOutputMode{kind: outputJSON, choice: "json"}, nil
+	}
+	return resolveOutputMode(cmd)
+}
+
+func writeStreamEvent(cmd *cobra.Command, out io.Writer, encoder *json.Encoder, event app.StreamEvent, mode resolvedOutputMode, pretty bool) error {
+	if pretty {
 		return renderJSON(out, event)
-	case jsonOut:
+	}
+	switch mode.kind {
+	case outputJSON:
 		return encoder.Encode(event)
-	case mdOut:
+	case outputMarkdown:
 		return renderStreamEventMarkdown(out, event)
-	default:
+	case outputTemplate:
+		if mode.inline {
+			return renderDynamicInlineTemplate(cmd, mode, event, templateMeta{})
+		}
+		return renderStreamEvent(out, event)
+	case outputHuman:
 		return renderStreamEvent(out, event)
 	}
+	return nil
 }
 
 func completeStreamCollections(toComplete string) []string {

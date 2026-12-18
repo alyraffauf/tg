@@ -40,6 +40,9 @@ each). Image paths are relative to the body file, or the current directory when
 using --body or the editor. Remote image URLs are left unchanged.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotCreated); err != nil {
+				return err
+			}
 			if len(args) == 0 {
 				return createIssueFromEditor(cmd, service, repository, attachments, labels)
 			}
@@ -83,6 +86,7 @@ func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repos
 		return fmt.Errorf("%w; draft saved to %s", err, draft.Path)
 	}
 	removeTitledDraft(draft.Path, "issue", cmd.ErrOrStderr())
+	setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "issue", writeAction: "created", writeName: draft.Title})
 	return outputCreatedIssue(cmd, result)
 }
 
@@ -107,6 +111,7 @@ func createIssueFromFlags(cmd *cobra.Command, service issueCreateService, reposi
 	if err != nil {
 		return err
 	}
+	setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "issue", writeAction: "created", writeName: title})
 	return outputCreatedIssue(cmd, result)
 }
 

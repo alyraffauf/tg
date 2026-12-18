@@ -30,6 +30,9 @@ workflow inputs exposed as TANGLED_INPUT_<KEY>. Without --repo, tg detects the
 remote from the current checkout.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.PipelineTriggerResult{}); err != nil {
+				return err
+			}
 			if cmd.Flags().Changed("ref") && strings.TrimSpace(ref) == "" {
 				return errors.New("ref cannot be empty")
 			}

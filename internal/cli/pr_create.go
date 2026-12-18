@@ -86,16 +86,13 @@ files, and remote image URLs are left unchanged.`,
 }
 
 func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOptions) error {
-	ctx := cmd.Context()
-	body, err := commandBody(opts.bodyText, opts.bodyFile)
-	if err != nil {
+	if err := preflightWriteTemplate(cmd, slotCreated); err != nil {
 		return err
 	}
-	titleChanged := cmd.Flags().Changed("title")
-	bodyChanged := cmd.Flags().Changed("body") || cmd.Flags().Changed("body-file")
-	openEditor := !titleChanged && !bodyChanged && !opts.fill
-	if !titleChanged && !opts.fill && !openEditor {
-		return errors.New("provide --title or --fill when --body or --body-file is used")
+	ctx := cmd.Context()
+	body, titleChanged, bodyChanged, openEditor, err := resolvePRCreateBody(cmd, opts)
+	if err != nil {
+		return err
 	}
 	repoDir, err := getwd()
 	if err != nil {
@@ -137,7 +134,22 @@ func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOpt
 		Target:      target,
 		Source:      source,
 	})
+	setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "created"})
 	return finishPRCreate(cmd, result, draftPath, createErr)
+}
+
+func resolvePRCreateBody(cmd *cobra.Command, opts prCreateOptions) (string, bool, bool, bool, error) {
+	body, err := commandBody(opts.bodyText, opts.bodyFile)
+	if err != nil {
+		return "", false, false, false, err
+	}
+	titleChanged := cmd.Flags().Changed("title")
+	bodyChanged := cmd.Flags().Changed("body") || cmd.Flags().Changed("body-file")
+	openEditor := !titleChanged && !bodyChanged && !opts.fill
+	if !titleChanged && !opts.fill && !openEditor {
+		return "", false, false, false, errors.New("provide --title or --fill when --body or --body-file is used")
+	}
+	return body, titleChanged, bodyChanged, openEditor, nil
 }
 
 func parseOptionalTarget(repository string) (app.Target, bool, error) {

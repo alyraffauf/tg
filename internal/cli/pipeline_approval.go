@@ -18,6 +18,9 @@ func newPipelineApproveCommand(service *app.Service) *cobra.Command {
 		Long:  "Allow workflows waiting for approval to run. Review the pipeline's source before approving it. Without --repo, tg uses the origin remote.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.PipelineApproveResult{}); err != nil {
+				return err
+			}
 			target, err := resolveTargetFlag(cmd.Context(), repository, service)
 			if err != nil {
 				return err
@@ -45,6 +48,9 @@ func newPipelineRetryCommand(service *app.Service) *cobra.Command {
 		Long:  "Create a new run from a pipeline's stored specification. Use --workflow to select workflows or --failed to rerun only workflows that failed, timed out, or were cancelled. Blocked pipelines need approval first. Without --repo, tg uses the origin remote.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.PipelineRetryResult{}); err != nil {
+				return err
+			}
 			target, err := resolveTargetFlag(cmd.Context(), repository, service)
 			if err != nil {
 				return err

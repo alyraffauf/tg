@@ -22,6 +22,9 @@ func newAttestationsCommand(service *app.Service) *cobra.Command {
 		})
 	}})
 	parent.AddCommand(&cobra.Command{Use: "retry", Aliases: []string{"flush"}, Short: "Retry pending attestations for the active account", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		if err := preflightDynamicTemplate(cmd, &app.AttestationRetryResult{}); err != nil {
+			return err
+		}
 		result, err := service.RetryPendingAttestations(cmd.Context())
 		if err != nil {
 			return err

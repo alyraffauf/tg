@@ -45,6 +45,9 @@ When reading from standard input or $EDITOR, set --filename. Contents must be
 valid UTF-8 and no larger than 100 MiB. Run "tg auth login" first.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotCreated); err != nil {
+				return err
+			}
 			contents, filename, draftPath, canceled, err := loadStringInput(cmd, args, filenameFlag)
 			if err != nil {
 				return wrapDraftError(err, draftPath)
@@ -64,6 +67,7 @@ valid UTF-8 and no larger than 100 MiB. Run "tg auth login" first.`,
 			if draftPath != "" {
 				removeDraft(draftPath, "string", cmd.ErrOrStderr())
 			}
+			setTemplateMeta(cmd, templateMeta{writeKind: "string", writeAction: "created", writeName: filename})
 			return output(cmd, result, func(result *app.CreatedRecordResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created string %s\n", result.URI)
 			})

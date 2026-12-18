@@ -42,6 +42,7 @@ on-attest-failure = "defer"
 color = "auto"
 hyperlinks = "auto"
 graphics = "auto"
+template = "default"
 
 [colors]
 heading = { fg = "#F0F6FC", bold = true }
@@ -114,6 +115,11 @@ failure handling for knot writes, merges, and attestations:
   - `keep`: keep the knot write without queuing the attestation, emitting a
     warning.
 
+`[ui] template` sets the default output template (`default`, `json`, `markdown`,
+a named template from `[templates.<name>]`, or an inline template expression).
+See the [Output Templates & Aliases](/cookbooks/templates/) cookbook and
+`tg config templates` for `[templates.*]`, `[template-aliases]`, and `[colors]`.
+
 Replace the primary config file location with `--config /path/to/config.toml`.
 
 ## Layered config files and per-command overrides
@@ -155,7 +161,7 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
 - **`ui.graphics`** (`auto`, `kitty`, `none`) — Controls inline circular actor avatars using the Kitty graphics protocol with Unicode placeholders (`U=1`) in views such as `actor profile`, `issue view`, `pr view`, `issue list`, `pr list`, `repo collaborators`, and `auth status`. Under `auto` (default), graphics enable automatically on capable TrueColor terminals (`TERM=xterm-kitty`, `TERM=xterm-ghostty`, or `TERM_PROGRAM=ghostty`/`rex`) outside `tmux`. Avatars are fetched from the actor's PDS (`org.tangled.actor.profile`), cropped and cached as 48×48 PNGs under `$XDG_CACHE_HOME/tg/avatars` for 7 days, with a deterministic circular gradient fallback when no avatar is set.
 - **`[colors]`** — Overrides semantic styles when colors are enabled. Each entry accepts either a color string (sets foreground) or a style table with any combination of `fg`, `bg`, `bold`, `dim`, `italic`, `underline`, `reverse`, and `strikethrough`.
   - **Color values:** `"default"`, `#RGB`, `#RRGGBB`, `ansi-color-0` through `ansi-color-255`, or standard 16 ANSI color names (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, with optional `bright ` prefix).
-  - **Supported keys:** `heading`, `title`, `bold`, `identifier` (`id`), `muted` (`punct`), `subtle` (`rest`), `rule`, `accent` (`prefix`), `active`, `warning` (`warning heading`), `error` (`error heading`), `link` (`hyperlink`), `directory`, `commit` (`commit-hash`), `symlink`, `submodule`, `state open`, `state closed`, `state merged`, `state draft`, `status success`, `status failed`, `status timeout`, `status running`, `status pending`, `status blocked`, `status cancelled`, `json key`, `json string`, `json number`, `json bool`, `json null`, `json punct`, `diff header`, `diff hunk`, `diff added`, `diff removed`.
+  - **Supported keys:** built-in semantic keys (`heading`, `title`, `bold`, `identifier` (`id`), `muted` (`punct`), `subtle` (`rest`), `rule`, `accent` (`prefix`), `active`, `warning` (`warning heading`), `error` (`error heading`), `link` (`hyperlink`), `directory`, `commit` (`commit-hash`), `symlink`, `submodule`, `state open`, `state closed`, `state completed`, `state merged`, `state draft`, `status success`, `status failed`, `status timeout`, `status running`, `status pending`, `status blocked`, `status cancelled`, `json key`, `json string`, `json number`, `json bool`, `json null`, `json punct`, `diff header`, `diff hunk`, `diff added`, `diff removed`) as well as any custom space-separated label selector used with `label("...", expr)` in [Output Templates & Aliases](/cookbooks/templates/).
 
 ## Environment variables
 
@@ -184,6 +190,8 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
 | `TG_COLOR` / `TG_UI_COLOR`           | `ui.color`                | Color output mode (`auto`, `always`, or `never`)                                                                 |
 | `TG_HYPERLINKS` / `TG_UI_HYPERLINKS` | `ui.hyperlinks`           | OSC 8 hyperlink mode (`auto`, `always`, or `never`)                                                              |
 | `TG_GRAPHICS` / `TG_UI_GRAPHICS`     | `ui.graphics`             | Terminal graphics protocol for avatars (`auto`, `kitty`, or `none`)                                              |
+| `TG_UI_TEMPLATE`                     | `ui.template`             | Default output template (`default`, `json`, `markdown`, name, or expr)                                           |
+| `TG_TEMPLATE`                        | `template`                | Fallback default output template when `TG_UI_TEMPLATE` is unset                                                  |
 | `NO_COLOR`                           | —                         | When non-empty, disables colors under `ui.color = "auto"` and disables hyperlinks under `ui.hyperlinks = "auto"` |
 
 ## Flags
@@ -210,6 +218,7 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
 | `--color`             | When to colorize output: `auto`, `always`, or `never`                             |
 | `--hyperlinks`        | When to emit OSC 8 terminal hyperlinks: `auto`, `always`, or `never`              |
 | `--graphics`          | Terminal graphics protocol for avatars: `auto`, `kitty`, or `none`                |
+| `-T`, `--template`    | Output template: `default`, `json`, `markdown`, named template, or expr           |
 
 ## Repository creation host
 

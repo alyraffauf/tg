@@ -82,10 +82,9 @@ func runPRWatchBatch(cmd *cobra.Command, service pullWatchService, input app.Pul
 }
 
 func runPRWatchStream(cmd *cobra.Command, service pullWatchService, input app.PullWatchInput) error {
-	jsonOutput, _ := cmd.Flags().GetBool("json")
-	markdownOutput, _ := cmd.Flags().GetBool("markdown")
-	if jsonOutput && markdownOutput {
-		return errConflictingOutputFormats
+	mode, err := resolveOutputMode(cmd)
+	if err != nil {
+		return err
 	}
 	encoder := json.NewEncoder(cmd.OutOrStdout())
 	for {
@@ -93,7 +92,7 @@ func runPRWatchStream(cmd *cobra.Command, service pullWatchService, input app.Pu
 		if err != nil {
 			return err
 		}
-		if err = writePRWatchEvents(cmd, encoder, result.Events, jsonOutput, markdownOutput); err != nil {
+		if err = writePRWatchEvents(cmd, encoder, result.Events, mode); err != nil {
 			return err
 		}
 		if err = checkPRWatchErrors(result); err != nil {
@@ -103,15 +102,21 @@ func runPRWatchStream(cmd *cobra.Command, service pullWatchService, input app.Pu
 	}
 }
 
-func writePRWatchEvents(cmd *cobra.Command, encoder *json.Encoder, events []app.PullWatchEvent, jsonOutput, markdownOutput bool) error {
+func writePRWatchEvents(cmd *cobra.Command, encoder *json.Encoder, events []app.PullWatchEvent, mode resolvedOutputMode) error {
 	for _, event := range events {
 		var err error
-		switch {
-		case jsonOutput:
+		switch mode.kind {
+		case outputJSON:
 			err = encoder.Encode(event)
-		case markdownOutput:
+		case outputMarkdown:
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "- %s **%s** (%s) %s\n", markdownCode(event.ObservedAt), event.Type, markdownCode(event.Source), markdownCode(string(event.Data)))
-		default:
+		case outputTemplate:
+			if mode.inline {
+				err = renderDynamicInlineTemplate(cmd, mode, event, templateMeta{})
+			} else {
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s %s\n", event.ObservedAt, event.Type, event.Source, event.Data)
+			}
+		case outputHuman:
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s %s\n", event.ObservedAt, event.Type, event.Source, event.Data)
 		}
 		if err != nil {

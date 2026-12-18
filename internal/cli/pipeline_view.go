@@ -55,6 +55,7 @@ select a specific workflow).`,
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String()})
 			return output(cmd, pipeline, func(pipeline *app.Pipeline) {
 				renderPipelineDetail(cmd.OutOrStdout(), pipeline)
 			})

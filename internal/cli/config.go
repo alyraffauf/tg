@@ -60,6 +60,7 @@ type settings struct {
 	UI              terminalConfig
 	Values          configTable
 	Write           app.WritePolicy
+	Templates       templateConfig
 }
 
 type flagSettings struct {
@@ -97,6 +98,10 @@ type flagSettings struct {
 	HyperlinksSet      bool
 	Graphics           string
 	GraphicsSet        bool
+	Template           string
+	TemplateSet        bool
+	JSONOutput         bool
+	MarkdownOutput     bool
 	StructuredOutput   bool
 	ConfigSet          bool
 	AppviewSet         bool
@@ -164,7 +169,21 @@ func loadConfig(flags flagSettings) (settings, error) {
 		accountExplicit = true
 	}
 
-	return resolveSettings(merged, accountExplicit)
+	resolved, err := resolveSettings(merged, accountExplicit, shouldDeferColorErrors(flags))
+	if err != nil {
+		return settings{}, err
+	}
+	if flags.TemplateSet {
+		resolved.Templates.Default = flags.Template
+	}
+	return resolved, nil
+}
+
+func shouldDeferColorErrors(flags flagSettings) bool {
+	if flags.JSONOutput || flags.MarkdownOutput {
+		return true
+	}
+	return flags.TemplateSet && (flags.Template == "json" || flags.Template == "markdown")
 }
 
 var writeEnvKeyMappings = []struct {
@@ -291,6 +310,13 @@ func applyEnvLayer(merged configTable) bool {
 	}
 	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
 		merged["jetstream"] = value
+	}
+	if value, present := os.LookupEnv("TG_TEMPLATE"); present && strings.TrimSpace(value) != "" {
+		merged["template"] = value
+		setConfigPath(merged, []string{"ui", "template"}, value)
+	}
+	if value, present := os.LookupEnv("TG_UI_TEMPLATE"); present && strings.TrimSpace(value) != "" {
+		setConfigPath(merged, []string{"ui", "template"}, value)
 	}
 	if value, present := os.LookupEnv("TG_ACCOUNT"); present && strings.TrimSpace(value) != "" {
 		merged["account"] = value
@@ -492,7 +518,7 @@ func applyUIFlagLayer(merged configTable, flags flagSettings) {
 	}
 }
 
-func resolveSettings(merged configTable, accountExplicit bool) (settings, error) {
+func resolveSettings(merged configTable, accountExplicit, deferColorErrors bool) (settings, error) {
 	requestTimeout, err := resolveRequestTimeout(merged["request-timeout"])
 	if err != nil {
 		return settings{}, err
@@ -501,7 +527,7 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 	if err != nil {
 		return settings{}, err
 	}
-	uiConfig, err := resolveTerminalConfig(merged)
+	uiConfig, err := resolveTerminalConfig(merged, deferColorErrors)
 	if err != nil {
 		return settings{}, err
 	}
@@ -515,6 +541,13 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 			return settings{}, fmt.Errorf("invalid %s: expected a scalar value", key)
 		}
 		v.Set(key, value)
+	}
+	templates, tplErr := loadTemplateConfigFromTable(merged)
+	if tplErr != nil {
+		// Defer template config errors so --json and --markdown callers (including MCP)
+		// continue to work even if a user's [templates], [template-aliases], or [colors]
+		// table has an error.
+		templates = templateConfig{Default: "default", LoadErr: tplErr}
 	}
 	resolved := settings{
 		Appview:         v.GetString("appview"),
@@ -534,6 +567,7 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 		UI:              uiConfig,
 		Values:          merged,
 		Write:           writePolicy,
+		Templates:       templates,
 	}
 	if resolved.Anonymous {
 		resolved.ReadAuth = "none"
@@ -541,7 +575,7 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 	return resolved, nil
 }
 
-func resolveTerminalConfig(merged configTable) (terminalConfig, error) {
+func resolveTerminalConfig(merged configTable, deferColorErrors bool) (terminalConfig, error) {
 	uiTable, ok := asConfigTable(merged["ui"])
 	if !ok {
 		return terminalConfig{}, fmt.Errorf("invalid ui section %v: expected a TOML table", merged["ui"])
@@ -572,7 +606,10 @@ func resolveTerminalConfig(merged configTable) (terminalConfig, error) {
 	}
 	colors, err := resolveColorOverrides(merged)
 	if err != nil {
-		return terminalConfig{}, err
+		if !deferColorErrors {
+			return terminalConfig{}, err
+		}
+		colors = map[string]styleSpec{}
 	}
 	return terminalConfig{
 		Color:      colorVal,

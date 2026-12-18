@@ -104,6 +104,9 @@ Publishing a private repository is permanent. By default, publishing lets anyone
 contribute. Set --contribution-policy to choose a different policy.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			in, hasUpdate, err := flags.buildInput(cmd)
 			if err != nil {
 				return err
@@ -125,6 +128,7 @@ contribute. Set --contribution-policy to choose a different policy.`,
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "repository", writeAction: "edited"})
 			return output(cmd, result, func(result *app.RepoEditResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Updated repository %s\n", result.URI)
 			})

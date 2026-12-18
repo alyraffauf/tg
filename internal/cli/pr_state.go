@@ -72,6 +72,9 @@ roundCount - 1 is the latest).`,
 }
 
 func runPRUpdate(cmd *cobra.Command, service pullUpdateService, opts prUpdateOptions, rkey string) error {
+	if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+		return err
+	}
 	if err := validatePRUpdateTextFlags(cmd, opts); err != nil {
 		return err
 	}
@@ -110,6 +113,7 @@ func runPRUpdate(cmd *cobra.Command, service pullUpdateService, opts prUpdateOpt
 	if err != nil {
 		return err
 	}
+	setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "updated"})
 	return output(cmd, result, func(*app.PRUpdateResult) {})
 }
 
@@ -182,6 +186,9 @@ Non-clear label edits also drop references to deleted definitions and report a
 warning.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			var title, body *string
 			if cmd.Flags().Changed("title") {
 				title = &titleText
@@ -211,6 +218,7 @@ warning.`,
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "edited"})
 			return output(cmd, result, func(*app.UpdatedRecordResult) {})
 		},
 	}
@@ -234,6 +242,9 @@ func newPRStateCommand(service *app.Service, use, status string) *cobra.Command 
 		Long:  use + " a pull request identified by record key, Tangled web URL, or at:// URI.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindPull, service)
 			if err != nil {
@@ -243,6 +254,7 @@ func newPRStateCommand(service *app.Service, use, status string) *cobra.Command 
 			if err != nil {
 				return fmt.Errorf("%s pull request: %w", use, err)
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: ticketStateAction(use, status)})
 			return output(cmd, result, func(result *app.StateResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s %s\n", result.Rkey, result.State)
 			})

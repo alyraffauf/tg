@@ -43,6 +43,9 @@ func newAuthLoginCommand(service *app.Service) *cobra.Command {
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightSlottedTemplate(cmd, slotAuthStatus, "Login"); err != nil {
+				return err
+			}
 			identifier := strings.TrimPrefix(args[0], "@")
 			password, usePassword, err := loginPassword(args, flags.passwordStdin, cmd.InOrStdin())
 			if err != nil {
@@ -84,7 +87,7 @@ func runAuthLoginPassword(cmd *cobra.Command, service *app.Service, identifier, 
 	if err != nil {
 		return err
 	}
-	return confirmAndRenderLogin(cmd.Context(), cmd, service, did, flags.useInsecureFileStore)
+	return confirmAndRenderLogin(cmd, service, did, flags.useInsecureFileStore)
 }
 
 func promptAuthFactorToken(reader io.Reader, writer io.Writer) (string, error) {
@@ -137,14 +140,11 @@ func runAuthLoginOAuth(cmd *cobra.Command, service *app.Service, identifier stri
 	// The login URL is single-use and the prompts are answered, so
 	// leave only the result on screen.
 	transient.Erase()
-	return confirmAndRenderLogin(ctx, cmd, service, finishDID, flags.useInsecureFileStore)
+	return confirmAndRenderLogin(cmd, service, finishDID, flags.useInsecureFileStore)
 }
 
 func loginProgressWriter(cmd *cobra.Command) io.Writer {
-	if jsonOut, _ := cmd.Flags().GetBool("json"); jsonOut {
-		return cmd.ErrOrStderr()
-	}
-	if mdOut, _ := cmd.Flags().GetBool("markdown"); mdOut {
+	if mode, err := resolveOutputMode(cmd); err == nil && mode.kind != outputHuman {
 		return cmd.ErrOrStderr()
 	}
 	return cmd.OutOrStdout()
@@ -211,8 +211,8 @@ func readManualOAuthCallback(
 	manualCallback <- query
 }
 
-func confirmAndRenderLogin(ctx context.Context, cmd *cobra.Command, service *app.Service, did string, useInsecureFileStore bool) error {
-	verifiedDID, err := service.VerifyLogin(ctx, did, useInsecureFileStore)
+func confirmAndRenderLogin(cmd *cobra.Command, service *app.Service, did string, useInsecureFileStore bool) error {
+	verifiedDID, err := service.VerifyLogin(cmd.Context(), did, useInsecureFileStore)
 	if err != nil {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Login completed but session could not be confirmed.")
 		return err
@@ -241,11 +241,16 @@ func isSSHSession() bool {
 }
 
 func renderAuthLoginOutput(cmd *cobra.Command, did string) error {
-	if markdownOutput, _ := cmd.Flags().GetBool("markdown"); markdownOutput {
-		return renderMarkdownFields(cmd.OutOrStdout(), "Logged in", []detailField{{"DID", markdownCode(did)}})
+	result := &app.AuthStatusResult{
+		Authenticated: true,
+		Status:        "authenticated",
+		DID:           did,
 	}
-	renderAuthLogin(cmd.OutOrStdout(), did)
-	return nil
+	return outputWithMarkdown(cmd, result, func(w io.Writer, res *app.AuthStatusResult) error {
+		return renderMarkdownFields(w, "Logged in", []detailField{{"DID", markdownCode(res.DID)}})
+	}, func(res *app.AuthStatusResult) {
+		renderAuthLogin(cmd.OutOrStdout(), res.DID)
+	})
 }
 
 func renderAuthLogin(writer io.Writer, did string) {

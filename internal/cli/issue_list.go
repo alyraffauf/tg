@@ -95,6 +95,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String()})
 			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.ItemListResult) error {
 				err := renderItemListMarkdown(w, result.Items, columns, "No issues found.")
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)

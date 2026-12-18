@@ -47,6 +47,9 @@ in this checkout.`,
 			return completeDefaultRemoteArg(cmd.Context(), service, args, toComplete)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.RepoDefaultRemoteResult{}); err != nil {
+				return err
+			}
 			if unset && len(args) > 0 {
 				return errors.New("cannot specify both a remote name and --unset")
 			}

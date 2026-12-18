@@ -17,6 +17,9 @@ func newRepoDeleteCommand(service *app.Service) *cobra.Command {
 		Short: "Delete a repository",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotDeleted); err != nil {
+				return err
+			}
 			if !confirm {
 				return errors.New("pass --yes to confirm deletion")
 			}
@@ -29,6 +32,7 @@ func newRepoDeleteCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "repository", writeAction: "deleted"})
 			return output(cmd, result, func(result *app.RepoDeleteResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted repository %s\n", result.URI)
 			})

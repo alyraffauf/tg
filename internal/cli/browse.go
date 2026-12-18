@@ -57,6 +57,9 @@ or --repo.`,
 				if jsonOutput || markdownOutput {
 					return errors.New("--json and --markdown require --no-browser")
 				}
+				if cmd.Flags().Changed("template") {
+					return errors.New("--template requires --no-browser")
+				}
 			}
 			targetURL, err := resolveBrowseResourceURL(cmd, args, service, browseSelection{
 				repoFlag:    repository,
@@ -155,6 +158,9 @@ func rejectWebOutputConflict(cmd *cobra.Command) error {
 	markdownOutput, _ := cmd.Flags().GetBool("markdown")
 	if jsonOutput || markdownOutput {
 		return errors.New("--web cannot be used with --json or --markdown")
+	}
+	if cmd.Flags().Changed("template") {
+		return errors.New("--web cannot be used with --template")
 	}
 	return nil
 }

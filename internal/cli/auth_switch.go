@@ -14,6 +14,9 @@ func newAuthSwitchCommand(service *app.Service) *cobra.Command {
 		Short: "Select the active account",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.AuthAccountResult{}); err != nil {
+				return err
+			}
 			result, err := service.SwitchAccount(cmd.Context(), args[0])
 			if err != nil {
 				return err

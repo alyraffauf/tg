@@ -33,6 +33,9 @@ Examples:
   tg auth setup-git --repo alice.example/project --account alice.example`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.AuthSetupGitResult{}); err != nil {
+				return err
+			}
 			pinAccount, err := resolveSetupGitPinAccount(cmd, explicitAccount, accountExplicit)
 			if err != nil {
 				return err

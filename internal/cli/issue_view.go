@@ -52,7 +52,11 @@ comment in your browser, use "tg browse --comment <record-key | at://...>".`,
 				}
 				return openInBrowser(cmd, targetURL)
 			}
-			view, err := service.ViewIssue(ctx, target, rkey, app.ViewOptions{Comments: showComments})
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), showComments: showComments})
+			fetchComments := showComments ||
+				templateUsesField(cmd, slotTicketView, "Ticket", "comments") ||
+				templateUsesField(cmd, slotTicketView, "Ticket", "comment_count")
+			view, err := service.ViewIssue(ctx, target, rkey, app.ViewOptions{Comments: fetchComments})
 			if err != nil {
 				return err
 			}

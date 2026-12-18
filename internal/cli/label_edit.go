@@ -28,6 +28,9 @@ Select the label by its display name, record key, or AT-URI. Label keys are
 immutable.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.LabelMutationResult{}); err != nil {
+				return err
+			}
 			var name, color *string
 			if cmd.Flags().Changed("name") {
 				name = &nameText

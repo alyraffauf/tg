@@ -22,6 +22,9 @@ func newSSHKeyAddCommand(service *app.Service) *cobra.Command {
 The key file defaults to ~/.ssh/id_ed25519.pub. Run "tg auth login" first.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotCreated); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 
 			keyPath := "~/.ssh/id_ed25519.pub"

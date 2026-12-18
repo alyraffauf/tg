@@ -16,6 +16,9 @@ func newPRMarkMergedCommand(service *app.Service) *cobra.Command {
 		Long:  "Record a pull request as manually merged. Accepts a record key, Tangled web URL, or at:// URI. The code must already be integrated. This only updates the pull request status.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			target, rkey, err := resolveTicketFlag(cmd.Context(), repository, args[0], app.TicketKindPull, service)
 			if err != nil {
 				return err
@@ -24,6 +27,7 @@ func newPRMarkMergedCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "merged"})
 			return output(cmd, result, func(result *app.StateResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s recorded as merged\n", result.Rkey)
 			})

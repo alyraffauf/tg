@@ -33,6 +33,9 @@ local repository and set its current branch as the default branch.
 Run "tg auth login" first.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotCreated); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			if cmd.Flags().Changed("website") && strings.TrimSpace(website) == "" {
 				return errors.New("website URI must not be empty")

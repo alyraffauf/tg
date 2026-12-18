@@ -15,6 +15,9 @@ func newAuthActAsCommand(service *app.Service) *cobra.Command {
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.AuthDelegationResult{}); err != nil {
+				return err
+			}
 			result, err := service.ActAs(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -32,6 +35,9 @@ func newAuthExitOrgCommand(service *app.Service) *cobra.Command {
 		Short: "Stop acting as an organization and return to the controller account",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.AuthDelegationResult{}); err != nil {
+				return err
+			}
 			result, err := service.ExitOrg(cmd.Context())
 			if err != nil {
 				return err

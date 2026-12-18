@@ -26,6 +26,9 @@ signing in. For a private repository, sign in with an account that has access.
 tg connects directly to the repository's Knot.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.RepoCloneResult{}); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			input := app.CloneRepoInput{Protocol: defaultProtocol}
 			if _, err := syntax.ParseDID(args[0]); err == nil {

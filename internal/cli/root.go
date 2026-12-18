@@ -27,14 +27,15 @@ const (
 )
 
 func NewRoot(service *app.Service) *cobra.Command {
-	return newRoot(service, "", "22", "ssh")
+	return newRootWithTemplates(service, "", "22", "ssh", "", false, templateConfig{Default: "default"})
 }
 
 func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol string) *cobra.Command {
-	return newRootWithAccount(service, defaultKnot, defaultSSHPort, defaultProtocol, "", false)
+	return newRootWithTemplates(service, defaultKnot, defaultSSHPort, defaultProtocol, "", false, templateConfig{Default: "default"})
 }
 
-func newRootWithAccount(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol, explicitAccount string, accountExplicit bool) *cobra.Command {
+func newRootWithTemplates(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol, explicitAccount string, accountExplicit bool, templates templateConfig) *cobra.Command {
+	rt := templateRuntime{config: templates, webURL: service.WebURL()}
 	rootCmd := &cobra.Command{
 		Use:           "tg",
 		Short:         "Use Tangled from the command line",
@@ -42,12 +43,17 @@ func newRootWithAccount(service *app.Service, defaultKnot, defaultSSHPort, defau
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			jsonOutput, _ := cmd.Flags().GetBool("json")
-			markdownOutput, _ := cmd.Flags().GetBool("markdown")
-			if jsonOutput && markdownOutput {
-				return errConflictingOutputFormats
+			runtimeForCmd := rt
+			if cmd.Flags().Changed("web-url") {
+				rawWebURL, _ := cmd.Flags().GetString("web-url")
+				validated, err := app.ValidateWebURL(rawWebURL)
+				if err != nil {
+					return err
+				}
+				runtimeForCmd.webURL = validated
 			}
-			return nil
+			cmd.SetContext(withTemplateRuntime(cmd.Context(), runtimeForCmd))
+			return validateExplicitTemplateSyntax(cmd)
 		},
 	}
 	configureRoot(rootCmd)
@@ -55,6 +61,12 @@ func newRootWithAccount(service *app.Service, defaultKnot, defaultSSHPort, defau
 	_ = rootCmd.RegisterFlagCompletionFunc("color", completeStaticValues("auto", "always", "never"))
 	_ = rootCmd.RegisterFlagCompletionFunc("hyperlinks", completeStaticValues("auto", "always", "never"))
 	_ = rootCmd.RegisterFlagCompletionFunc("graphics", completeStaticValues("auto", "kitty", "none"))
+	_ = rootCmd.RegisterFlagCompletionFunc("template", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		ctx := withTemplateRuntime(context.Background(), rt)
+		dummy := &cobra.Command{}
+		dummy.SetContext(ctx)
+		return completeTemplateFlag(dummy, nil, toComplete)
+	})
 
 	auth := newAuthCommand(service)
 	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthSetupGitCommand(service, explicitAccount, accountExplicit), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
@@ -90,7 +102,9 @@ func newRootWithAccount(service *app.Service, defaultKnot, defaultSSHPort, defau
 
 	stringsCmd := newStringCommand(service)
 	stringsCmd.AddCommand(newStringCreateCommand(service), newStringListCommand(service), newStringViewCommand(service), newStringDeleteCommand(service))
-	rootCmd.AddCommand(stringsCmd, newActorCommand(service), newKnotCommand(service), newIdentityCommand(service), newRecordCommand(service), newStreamCommand(service), newAPICommand(service), newBrowseCommand(service), newSkillCommand(service), newCompletionCommand(service), newManCommand(service))
+	configCmd := newConfigCommand()
+	configCmd.AddCommand(newConfigTemplatesCommand())
+	rootCmd.AddCommand(stringsCmd, configCmd, newActorCommand(service), newKnotCommand(service), newIdentityCommand(service), newRecordCommand(service), newStreamCommand(service), newAPICommand(service), newBrowseCommand(service), newSkillCommand(service), newCompletionCommand(service), newManCommand(service))
 	return rootCmd
 }
 
@@ -115,7 +129,7 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 	}
 	setTerminalConfig(cfg.UI)
 	progressOutput := output
-	if flags.StructuredOutput {
+	if flags.StructuredOutput || (cfg.Templates.Default != "" && cfg.Templates.Default != "default") {
 		progressOutput = errorOutput
 	}
 	service := app.NewWithOptions(cfg.Appview, app.Options{
@@ -127,7 +141,7 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		renderError(errorOutput, err)
 		return err
 	}
-	root := newRootWithAccount(service, cfg.Knot, cfg.SSHPort, cfg.Protocol, cfg.Account, cfg.AccountExplicit)
+	root := newRootWithTemplates(service, cfg.Knot, cfg.SSHPort, cfg.Protocol, cfg.Account, cfg.AccountExplicit, cfg.Templates)
 	root.SetArgs(arguments)
 	root.SetIn(input)
 	root.SetOut(output)
@@ -232,6 +246,8 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	jsonOutput, _ := flags.GetBool("json")
 	markdownOutput, _ := flags.GetBool("markdown")
 	prettyOutput, _ := command.Flags().GetBool("pretty")
+	templateFlag, _ := flags.GetString("template")
+	templateSet := flags.Changed("template")
 	return flagSettings{
 		ConfigPath:      config,
 		ConfigSet:       flags.Changed("config"),
@@ -254,7 +270,10 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		Color: colorFlag, ColorSet: flags.Changed("color"),
 		Hyperlinks: hyperlinksFlag, HyperlinksSet: flags.Changed("hyperlinks"),
 		Graphics: graphicsFlag, GraphicsSet: flags.Changed("graphics"),
-		StructuredOutput: jsonOutput || markdownOutput || prettyOutput,
+		Template: templateFlag, TemplateSet: templateSet,
+		JSONOutput:       jsonOutput,
+		MarkdownOutput:   markdownOutput,
+		StructuredOutput: jsonOutput || markdownOutput || prettyOutput || (templateSet && templateFlag != "default"),
 	}, nil
 }
 
@@ -264,6 +283,7 @@ func configureRoot(rootCmd *cobra.Command) {
 	rootCmd.PersistentFlags().StringArray("config-set", nil, "Set a config option for this command as KEY=VALUE (repeatable)")
 	rootCmd.PersistentFlags().Bool("json", false, "Print JSON output")
 	rootCmd.PersistentFlags().Bool("markdown", false, "Print raw Markdown output (for data commands)")
+	rootCmd.PersistentFlags().StringP("template", "T", "", `Output template: default, json, markdown, a named template from [templates], or a template expression (see "tg config templates")`)
 	rootCmd.PersistentFlags().String("foster-knot", "", "Foster knot origin for legacy social history reads")
 	rootCmd.PersistentFlags().String("via", "bobbin", "Repository read source: bobbin (default) or knot (direct repo DID reads without Bobbin)")
 	rootCmd.PersistentFlags().String("jetstream", app.DefaultJetstream, "Jetstream WebSocket URL for live public PR watch (empty to poll)")

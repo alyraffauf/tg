@@ -18,6 +18,9 @@ func newPRCheckoutCommand(service *app.Service) *cobra.Command {
 		Long:  "Apply the latest pull request round to a local branch. Accepts a record key, Tangled web URL, or at:// URI.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.PRCheckoutResult{}); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			target, rkey, err := service.ResolveOptionalTicketRef(ctx, repository, args[0], app.TicketKindPull)
 			if err != nil {

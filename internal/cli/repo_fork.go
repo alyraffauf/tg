@@ -22,6 +22,9 @@ func newRepoForkCommand(service repoForkService) *cobra.Command {
 		Short: "Fork a repository",
 		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotCreated); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			source, err := app.ParseTarget(args[0])
 			if err != nil {

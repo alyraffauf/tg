@@ -93,9 +93,14 @@ func runPRView(cmd *cobra.Command, args []string, service prViewService, flags p
 		}
 		return openInBrowser(cmd, targetURL)
 	}
+	setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, showComments: flags.showComments, showChecks: flags.showChecks})
+	fetchComments := flags.showComments ||
+		templateUsesField(cmd, slotTicketView, "Ticket", "comments") ||
+		templateUsesField(cmd, slotTicketView, "Ticket", "comment_count")
+	fetchChecks := flags.showChecks || templateUsesField(cmd, slotTicketView, "Ticket", "pipelines")
 	view, err := service.ViewPull(ctx, target, resolvedRkey, app.ViewOptions{
-		Comments: flags.showComments,
-		Checks:   flags.showChecks,
+		Comments: fetchComments,
+		Checks:   fetchChecks,
 		RepoDir:  repoDir,
 		Source:   source,
 	})

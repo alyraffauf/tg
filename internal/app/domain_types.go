@@ -1055,3 +1055,66 @@ type APIResult struct {
 	Body        string          `json:"body,omitempty"`
 	Raw         []byte          `json:"-"`
 }
+
+// TemplateSlotDoc documents one named slot or display key in a [templates.NAME] table.
+type TemplateSlotDoc struct {
+	Key      string `json:"key"`
+	SelfType string `json:"selfType"`
+	Doc      string `json:"doc"`
+}
+
+// TemplateFieldDoc documents one field on a template object type.
+type TemplateFieldDoc struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Doc  string `json:"doc"`
+}
+
+// TemplateTypeDoc documents one object type exposed to template expressions.
+type TemplateTypeDoc struct {
+	Name    string             `json:"name"`
+	Doc     string             `json:"doc"`
+	Display string             `json:"display,omitempty"`
+	Fields  []TemplateFieldDoc `json:"fields"`
+}
+
+// TemplateEntryDoc documents one built-in template function or method.
+type TemplateEntryDoc struct {
+	Signature string `json:"signature"`
+	Doc       string `json:"doc"`
+}
+
+// TemplateMethodGroupDoc groups built-in template methods by receiver type.
+type TemplateMethodGroupDoc struct {
+	Type    string             `json:"type"`
+	Methods []TemplateEntryDoc `json:"methods"`
+}
+
+// TemplateAliasDoc documents one built-in or user-configured template alias.
+type TemplateAliasDoc struct {
+	Declaration string `json:"declaration"`
+	Definition  string `json:"definition"`
+	Doc         string `json:"doc,omitempty"`
+	Source      string `json:"source"`
+}
+
+// NamedTemplateDoc summarizes one built-in or user-configured named template.
+type NamedTemplateDoc struct {
+	Name   string   `json:"name"`
+	Source string   `json:"source"`
+	Color  *bool    `json:"color,omitempty"`
+	Slots  []string `json:"slots,omitempty"`
+}
+
+// TemplateDocsResult is returned by `tg config templates`.
+type TemplateDocsResult struct {
+	ActiveTemplate string                   `json:"activeTemplate"`
+	NamedTemplates []NamedTemplateDoc       `json:"namedTemplates"`
+	Slots          []TemplateSlotDoc        `json:"slots"`
+	Displays       []TemplateSlotDoc        `json:"displays"`
+	Aliases        []TemplateAliasDoc       `json:"aliases"`
+	Types          []TemplateTypeDoc        `json:"types"`
+	Functions      []TemplateEntryDoc       `json:"functions"`
+	Methods        []TemplateMethodGroupDoc `json:"methods"`
+	Operators      string                   `json:"operators"`
+}

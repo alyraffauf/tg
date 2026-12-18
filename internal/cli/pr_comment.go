@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -57,35 +56,26 @@ automatically.`,
 }
 
 func runPRComment(cmd *cobra.Command, service pullCommentService, rkey string, flags prCommentFlags) error {
+	if err := preflightWriteTemplate(cmd, slotCreated); err != nil {
+		return err
+	}
 	ctx := cmd.Context()
 	if err := validateExplicitRevision(cmd, flags.revision); err != nil {
 		return err
 	}
-	body, err := commandBody(flags.bodyText, flags.bodyFile)
+	body, openEditor, err := resolveCommentInput(cmd, flags.bodyText, flags.bodyFile, flags.attachments)
 	if err != nil {
 		return err
-	}
-	draft := commentDraft{}
-	openEditor := !cmd.Flags().Changed("body") && !cmd.Flags().Changed("body-file") && len(flags.attachments) == 0
-	if !openEditor && body == "" && len(flags.attachments) == 0 {
-		return errors.New("provide --body, --body-file, or --attach")
 	}
 	target, resolvedRkey, err := resolveTicketFlag(ctx, flags.repository, rkey, app.TicketKindPull, service)
 	if err != nil {
 		return err
 	}
-	if openEditor {
-		draft, err = editCommentDraft(ctx, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
-		if errors.Is(err, errCommentCreationCanceled) {
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Comment creation canceled.")
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		body = draft.Body
+	draft, canceled, err := loadCommentDraft(cmd, openEditor, body)
+	if canceled || err != nil {
+		return err
 	}
-	result, err := service.CommentPull(ctx, target, resolvedRkey, body, app.CommentOptions{
+	result, err := service.CommentPull(ctx, target, resolvedRkey, draft.Body, app.CommentOptions{
 		ReplyTo:     flags.replyTo,
 		Revision:    flags.revision,
 		RepoDir:     revisionRepoDir(flags.revision),
@@ -98,6 +88,7 @@ func runPRComment(cmd *cobra.Command, service pullCommentService, rkey string, f
 	if draft.Path != "" {
 		removeCommentDraft(draft.Path, cmd.ErrOrStderr())
 	}
+	setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "comment", writeAction: "created"})
 	return output(cmd, result, func(result *app.CreatedRecordResult) {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Added comment %s\n", result.URI)
 	})

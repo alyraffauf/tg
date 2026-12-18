@@ -54,6 +54,7 @@ Without a repository, tg detects the remote from the current Git or jj checkout.
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String()})
 			return output(cmd, pipelines, func(pipelines []app.Pipeline) {
 				renderPipelineList(cmd.OutOrStdout(), pipelines)
 			})
