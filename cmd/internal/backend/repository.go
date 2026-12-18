@@ -646,7 +646,7 @@ func resolveKnotProbeHost(ctx context.Context, resolver IdentityResolver, raw st
 		if service.Type != "TangledKnot" || service.URL == "" {
 			return "", errors.New("DID has no TangledKnot service")
 		}
-		endpoint, err := ParseKnotServiceEndpoint(service.URL)
+		endpoint, err := ParseTangledKnotServiceEndpoint(service.URL)
 		if err != nil {
 			return "", err
 		}
@@ -859,8 +859,7 @@ func (s *Client) RecordHistory(ctx context.Context, rawURI string, opts ...Recor
 			return nil, err
 		}
 	}
-	client := s.knotProbeClient(endpoint.host, options.PublicOnly)
-	versions, err := collectAllRecordVersions(ctx, client, atURI.String())
+	client, versions, privateHistory, err := s.loadRecordHistoryVersions(ctx, endpoint.host, did, atURI.String(), options.PublicOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -868,7 +867,11 @@ func (s *Client) RecordHistory(ctx context.Context, rawURI string, opts ...Recor
 	slices.Reverse(versions)
 
 	attestations, unread := s.loadEditorAttestations(ctx, atURI.String(), versions, options.PublicOnly)
-	entries, err := buildRecordHistoryEntries(ctx, client, atURI.String(), versions, attestations, options.IncludeValues)
+	blocksClient, err := s.recordHistoryBlocksClient(ctx, client, endpoint.host, did, privateHistory, options.IncludeValues)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := buildRecordHistoryEntries(ctx, blocksClient, atURI.String(), versions, attestations, options.IncludeValues)
 	if err != nil {
 		return nil, err
 	}
@@ -878,6 +881,39 @@ func (s *Client) RecordHistory(ctx context.Context, rawURI string, opts ...Recor
 		Versions:      entries,
 		UnreadEditors: unread,
 	}, nil
+}
+
+func (s *Client) loadRecordHistoryVersions(
+	ctx context.Context,
+	host, did, uri string,
+	publicOnly bool,
+) (KnotClient, []knot.RecordVersion, bool, error) {
+	client := s.knotProbeClient(host, publicOnly)
+	versions, err := collectAllRecordVersions(ctx, client, uri)
+	if err == nil {
+		return client, versions, false, nil
+	}
+	authed, fallbackErr := s.fallbackPrivateKnotReader(ctx, host, did, "org.tangled.repo.listRecordVersions", publicOnly, err)
+	if fallbackErr != nil {
+		return nil, nil, false, fallbackErr
+	}
+	versions, err = collectAllRecordVersions(ctx, authed, uri)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	return authed, versions, true, nil
+}
+
+func (s *Client) recordHistoryBlocksClient(
+	ctx context.Context,
+	fallback KnotClient,
+	host, did string,
+	privateHistory, includeValues bool,
+) (KnotClient, error) {
+	if !privateHistory || !includeValues {
+		return fallback, nil
+	}
+	return s.KnotReaderForHost(ctx, host, did, true, "com.atproto.sync.getBlocks")
 }
 
 func (s *Client) confirmLegacyKnotRepo(
@@ -938,7 +974,7 @@ func recordHostFromIdentity(did string, ident *identity.Identity) (recordHostEnd
 		return recordHostEndpoint{}, fmt.Errorf("%q could not be resolved", did)
 	}
 	if svc, ok := ident.Services["tangled_knot"]; ok && svc.Type == "TangledKnot" && svc.URL != "" {
-		endpoint, err := ParseKnotServiceEndpoint(svc.URL)
+		endpoint, err := ParseTangledKnotServiceEndpoint(svc.URL)
 		if err != nil {
 			return recordHostEndpoint{}, err
 		}
@@ -961,8 +997,7 @@ func recordHostFromIdentity(did string, ident *identity.Identity) (recordHostEnd
 
 func (s *Client) getRecordFromHost(ctx context.Context, endpoint recordHostEndpoint, repo, collection, rkey string, publicOnly bool) (*atproto.GetRecordOutput, error) {
 	if endpoint.kind == "knot" {
-		client := s.knotProbeClient(endpoint.host, publicOnly)
-		return client.GetRecord(ctx, repo, collection, rkey)
+		return s.readKnotRecord(ctx, endpoint.host, repo, collection, rkey, publicOnly)
 	}
 	pds, err := s.recordPDSClient(ctx, repo, endpoint.url, publicOnly)
 	if err != nil {
@@ -973,8 +1008,15 @@ func (s *Client) getRecordFromHost(ctx context.Context, endpoint recordHostEndpo
 
 func (s *Client) listRecordsFromHost(ctx context.Context, endpoint recordHostEndpoint, repo, collection string, opts atproto.ListRecordsOpts, publicOnly bool) (*atproto.ListRecordsOutput, error) {
 	if endpoint.kind == "knot" {
-		client := s.knotProbeClient(endpoint.host, publicOnly)
-		return client.ListRecords(ctx, repo, collection, opts)
+		page, err := s.knotProbeClient(endpoint.host, publicOnly).ListRecords(ctx, repo, collection, opts)
+		if err == nil {
+			return page, nil
+		}
+		authed, fallbackErr := s.fallbackPrivateKnotReader(ctx, endpoint.host, repo, "com.atproto.repo.listRecords", publicOnly, err)
+		if fallbackErr != nil {
+			return nil, fallbackErr
+		}
+		return authed.ListRecords(ctx, repo, collection, opts)
 	}
 	pds, err := s.recordPDSClient(ctx, repo, endpoint.url, publicOnly)
 	if err != nil {

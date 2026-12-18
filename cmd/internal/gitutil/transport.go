@@ -22,7 +22,7 @@ type CloneRepoParams struct {
 	Repo      string // repository name
 	RepoDID   string // stable repository DID, when available
 	RepoDir   string // local directory to clone into
-	Direct    bool   // bypass tangled.org proxy even on the default Knot (required for private repos)
+	Direct    bool   // bypass tangled.org HTTPS proxy on the default Knot (required for private repos; SSH still uses tangled.org)
 	AuthToken string // ephemeral Bearer token for HTTPS clone; never persisted
 }
 
@@ -59,7 +59,7 @@ func cloneRemoteURL(params CloneRepoParams) (string, error) {
 	}
 	switch params.Protocol {
 	case "ssh":
-		return knotRemoteURL(params.KnotHost, params.SSHPort, params.Handle+"/"+params.Repo, params.Direct), nil
+		return knotRemoteURL(params.KnotHost, params.SSHPort, params.Handle+"/"+params.Repo), nil
 	case "https":
 		if params.KnotHost == "" {
 			return "", errors.New("HTTPS clone requires a Knot host")
@@ -76,7 +76,6 @@ type PushNewRepoParams struct {
 	SSHPort    int    // Knot SSH port
 	RepoDID    string // stable repository DID, when available
 	RemoteName string // git remote to add and push to
-	Direct     bool   // bypass tangled.org proxy even on the default Knot (required for private repos)
 }
 
 // PushNewRepo adds a remote at Dir and pushes the current branch.
@@ -90,7 +89,6 @@ func (c *Client) PushNewRepo(ctx context.Context, params PushNewRepoParams) erro
 		KnotHost: params.KnotHost,
 		SSHPort:  params.SSHPort,
 		RepoDID:  params.RepoDID,
-		Direct:   params.Direct,
 	})
 	if err != nil {
 		return err

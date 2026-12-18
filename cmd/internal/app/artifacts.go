@@ -362,13 +362,14 @@ func (s *Service) DeleteArtifact(ctx context.Context, t backend.Target, options 
 	if err != nil {
 		return nil, fmt.Errorf("authorize com.atproto.repo.deleteRecord; renew OAuth grants with tg auth login if needed: %w", err)
 	}
+	if resolved.swapCID == "" {
+		return nil, fmt.Errorf("artifact %q is missing a record CID", resolved.rkey)
+	}
 	input := map[string]any{
 		"repo":       repoDID,
 		"collection": tangled.ArtifactCollection,
 		"rkey":       resolved.rkey,
-	}
-	if resolved.swapCID != "" {
-		input["swapRecord"] = resolved.swapCID
+		"swapRecord": resolved.swapCID,
 	}
 	if err = s.Knot.New(resolved.repo.Value.Knot, token).Procedure(ctx, "com.atproto.repo.deleteRecord", input, nil); err != nil {
 		return nil, err
@@ -444,15 +445,14 @@ func (s *Service) resolveArtifactDeleteByTag(ctx context.Context, t backend.Targ
 		if uriRepoDID != repoDID {
 			return resolvedArtifactDelete{}, fmt.Errorf("matched artifact URI targets %s, not %s", uriRepoDID, repoDID)
 		}
-		if match.CID != "" {
-			if _, cidErr := syntax.ParseCID(match.CID); cidErr != nil {
-				return resolvedArtifactDelete{}, fmt.Errorf("matched artifact has invalid CID %q: %w", match.CID, cidErr)
-			}
+		swapCID, cidErr := s.resolveArtifactSwapCID(ctx, repo, repoDID, rkey, match.CID)
+		if cidErr != nil {
+			return resolvedArtifactDelete{}, cidErr
 		}
 		return resolvedArtifactDelete{
 			repo:    repo,
 			rkey:    rkey,
-			swapCID: match.CID,
+			swapCID: swapCID,
 			name:    match.Name,
 			tag:     tagName,
 		}, nil
@@ -477,10 +477,52 @@ func (s *Service) resolveArtifactDeleteByIDOrURI(ctx context.Context, t backend.
 	if err != nil {
 		return resolvedArtifactDelete{}, err
 	}
-	if uriRepoDID != "" && backend.StringValue(repo.Value.RepoDid) != uriRepoDID {
-		return resolvedArtifactDelete{}, fmt.Errorf("artifact AT URI targets %s, not %s", uriRepoDID, backend.StringValue(repo.Value.RepoDid))
+	repoDID := backend.StringValue(repo.Value.RepoDid)
+	if uriRepoDID != "" && repoDID != uriRepoDID {
+		return resolvedArtifactDelete{}, fmt.Errorf("artifact AT URI targets %s, not %s", uriRepoDID, repoDID)
 	}
-	return resolvedArtifactDelete{repo: repo, rkey: rkey}, nil
+	if repoDID == "" {
+		return resolvedArtifactDelete{}, errors.New("repository record is missing a repository DID")
+	}
+	swapCID, name, err := s.readArtifactDeleteMetadata(ctx, repo, repoDID, rkey)
+	if err != nil {
+		return resolvedArtifactDelete{}, err
+	}
+	return resolvedArtifactDelete{repo: repo, rkey: rkey, swapCID: swapCID, name: name}, nil
+}
+
+func (s *Service) resolveArtifactSwapCID(ctx context.Context, repo *tangled.Repo, repoDID, rkey, listedCID string) (string, error) {
+	if listedCID != "" {
+		if _, err := syntax.ParseCID(listedCID); err != nil {
+			return "", fmt.Errorf("matched artifact has invalid CID %q: %w", listedCID, err)
+		}
+		return listedCID, nil
+	}
+	swapCID, _, err := s.readArtifactDeleteMetadata(ctx, repo, repoDID, rkey)
+	return swapCID, err
+}
+
+func (s *Service) readArtifactDeleteMetadata(ctx context.Context, repo *tangled.Repo, repoDID, rkey string) (string, string, error) {
+	reader, err := s.KnotReader(ctx, repo)
+	if err != nil {
+		return "", "", err
+	}
+	existing, err := reader.GetRecord(ctx, repoDID, tangled.ArtifactCollection, rkey)
+	if err != nil {
+		return "", "", fmt.Errorf("read artifact %q: %w", rkey, err)
+	}
+	if existing == nil || existing.CID == nil || existing.CID.String() == "" {
+		return "", "", fmt.Errorf("artifact %q is missing a record CID", rkey)
+	}
+	var artifactMeta struct {
+		Name string `json:"name"`
+	}
+	if existing.Value != nil {
+		if raw, marshalErr := json.Marshal(existing.Value); marshalErr == nil {
+			_ = json.Unmarshal(raw, &artifactMeta)
+		}
+	}
+	return existing.CID.String(), artifactMeta.Name, nil
 }
 
 func parseArtifactIDOrURI(raw string) (string, string, error) {

@@ -231,7 +231,7 @@ func (s *Service) setupCreatedRepoLocalGit(
 	pushResult, err := s.pushNewRepo(ctx, PushNewRepoInput{
 		KnotHost: provisioned.KnotHost, RemoteKnotHost: remoteKnotHost, SSHPort: remoteSSHPort,
 		RepoDID: provisioned.RepoDID, Dir: in.PushPath,
-		RemoteName: in.RemoteName, Direct: provisioned.Private,
+		RemoteName: in.RemoteName,
 	})
 	if pushResult.defaultBranchWarning != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("could not set default branch: %v", pushResult.defaultBranchWarning))
@@ -470,7 +470,6 @@ type PushNewRepoInput struct {
 	RepoDID        string
 	Dir            string
 	RemoteName     string
-	Direct         bool
 }
 
 func (s *Service) pushNewRepo(ctx context.Context, in PushNewRepoInput) (pushNewRepoResult, error) {
@@ -478,7 +477,7 @@ func (s *Service) pushNewRepo(ctx context.Context, in PushNewRepoInput) (pushNew
 	result := pushNewRepoResult{defaultBranch: branch, defaultBranchWarning: defaultBranchErr}
 	if err := s.Git.PushNewRepo(ctx, gitutil.PushNewRepoParams{
 		Dir: in.Dir, KnotHost: in.RemoteKnotHost, SSHPort: in.SSHPort,
-		RepoDID: in.RepoDID, RemoteName: in.RemoteName, Direct: in.Direct,
+		RepoDID: in.RepoDID, RemoteName: in.RemoteName,
 	}); err != nil {
 		return result, fmt.Errorf("push to new repository: %w", err)
 	}

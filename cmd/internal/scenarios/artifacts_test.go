@@ -517,7 +517,7 @@ func TestDeleteArtifact(t *testing.T) {
 		return service, knotClient
 	}
 
-	t.Run("delete by rkey", func(t *testing.T) {
+	t.Run("delete by rkey passes swapRecord from current record", func(t *testing.T) {
 		service, knotClient := newDeleteService(nil, nil)
 		res, err := service.DeleteArtifact(context.Background(), backend.Target{Handle: "aly.gg", Repo: "tg"}, app.ArtifactDeleteOptions{
 			Artifact: "3m2zq4c6pmk2a",
@@ -530,6 +530,9 @@ func TestDeleteArtifact(t *testing.T) {
 		}
 		if len(knotClient.procedureMethods) != 1 || knotClient.procedureMethods[0] != "com.atproto.repo.deleteRecord" {
 			t.Fatalf("procedureMethods = %v", knotClient.procedureMethods)
+		}
+		if len(knotClient.procedureInputs) != 1 || knotClient.procedureInputs[0]["swapRecord"] != testCID {
+			t.Fatalf("procedureInputs = %+v, want swapRecord=%s", knotClient.procedureInputs, testCID)
 		}
 	})
 
@@ -545,8 +548,8 @@ func TestDeleteArtifact(t *testing.T) {
 		if res.URI != uri || len(res.Warnings) != 1 {
 			t.Fatalf("result = %+v", res)
 		}
-		if len(knotClient.procedureInputs) != 1 || knotClient.procedureInputs[0]["rkey"] != "3m2zq4c6pmk2a" {
-			t.Fatalf("procedureInputs = %+v", knotClient.procedureInputs)
+		if len(knotClient.procedureInputs) != 1 || knotClient.procedureInputs[0]["rkey"] != "3m2zq4c6pmk2a" || knotClient.procedureInputs[0]["swapRecord"] != testCID {
+			t.Fatalf("procedureInputs = %+v, want rkey and swapRecord=%s", knotClient.procedureInputs, testCID)
 		}
 	})
 
@@ -568,6 +571,26 @@ func TestDeleteArtifact(t *testing.T) {
 		}
 		if getRepoCalls != 1 {
 			t.Fatalf("getRepoCalls = %d, want 1", getRepoCalls)
+		}
+		if res.Rkey != "3m2zq4c6pmk2a" || res.Name != "tg.tar.gz" || res.Tag != "v1.2.0" {
+			t.Fatalf("result = %+v", res)
+		}
+		if len(knotClient.procedureInputs) != 1 || knotClient.procedureInputs[0]["swapRecord"] != testCID {
+			t.Fatalf("procedureInputs = %+v, want swapRecord=%s", knotClient.procedureInputs, testCID)
+		}
+	})
+
+	t.Run("delete by tag fetches swapRecord when listing omits CID", func(t *testing.T) {
+		service, knotClient := newDeleteService([]tangled.ArtifactListItem{
+			{URI: "at://did:plc:repo/org.tangled.repo.artifact/3m2zq4c6pmk2a", Value: makeArtifactRaw("tg.tar.gz", commit, "application/gzip", "2026-12-17T00:00:00Z", "did:plc:owner", 128)},
+		}, nil)
+
+		res, err := service.DeleteArtifact(context.Background(), backend.Target{Handle: "aly.gg", Repo: "tg"}, app.ArtifactDeleteOptions{
+			Tag:      "v1.2.0",
+			Artifact: "tg.tar.gz",
+		})
+		if err != nil {
+			t.Fatalf("DeleteArtifact() error = %v", err)
 		}
 		if res.Rkey != "3m2zq4c6pmk2a" || res.Name != "tg.tar.gz" || res.Tag != "v1.2.0" {
 			t.Fatalf("result = %+v", res)

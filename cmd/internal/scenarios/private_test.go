@@ -1484,3 +1484,166 @@ func TestRepoPermissionsRespectsAnonymousReadAuth(t *testing.T) {
 		t.Fatalf("perms = %+v, want anonymous viewer with canPush=false, canContribute=false", perms)
 	}
 }
+
+type privateHistoryKnot struct {
+	testKnot
+
+	versions *knot.RecordVersions
+	listErr  error
+	value    json.RawMessage
+}
+
+func (k *privateHistoryKnot) ListRecordVersions(context.Context, string, string) (*knot.RecordVersions, error) {
+	if k.listErr != nil {
+		return nil, k.listErr
+	}
+	return k.versions, nil
+}
+
+func (k *privateHistoryKnot) GetRecordVersion(context.Context, string, string) (json.RawMessage, error) {
+	if k.value == nil {
+		return nil, errors.New("value missing")
+	}
+	return k.value, nil
+}
+
+func TestPrivateDirectKnotAndRecordReadsFallbackOnHTTP400RepoNotFound(t *testing.T) {
+	repoNotFound := &atclient.APIError{StatusCode: http.StatusBadRequest, Name: "RepoNotFound", Message: "couldn't find repo: did:plc:repo"}
+	historyNotFound := &atclient.APIError{StatusCode: http.StatusNotFound, Name: "NotFound", Message: "No such repository on this knot"}
+	ticketURI := "at://did:plc:repo/" + tangled.IssueCollection + "/1"
+	manifest := &atproto.GetRecordOutput{
+		URI: "at://did:plc:repo/" + tangled.RepoCollection + "/self",
+		CID: cidPointer(),
+		Value: map[string]any{
+			"$type":       tangled.RepoCollection,
+			"declaration": map[string]any{"owner": "did:plc:owner", "name": "secret"},
+			"visibility":  "private",
+			"createdAt":   "2026-12-18T00:00:00Z",
+		},
+	}
+	pubKnot := &privateHistoryKnot{listErr: historyNotFound}
+	pubKnot.recordErr = repoNotFound
+	pubKnot.listRecordsErr = repoNotFound
+
+	authedKnot := &privateHistoryKnot{
+		versions: &knot.RecordVersions{
+			URI:      ticketURI,
+			Versions: []knot.RecordVersion{{ChangeID: "chg1", Editor: "did:plc:owner", CID: testCID, CreatedAt: "2026-12-18T00:00:00Z"}},
+		},
+		value: json.RawMessage(`{"state":"open"}`),
+	}
+	authedKnot.records = map[string]*atproto.GetRecordOutput{
+		tangled.RepoCollection + "/self": manifest,
+	}
+	authedKnot.listRecords = []atproto.RecordItem{{URI: ticketURI, CID: testCID, Value: map[string]any{"state": "open"}}}
+	pds := &testPDS{}
+	service := testService(pds, &testGit{}, &testKnot{})
+	service.Knot = splitAuthKnotFactory{public: pubKnot, authed: authedKnot}
+	service.Resolver = stubIdentityResolver{
+		byDID: map[string]*identity.Identity{
+			"did:plc:repo": {
+				DID: syntax.DID("did:plc:repo"),
+				Services: map[string]identity.ServiceEndpoint{
+					"atproto_pds":  {Type: "AtprotoPersonalDataServer", URL: "https://knot1.tangled.sh"},
+					"tangled_knot": {Type: "TangledKnot", URL: "https://knot1.tangled.sh/repo/u654vmjp6vyhxcyy2jkiszs2qi"},
+				},
+			},
+		},
+	}
+
+	resolved, err := service.ResolveRepoDirectViaKnot(context.Background(), backend.Target{RepoDID: "did:plc:repo"})
+	if err != nil {
+		t.Fatalf("ResolveRepoDirectViaKnot() error = %v", err)
+	}
+	if !resolved.IsPrivate() || resolved.OwnerDID != "did:plc:owner" {
+		t.Fatalf("resolved = %+v, want private repo owned by did:plc:owner", resolved)
+	}
+
+	gotRecord, err := service.GetRecord(context.Background(), manifest.URI)
+	if err != nil {
+		t.Fatalf("GetRecord() error = %v", err)
+	}
+	if gotRecord.HostKind != "knot" || gotRecord.Host != "https://knot1.tangled.sh" {
+		t.Fatalf("GetRecord() = %+v", gotRecord)
+	}
+
+	listed, err := service.ListRecords(context.Background(), "did:plc:repo", tangled.IssueCollection, 10, "")
+	if err != nil {
+		t.Fatalf("ListRecords() error = %v", err)
+	}
+	if len(listed.Items) != 1 || listed.Items[0].URI != ticketURI {
+		t.Fatalf("ListRecords() = %+v", listed)
+	}
+
+	history, err := service.RecordHistory(context.Background(), ticketURI, backend.RecordHistoryOptions{IncludeValues: true})
+	if err != nil {
+		t.Fatalf("RecordHistory() error = %v", err)
+	}
+	if len(history.Versions) != 1 || string(history.Versions[0].Value) != `{"state":"open"}` {
+		t.Fatalf("RecordHistory() = %+v", history)
+	}
+	for _, wantMethod := range []string{"com.atproto.repo.getRecord", "com.atproto.repo.listRecords", "org.tangled.repo.listRecordVersions", "com.atproto.sync.getBlocks"} {
+		if !slices.Contains(pds.serviceAuthLexiconMethods, wantMethod) {
+			t.Fatalf("missing service auth method %q in %v", wantMethod, pds.serviceAuthLexiconMethods)
+		}
+	}
+
+	// Anonymous read auth must not fall back to authenticated knot reads.
+	if err := service.SetReadAuth("none"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ResolveRepoDirectViaKnot(context.Background(), backend.Target{RepoDID: "did:plc:repo"}); err == nil {
+		t.Fatal("ResolveRepoDirectViaKnot(anonymous) succeeded, want error")
+	}
+	if _, err := service.GetRecord(context.Background(), manifest.URI); err == nil {
+		t.Fatal("GetRecord(anonymous) succeeded, want error")
+	}
+	if _, err := service.ListRecords(context.Background(), "did:plc:repo", tangled.IssueCollection, 10, ""); err == nil {
+		t.Fatal("ListRecords(anonymous) succeeded, want error")
+	}
+
+	// Non-ErrNotAuthenticated authorization failures must be surfaced instead of masked as RepoNotFound.
+	if err := service.SetReadAuth("viewer"); err != nil {
+		t.Fatal(err)
+	}
+	pds.serviceAuthErr = atproto.ErrOAuthScopeMismatch
+	if _, err := service.ResolveRepoDirectViaKnot(context.Background(), backend.Target{RepoDID: "did:plc:repo"}); !errors.Is(err, atproto.ErrOAuthScopeMismatch) {
+		t.Fatalf("ResolveRepoDirectViaKnot(scope mismatch) err = %v, want ErrOAuthScopeMismatch", err)
+	}
+	if _, err := service.GetRecord(context.Background(), manifest.URI); !errors.Is(err, atproto.ErrOAuthScopeMismatch) {
+		t.Fatalf("GetRecord(scope mismatch) err = %v, want ErrOAuthScopeMismatch", err)
+	}
+	if _, err := service.ListRecords(context.Background(), "did:plc:repo", tangled.IssueCollection, 10, ""); !errors.Is(err, atproto.ErrOAuthScopeMismatch) {
+		t.Fatalf("ListRecords(scope mismatch) err = %v, want ErrOAuthScopeMismatch", err)
+	}
+	if _, err := service.RecordHistory(context.Background(), ticketURI); !errors.Is(err, atproto.ErrOAuthScopeMismatch) {
+		t.Fatalf("RecordHistory(scope mismatch) err = %v, want ErrOAuthScopeMismatch", err)
+	}
+
+	// Unauthenticated callers preserve the original not-found error.
+	pds.serviceAuthErr = nil
+	service.Sessions = collaboratorSessions{err: backend.ErrNotAuthenticated}
+	if _, err := service.GetRecord(context.Background(), manifest.URI); !errors.Is(err, repoNotFound) {
+		t.Fatalf("GetRecord(unauthenticated) err = %v, want RepoNotFound", err)
+	}
+
+	// Ordinary account PDS DIDs without #tangled_knot must never mint service-auth tokens during RecordHistory.
+	service.Sessions = testSessions{pds: pds}
+	pds.serviceAuthCalls = 0
+	service.Resolver = stubIdentityResolver{
+		byDID: map[string]*identity.Identity{
+			"did:plc:user": {
+				DID: syntax.DID("did:plc:user"),
+				Services: map[string]identity.ServiceEndpoint{
+					"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: "https://pds.example"},
+				},
+			},
+		},
+	}
+	if _, err := service.RecordHistory(context.Background(), "at://did:plc:user/app.bsky.feed.post/1"); err == nil {
+		t.Fatal("RecordHistory(account PDS) succeeded, want error")
+	}
+	if pds.serviceAuthCalls != 0 {
+		t.Fatalf("RecordHistory(account PDS) minted %d service-auth tokens, want 0", pds.serviceAuthCalls)
+	}
+}

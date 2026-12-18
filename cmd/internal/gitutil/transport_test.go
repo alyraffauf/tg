@@ -105,6 +105,32 @@ func TestDirectPrivateCloneBypassesHostedProxyOnDefaultKnot(t *testing.T) {
 	if publicURL != "https://tangled.org/did:plc:repository" {
 		t.Fatalf("publicURL = %q, want hosted proxy URL", publicURL)
 	}
+	directSSHURL, err := cloneRemoteURL(CloneRepoParams{
+		Protocol: "ssh",
+		KnotHost: "knot1.tangled.sh",
+		SSHPort:  22,
+		RepoDID:  "did:plc:repository",
+		Direct:   true,
+	})
+	if err != nil {
+		t.Fatalf("cloneRemoteURL(direct ssh) error = %v", err)
+	}
+	if directSSHURL != "git@tangled.org:did:plc:repository" {
+		t.Fatalf("directSSHURL = %q, want tangled.org SSH URL (knot1.tangled.sh does not serve SSH)", directSSHURL)
+	}
+	customSSHURL, err := cloneRemoteURL(CloneRepoParams{
+		Protocol: "ssh",
+		KnotHost: "knot.priv.example",
+		SSHPort:  22,
+		RepoDID:  "did:plc:repository",
+		Direct:   true,
+	})
+	if err != nil {
+		t.Fatalf("cloneRemoteURL(custom ssh) error = %v", err)
+	}
+	if customSSHURL != "git@knot.priv.example:did:plc:repository" {
+		t.Fatalf("customSSHURL = %q, want custom knot SSH URL", customSSHURL)
+	}
 }
 
 func TestPushNewRepoRejectsUnsafeRemoteNames(t *testing.T) {

@@ -73,6 +73,37 @@ func TestParseKnotServiceEndpoint(t *testing.T) {
 	}
 }
 
+func TestParseTangledKnotServiceEndpoint(t *testing.T) {
+	tests := []struct {
+		raw           string
+		wantAuthority string
+		wantHostname  string
+	}{
+		{raw: "https://KNOT1.TANGLED.SH/repo/u654vmjp6vyhxcyy2jkiszs2qi", wantAuthority: "knot1.tangled.sh", wantHostname: "knot1.tangled.sh"},
+		{raw: "https://knot.example:8443/repo/abc", wantAuthority: "knot.example:8443", wantHostname: "knot.example"},
+		{raw: "https://knot.example", wantAuthority: "knot.example", wantHostname: "knot.example"},
+		{raw: "http://knot.example/repo/abc"},
+		{raw: "https://user@knot.example/repo/abc"},
+		{raw: "https://knot.example/repo/abc?query=yes"},
+		{raw: "https://knot.example/repo/abc#fragment"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			got, err := ParseTangledKnotServiceEndpoint(tt.raw)
+			if tt.wantAuthority == "" {
+				if err == nil {
+					t.Fatalf("ParseTangledKnotServiceEndpoint() = %+v, want error", got)
+				}
+				return
+			}
+			want := knotServiceEndpoint{Authority: tt.wantAuthority, Hostname: tt.wantHostname}
+			if err != nil || got != want {
+				t.Fatalf("ParseTangledKnotServiceEndpoint() = %+v, %v, want %+v", got, err, want)
+			}
+		})
+	}
+}
+
 func TestTargetString(t *testing.T) {
 	target := Target{Handle: "aly.codes", Repo: "tg"}
 	if got := target.String(); got != "aly.codes/tg" {

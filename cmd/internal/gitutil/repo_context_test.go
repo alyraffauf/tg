@@ -106,7 +106,7 @@ func TestKnotRemoteURL(t *testing.T) {
 			if repoPath == "" {
 				repoPath = "aly.codes/tg"
 			}
-			if got := knotRemoteURL(tt.knotHost, tt.sshPort, repoPath, false); got != tt.want {
+			if got := knotRemoteURL(tt.knotHost, tt.sshPort, repoPath); got != tt.want {
 				t.Fatalf("knotRemoteURL() = %q, want %q", got, tt.want)
 			}
 		})

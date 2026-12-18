@@ -166,15 +166,40 @@ func ParseKnotServiceEndpoint(raw string) (knotServiceEndpoint, error) {
 	return knotServiceEndpoint{Hostname: hostname, Authority: authority}, nil
 }
 
+// ParseTangledKnotServiceEndpoint parses a #tangled_knot service endpoint URL,
+// which may be a bare Knot origin (https://knot.example) or a repository-scoped
+// path (https://knot.example/repo/<tag>) minted by knot2.
+func ParseTangledKnotServiceEndpoint(raw string) (knotServiceEndpoint, error) {
+	serviceURL, err := url.Parse(raw)
+	if err != nil {
+		return knotServiceEndpoint{}, fmt.Errorf("parse service endpoint %q: %w", raw, err)
+	}
+	if !isValidTangledKnotServiceURL(serviceURL) {
+		return knotServiceEndpoint{}, fmt.Errorf("repository DID service endpoint must be an HTTPS Knot URL, got %q", raw)
+	}
+	hostname, err := ParseKnotHostname(serviceURL.Hostname())
+	if err != nil {
+		return knotServiceEndpoint{}, err
+	}
+	authority, err := formatKnotAuthority(hostname, serviceURL.Port())
+	if err != nil {
+		return knotServiceEndpoint{}, err
+	}
+	return knotServiceEndpoint{Hostname: hostname, Authority: authority}, nil
+}
+
 func isValidKnotServiceURL(serviceURL *url.URL) bool {
 	path := serviceURL.EscapedPath()
+	return isValidTangledKnotServiceURL(serviceURL) && (path == "" || path == "/")
+}
+
+func isValidTangledKnotServiceURL(serviceURL *url.URL) bool {
 	return serviceURL.Scheme == "https" &&
 		serviceURL.Hostname() != "" &&
 		serviceURL.User == nil &&
 		serviceURL.RawQuery == "" &&
 		!serviceURL.ForceQuery &&
-		serviceURL.Fragment == "" &&
-		(path == "" || path == "/")
+		serviceURL.Fragment == ""
 }
 
 func formatKnotAuthority(hostname, port string) (string, error) {
@@ -299,15 +324,11 @@ func resolveRepositoryEndpoints(ident *identity.Identity, did string) (knotServi
 	} else if gitService.Type != "TangledKnot" || gitEndpoint == "" {
 		return knotServiceEndpoint{}, "", errors.New("repository DID has no TangledKnot endpoint")
 	}
-	gitURL, err := url.Parse(gitEndpoint)
-	if err != nil || gitURL.Scheme != "https" || gitURL.User != nil || gitURL.RawQuery != "" || gitURL.ForceQuery || gitURL.Fragment != "" {
+	gitKnot, err := ParseTangledKnotServiceEndpoint(gitEndpoint)
+	if err != nil || gitKnot.Authority != endpoint.Authority {
 		return knotServiceEndpoint{}, "", fmt.Errorf("invalid or mismatched repository Git endpoint %q", gitEndpoint)
 	}
-	gitAuthority, err := KnotAuthorityFromHost(gitURL.Host)
-	if err != nil || gitAuthority != endpoint.Authority {
-		return knotServiceEndpoint{}, "", fmt.Errorf("invalid or mismatched repository Git endpoint %q", gitEndpoint)
-	}
-	return endpoint, gitURL.String(), nil
+	return endpoint, gitEndpoint, nil
 }
 
 func (s *Client) VerifyRepositoryClaim(ctx context.Context, repo *tangled.Repo) error {
@@ -458,7 +479,7 @@ func (s *Client) ResolveRepoDirectViaKnot(ctx context.Context, t Target) (*tangl
 	if err != nil {
 		return nil, err
 	}
-	output, err := s.readDirectKnotRecord(ctx, endpoint.Authority, t.RepoDID, tangled.RepoCollection, "self")
+	output, err := s.readKnotRecord(ctx, endpoint.Authority, t.RepoDID, tangled.RepoCollection, "self", false)
 	if err != nil {
 		return nil, fmt.Errorf("read manifest from knot %q: %w", endpoint.Authority, err)
 	}
@@ -503,17 +524,43 @@ func (s *Client) ResolveRepoDirectViaKnot(ctx context.Context, t Target) (*tangl
 	}, nil
 }
 
-func (s *Client) readDirectKnotRecord(ctx context.Context, host, repoDID, collection, rkey string) (*atproto.GetRecordOutput, error) {
-	output, err := s.Knot.NewPublic(host).GetRecord(ctx, repoDID, collection, rkey)
+func isKnotPrivateReadFallbackError(err error) bool {
+	if tangled.IsNotFound(err) {
+		return true
+	}
+	var apiErr *atclient.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return apiErr.StatusCode == http.StatusBadRequest && (apiErr.Name == "RepoNotFound" || apiErr.Name == "RecordNotFound")
+}
+
+func (s *Client) canFallbackPrivateKnotRead(publicOnly bool, err error) bool {
+	return !publicOnly && s.ReadAuthModeValue() != tangled.ReadAuthNone && isKnotPrivateReadFallbackError(err)
+}
+
+func (s *Client) fallbackPrivateKnotReader(ctx context.Context, host, repoDID, method string, publicOnly bool, origErr error) (KnotClient, error) {
+	if !s.canFallbackPrivateKnotRead(publicOnly, origErr) {
+		return nil, origErr
+	}
+	authed, authErr := s.KnotReaderForHost(ctx, host, repoDID, true, method)
+	if authErr != nil {
+		if errors.Is(authErr, ErrNotAuthenticated) {
+			return nil, origErr
+		}
+		return nil, authErr
+	}
+	return authed, nil
+}
+
+func (s *Client) readKnotRecord(ctx context.Context, host, repoDID, collection, rkey string, publicOnly bool) (*atproto.GetRecordOutput, error) {
+	output, err := s.knotProbeClient(host, publicOnly).GetRecord(ctx, repoDID, collection, rkey)
 	if err == nil {
 		return output, nil
 	}
-	if !tangled.IsNotFound(err) {
-		return nil, err
-	}
-	authed, authErr := s.KnotReaderForHost(ctx, host, repoDID, true, "com.atproto.repo.getRecord")
-	if authErr != nil {
-		return nil, err
+	authed, fallbackErr := s.fallbackPrivateKnotReader(ctx, host, repoDID, "com.atproto.repo.getRecord", publicOnly, err)
+	if fallbackErr != nil {
+		return nil, fallbackErr
 	}
 	return authed.GetRecord(ctx, repoDID, collection, rkey)
 }
