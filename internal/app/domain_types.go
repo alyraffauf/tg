@@ -150,6 +150,7 @@ type PipelineStatusResult struct {
 	Commit      string    `json:"commit"`
 	Pipeline    *Pipeline `json:"pipeline"`
 	HasFailures bool      `json:"hasFailures"`
+	Succeeded   bool      `json:"-"`
 }
 
 // PipelineCommitStatus is the latest pipeline state for a single commit.
@@ -163,6 +164,7 @@ type PipelineCommitStatus struct {
 type PipelineStatusesResult struct {
 	Items       []PipelineCommitStatus `json:"items"`
 	HasFailures bool                   `json:"hasFailures"`
+	Succeeded   bool                   `json:"-"`
 }
 
 // SpindleInfoResult describes a spindle service and its health probe.

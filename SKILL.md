@@ -102,7 +102,7 @@ tg submits a published commit range. For forks, set `--repo` to the target and `
 
 To submit revised commits, push first and run `tg pr update <key>`. By default it submits the published tip of the PR's recorded source branch against the merge base with the target branch (including for forks). Override revisions with `--head <rev>` and `--base <rev>` (full commit hashes or local Git revisions), change the branch with `--source-branch <branch>`, and add a client-side pre-submit snapshot check with `--after <version>` (0-based latest observed patch version).
 
-Issue edits, PR edits, and PR updates accept `--repo` or detect the repository from the checkout. For edits, use `--title` or `--body`.
+Issue edits, PR edits, PR updates, and PR deletes accept `--repo` (`handle/repo`, or a repository DID when using `--via knot`) or detect the repository from the checkout. For edits, use `--title` or `--body`. Permanent PR deletion requires `--yes` (and `--force` for merged PRs) and owner or collaborator permissions: `tg pr delete <key> --yes --json` (pass `--expected-cid <cid>` to guard against concurrent edits).
 
 Merge an open PR with a merge commit (default, previously rebase), `--squash`, or `--rebase`. Pass `--rebase` to preserve linear rebase merges. Merge and squash commits accept `-m`/`--message` (pass `-` to read from stdin) and `--author "Name <email>"`:
 
@@ -120,13 +120,16 @@ tg pipeline list --revision HEAD --trigger push --limit 10 --json
 tg pipeline list --commit <40-char-sha> --json
 tg pipeline status --branch main --json
 tg pipeline status --commit <sha1> --commit <sha2> --json
+tg pipeline status --exit-status
+tg pipeline status --commit <sha1> --commit <sha2> --exit-status
 tg pipeline spindle --json
 tg pipeline view <id> --json
 tg pipeline logs <id> --json
+tg pipeline logs <id> --exit-status
 tg pipeline trigger <revision> --ref main -w deploy.yml -i ENVIRONMENT=staging --json
 ```
 
-Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Without `--branch`, `tg pipeline status` checks the checked-out branch in a local checkout and falls back to the repository's default branch (or uses the default branch when a repository is passed explicitly). Failed or timed-out workflows produce output and an unsuccessful exit.
+Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Without `--branch`, `tg pipeline status` checks the checked-out branch in a local checkout and falls back to the repository's default branch (or uses the default branch when a repository is passed explicitly). Both `tg pipeline status` and `tg pipeline logs` exit 0 by default; pass `--exit-status` (in branch or `--commit` mode) to exit with status 1 when a pipeline or any selected workflow did not succeed.
 
 ## Inspect actors, knots, identities, records, and live streams
 

@@ -40,7 +40,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			if cmd.Flags().Changed("limit") && limit <= 0 {
 				return errors.New("pipeline limit must be positive")
 			}
-			target, err := resolveTargetCWD(cmd.Context(), args, service)
+			target, err := resolveTarget(cmd.Context(), args, service)
 			if err != nil {
 				return err
 			}

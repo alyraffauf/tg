@@ -18,7 +18,7 @@ import (
 type pipelineLogsService interface {
 	TargetFromCWD(context.Context) (app.Target, error)
 	PipelineStatus(context.Context, app.Target, ...app.PipelineStatusOptions) (*app.PipelineStatusResult, error)
-	PipelineLogs(context.Context, app.Target, string, []string, func(app.PipelineLogEvent) error) error
+	PipelineLogs(context.Context, app.Target, string, []string, func(app.PipelineLogEvent) error, ...app.PipelineLogsOptions) (app.PipelineLogsResult, error)
 }
 
 var workflowColors = []color.Color{
@@ -29,6 +29,7 @@ var workflowColors = []color.Color{
 func newPipelineLogsCommand(service pipelineLogsService) *cobra.Command {
 	var repository string
 	var workflows []string
+	var exitStatus bool
 
 	command := &cobra.Command{
 		Use:   "logs [id]",
@@ -36,49 +37,71 @@ func newPipelineLogsCommand(service pipelineLogsService) *cobra.Command {
 		Long: `Stream logs from a pipeline.
 
 Without an ID, tg uses the latest pipeline. Without --repo, tg uses the origin
-remote in the current directory. Use --workflow to select workflows.`,
+remote in the current directory. Use --workflow to select workflows. With
+--exit-status, tg checks the final workflow states after streaming completes
+and exits with status 1 if any selected workflow did not succeed.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			target, err := resolveTargetFlag(cmd.Context(), repository, service)
-			if err != nil {
-				return err
-			}
-			var pipelineID string
-			if len(args) > 0 {
-				pipelineID = args[0]
-			} else {
-				status, statusErr := service.PipelineStatus(cmd.Context(), target)
-				if statusErr != nil {
-					return statusErr
-				}
-				pipelineID = status.Pipeline.ID
-			}
-			jsonOutput, _ := cmd.Flags().GetBool("json")
-			markdownOutput, _ := cmd.Flags().GetBool("markdown")
-			if jsonOutput && markdownOutput {
-				return errConflictingOutputFormats
-			}
-			out := cmd.OutOrStdout()
-			errOut := cmd.ErrOrStderr()
-			var stdoutColor, stderrColor bool
-			if !jsonOutput && !markdownOutput {
-				stdoutColor = detectJSONTerminalCaps(out).colorEnabled
-				stderrColor = detectJSONTerminalCaps(errOut).colorEnabled
-			}
-			return service.PipelineLogs(cmd.Context(), target, pipelineID, workflows, func(event app.PipelineLogEvent) error {
-				if jsonOutput {
-					return json.NewEncoder(out).Encode(event)
-				}
-				if markdownOutput {
-					return renderPipelineLogEventMarkdown(out, errOut, event)
-				}
-				return renderPipelineLogEventStreams(out, errOut, event, stdoutColor, stderrColor)
-			})
+			return runPipelineLogs(cmd, args, service, repository, workflows, exitStatus)
 		},
 	}
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	command.Flags().StringSliceVarP(&workflows, "workflow", "w", nil, "Workflow to stream (repeatable)")
+	command.Flags().BoolVar(&exitStatus, "exit-status", false, "Exit with status 1 if any selected workflow did not succeed")
 	return command
+}
+
+func runPipelineLogs(cmd *cobra.Command, args []string, service pipelineLogsService, repository string, workflows []string, exitStatus bool) error {
+	target, err := resolveTargetFlag(cmd.Context(), repository, service)
+	if err != nil {
+		return err
+	}
+	pipelineID, err := resolvePipelineLogsID(cmd.Context(), args, target, service)
+	if err != nil {
+		return err
+	}
+	jsonOutput, _ := cmd.Flags().GetBool("json")
+	markdownOutput, _ := cmd.Flags().GetBool("markdown")
+	if jsonOutput && markdownOutput {
+		return errConflictingOutputFormats
+	}
+	handler := newPipelineLogEventHandler(cmd.OutOrStdout(), cmd.ErrOrStderr(), jsonOutput, markdownOutput)
+	result, err := service.PipelineLogs(cmd.Context(), target, pipelineID, workflows, handler, app.PipelineLogsOptions{CheckStatus: exitStatus})
+	if err != nil {
+		return err
+	}
+	if exitStatus && !result.Succeeded {
+		return errPipelineFailed
+	}
+	return nil
+}
+
+func resolvePipelineLogsID(ctx context.Context, args []string, target app.Target, service pipelineLogsService) (string, error) {
+	if len(args) > 0 {
+		return args[0], nil
+	}
+	status, err := service.PipelineStatus(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	return status.Pipeline.ID, nil
+}
+
+func newPipelineLogEventHandler(out, errOut io.Writer, jsonOutput, markdownOutput bool) func(app.PipelineLogEvent) error {
+	var stdoutColor, stderrColor bool
+	if !jsonOutput && !markdownOutput {
+		stdoutColor = detectJSONTerminalCaps(out).colorEnabled
+		stderrColor = detectJSONTerminalCaps(errOut).colorEnabled
+	}
+	return func(event app.PipelineLogEvent) error {
+		if jsonOutput {
+			return json.NewEncoder(out).Encode(event)
+		}
+		if markdownOutput {
+			return renderPipelineLogEventMarkdown(out, errOut, event)
+		}
+		return renderPipelineLogEventStreams(out, errOut, event, stdoutColor, stderrColor)
+	}
 }
 
 func renderPipelineLogEventStreams(stdout, stderr io.Writer, event app.PipelineLogEvent, stdoutColor, stderrColor bool) error {

@@ -141,6 +141,62 @@ func TestAwaitRecordStopsWhenBudgetExpiresAfterSleep(t *testing.T) {
 	}
 }
 
+func TestAwaitRecordWithoutCIDRequiresDeletedStatus(t *testing.T) {
+	t.Run("retries indexed until deleted", func(t *testing.T) {
+		var attempts atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if attempts.Add(1) < 3 {
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": "indexed"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "deleted"})
+		}))
+		defer server.Close()
+
+		now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+		client := &Tangled{
+			Client:   &atclient.APIClient{Client: server.Client(), Host: server.URL},
+			AwaitNow: func() time.Time { return now },
+			AwaitSleep: func(_ context.Context, d time.Duration) error {
+				now = now.Add(d)
+				return nil
+			},
+		}
+		if err := client.AwaitRecord(context.Background(), "at://did:plc:repo/org.tangled.track.ticket/1", ""); err != nil {
+			t.Fatalf("AwaitRecord() error = %v", err)
+		}
+		if attempts.Load() != 3 {
+			t.Fatalf("attempts = %d, want 3", attempts.Load())
+		}
+	})
+
+	t.Run("fails when budget expires while still indexed", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "indexed"})
+		}))
+		defer server.Close()
+
+		now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
+		client := &Tangled{
+			Client:            &atclient.APIClient{Client: server.Client(), Host: server.URL},
+			AwaitBudget:       500 * time.Millisecond,
+			AwaitInitialDelay: 250 * time.Millisecond,
+			AwaitMaxDelay:     1 * time.Second,
+			AwaitNow:          func() time.Time { return now },
+			AwaitSleep: func(_ context.Context, d time.Duration) error {
+				now = now.Add(d)
+				return nil
+			},
+		}
+		err := client.AwaitRecord(context.Background(), "at://did:plc:repo/org.tangled.track.ticket/1", "")
+		if err == nil || !strings.Contains(err.Error(), "still indexed") {
+			t.Fatalf("AwaitRecord() error = %v, want still indexed error", err)
+		}
+	})
+}
+
 func TestViewerAuthModes(t *testing.T) {
 	var lastAuth, lastViewer string
 	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

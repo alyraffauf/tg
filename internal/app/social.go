@@ -349,6 +349,7 @@ type ticketDeleteInput struct {
 	Target      Target
 	Rkey        string
 	Pull        bool
+	Force       bool
 }
 
 const deleteAwaitTimeout = 5 * time.Second
@@ -366,9 +367,14 @@ func (s *Service) deleteTicket(ctx context.Context, input ticketDeleteInput) (*T
 			return nil, err
 		}
 	}
-	_, swapCID, err := s.loadTicketRecordForMutation(ctx, repo, input.Rkey, input.ExpectedCID, input.Pull)
+	record, swapCID, err := s.loadTicketRecordForMutation(ctx, repo, input.Rkey, input.ExpectedCID, input.Pull)
 	if err != nil {
 		return nil, err
+	}
+	if input.Pull && !input.Force {
+		if state, _ := record["state"].(string); state == pullStateCompleted {
+			return nil, errPullDeleteMerged
+		}
 	}
 	pds, _, err := s.authenticatedPDS(ctx)
 	if err != nil {
@@ -387,22 +393,29 @@ func (s *Service) deleteTicket(ctx context.Context, input ticketDeleteInput) (*T
 		"swapRecord": swapCID,
 	}
 	if err = s.knot.New(repo.Value.Knot, token).Procedure(ctx, method, deleteInput, nil); err != nil {
-		if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && apiErr.StatusCode == http.StatusForbidden {
-			kind := "an issue"
-			if input.Pull {
-				kind = "a pull request"
-			}
-			return nil, fmt.Errorf("only a repository owner or collaborator can delete %s: %w", kind, err)
-		}
-		return nil, err
+		return nil, explainTicketDeleteError(err, input.Pull)
 	}
 	uri := "at://" + repoDID + "/" + tangled.IssueCollection + "/" + input.Rkey
-	warnings := s.awaitDelete(ctx, uri)
+	warnings := s.awaitDelete(ctx, repo, uri)
 	return &TicketDeleteResult{Rkey: input.Rkey, URI: uri, Warnings: warnings}, nil
 }
 
-func (s *Service) awaitDelete(ctx context.Context, uri string) []string {
-	if s.appview == nil {
+func explainTicketDeleteError(err error, pull bool) error {
+	if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && apiErr.StatusCode == http.StatusForbidden {
+		kind := "an issue"
+		if pull {
+			kind = "a pull request"
+		}
+		return fmt.Errorf("only a repository owner or collaborator can delete %s: %w", kind, err)
+	}
+	if pull && !isDefiniteRejection(err) {
+		return fmt.Errorf("pull request deletion was not confirmed: %w; inspect the pull request before retrying", err)
+	}
+	return err
+}
+
+func (s *Service) awaitDelete(ctx context.Context, repo *tangled.Repo, uri string) []string {
+	if s.appview == nil || s.readVia == "knot" || (repo != nil && repo.IsPrivate()) {
 		return nil
 	}
 	// The deletion has succeeded. Bound follow-up indexing wait tightly so
