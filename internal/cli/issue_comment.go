@@ -20,10 +20,10 @@ func newIssueCommentCommand(service issueCommentService) *cobra.Command {
 	var attachments []string
 
 	command := &cobra.Command{
-		Use:   "comment <record-key>",
+		Use:   "comment <record-key|url|at-uri>",
 		Short: "Add a comment to an issue",
-		Long: `Add a comment to an issue. Without --body, --body-file, or --attach, tg opens
-$EDITOR.
+		Long: `Add a comment to an issue identified by record key, Tangled web URL, or at:// URI.
+Without --body, --body-file, or --attach, tg opens $EDITOR.
 
 Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
 5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
@@ -42,7 +42,7 @@ automatically.`,
 			if !openEditor && body == "" && len(attachments) == 0 {
 				return errors.New("provide --body, --body-file, or --attach")
 			}
-			target, err := resolveTargetFlag(ctx, repository, service)
+			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindIssue, service)
 			if err != nil {
 				return err
 			}
@@ -57,7 +57,7 @@ automatically.`,
 				}
 				body = draft.Body
 			}
-			result, err := service.CommentIssue(ctx, target, args[0], body, app.CommentOptions{
+			result, err := service.CommentIssue(ctx, target, rkey, body, app.CommentOptions{
 				ReplyTo:     replyTo,
 				ImageDir:    bodyImageDir(bodyFile),
 				Attachments: attachments,

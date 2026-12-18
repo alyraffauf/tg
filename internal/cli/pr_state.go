@@ -30,11 +30,12 @@ func newPRUpdateCommand(service pullUpdateService) *cobra.Command {
 	var opts prUpdateOptions
 
 	command := &cobra.Command{
-		Use:   "update <record-key>",
+		Use:   "update <record-key|url|at-uri>",
 		Short: "Submit a new round for a pull request",
 		Long: `Submit a new immutable patch round for an open pull request.
 
-Push the commits first; tg does not push automatically.
+Accepts a record key, Tangled web URL, or at:// URI. Push the commits first; tg
+does not push automatically.
 
 By default, --head uses the published tip of the source branch and --base
 computes the merge base with the pull request's target branch. Override either
@@ -76,7 +77,7 @@ func runPRUpdate(cmd *cobra.Command, service pullUpdateService, opts prUpdateOpt
 	if err != nil {
 		return err
 	}
-	target, err := resolveTargetFlag(cmd.Context(), opts.repository, service)
+	target, resolvedRkey, err := resolveTicketFlag(cmd.Context(), opts.repository, rkey, app.TicketKindPull, service)
 	if err != nil {
 		return err
 	}
@@ -94,7 +95,7 @@ func runPRUpdate(cmd *cobra.Command, service pullUpdateService, opts prUpdateOpt
 		Base:         opts.base,
 		After:        afterVersion,
 		RepoDir:      repoDir,
-		Rkey:         rkey,
+		Rkey:         resolvedRkey,
 	})
 	if err != nil {
 		return err
@@ -152,10 +153,11 @@ func newPREditCommand(service pullEditService) *cobra.Command {
 	var labels app.LabelEditInput
 
 	command := &cobra.Command{
-		Use:   "edit <record-key>",
+		Use:   "edit <record-key|url|at-uri>",
 		Short: "Edit a pull request",
-		Long: `Edit a pull request's title, body, attachments, or labels. Label names must
-match exactly one repository definition.
+		Long: `Edit a pull request's title, body, attachments, or labels. Accepts a record key,
+Tangled web URL, or at:// URI. Label names must match exactly one repository
+definition.
 
 Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
 5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
@@ -176,13 +178,13 @@ Label edits also drop references to deleted definitions and report a warning.`,
 			if title == nil && body == nil && len(attachments) == 0 && len(labels.AddLabels) == 0 && len(labels.RemoveLabels) == 0 {
 				return errors.New("provide --title, --body, --attach, --add-label or --remove-label")
 			}
-			target, err := resolveTargetFlag(cmd.Context(), repository, service)
+			target, rkey, err := resolveTicketFlag(cmd.Context(), repository, args[0], app.TicketKindPull, service)
 			if err != nil {
 				return err
 			}
 			result, err := service.EditPull(cmd.Context(), app.EditTicketInput{
 				Target:      target,
-				Rkey:        args[0],
+				Rkey:        rkey,
 				Title:       title,
 				Body:        body,
 				Attachments: attachments,
@@ -209,16 +211,17 @@ func newPRStateCommand(service *app.Service, use, status string) *cobra.Command 
 	var repository, expectedCID string
 
 	command := &cobra.Command{
-		Use:   use + " <record-key>",
+		Use:   use + " <record-key|url|at-uri>",
 		Short: use + " a pull request",
+		Long:  use + " a pull request identified by record key, Tangled web URL, or at:// URI.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			target, err := resolveTargetFlag(ctx, repository, service)
+			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindPull, service)
 			if err != nil {
 				return err
 			}
-			result, err := service.SetPullState(ctx, target, args[0], status, expectedCID)
+			result, err := service.SetPullState(ctx, target, rkey, status, expectedCID)
 			if err != nil {
 				return fmt.Errorf("%s pull request: %w", use, err)
 			}

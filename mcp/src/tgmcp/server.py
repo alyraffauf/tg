@@ -98,6 +98,16 @@ type RecordKey = Annotated[
         pattern=r"^[^\s/]+$",
     ),
 ]
+type TicketRef = Annotated[
+    str,
+    Field(
+        description=(
+            "Issue or pull request reference: record key (with optional leading '#'), "
+            "Tangled web URL, or org.tangled.track.ticket at:// URI"
+        ),
+        pattern=r"^\s*\S+\s*$",
+    ),
+]
 type Account = Annotated[str, Field(description="Account handle or DID", min_length=1)]
 type ResultLimit = Annotated[int, Field(gt=0, le=2**63 - 1)]
 type PatchVersion = Annotated[
@@ -241,14 +251,38 @@ async def list_issues(
     return await runner.run_json(arguments, ItemListResult)
 
 
+def is_scoped_ticket_ref(ref: str) -> bool:
+    return ref.strip().lower().startswith(("at://", "https://", "http://"))
+
+
+def ticket_repo_flags(repo: str | None, rkey: str) -> list[str]:
+    if repo is not None:
+        return ["--repo", repo]
+    if not is_scoped_ticket_ref(rkey):
+        raise ToolError(
+            "Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"
+        )
+    return []
+
+
+def require_ticket_repo(repo: str | None, rkey: str) -> None:
+    if repo is None and not is_scoped_ticket_ref(rkey):
+        raise ToolError(
+            "Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"
+        )
+
+
 @mcp.tool(annotations=READ_ONLY)
 async def view_issue(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     comments: bool = False,
 ) -> ViewResult:
-    """Read an issue's body, state, and optionally its comments using an rkey from list_issues."""
-    arguments = ["issue", "view", "--repo", repo]
+    """Read an issue's body, state, and optionally its comments.
+
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
+    """
+    arguments = ["issue", "view", *ticket_repo_flags(repo, rkey)]
     if comments:
         arguments.append("--comments")
     return await runner.run_json([*arguments, "--", rkey], ViewResult)
@@ -285,8 +319,8 @@ async def create_issue(
 
 @mcp.tool(annotations={**WRITE, "idempotentHint": True})
 async def edit_issue(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     title: RecordTitle | None = None,
     body: str | None = None,
     attachments: list[AbsolutePath] | None = None,
@@ -296,6 +330,7 @@ async def edit_issue(
 ) -> UpdatedRecordResult:
     """Edit an issue in the specified repository.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     Provide a title, body, attachments, or label change. Omitted or null fields
     stay unchanged. Set body to an empty string to clear it (unless attachments
     are provided). Pass attachments with absolute paths to local images (up to
@@ -308,7 +343,7 @@ async def edit_issue(
     attach_flags = repeated_flags("attach", attachments)
     if title is None and body is None and not attach_flags and not label_flags:
         raise ToolError("Provide title, body, attachments, or labels to edit an issue")
-    arguments = ["issue", "edit", "--repo", repo]
+    arguments = ["issue", "edit", *ticket_repo_flags(repo, rkey)]
     if expected_cid is not None:
         arguments.append(f"--expected-cid={expected_cid}")
     if title is not None:
@@ -322,14 +357,15 @@ async def edit_issue(
 
 @mcp.tool(annotations=WRITE)
 async def comment_on_issue(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     body: str = "",
     reply_to: Annotated[str, Field(min_length=1)] | None = None,
     attachments: list[AbsolutePath] | None = None,
 ) -> CreatedRecordResult:
     """Comment on an issue. The body supports Markdown.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     Pass reply_to with a parent comment's rkey or AT-URI to create a threaded
     reply. Pass attachments with absolute paths to local images (up to 1,000,000
     bytes) or MP4 videos (up to 5,000,000 bytes); body may be omitted when
@@ -339,7 +375,7 @@ async def comment_on_issue(
     attach_flags = repeated_flags("attach", attachments)
     if not body.strip() and not attach_flags:
         raise ToolError("Provide a non-empty body or at least one attachment")
-    arguments = ["issue", "comment", "--repo", repo]
+    arguments = ["issue", "comment", *ticket_repo_flags(repo, rkey)]
     if body.strip():
         arguments.append(f"--body={body}")
     arguments.extend(attach_flags)
@@ -350,15 +386,16 @@ async def comment_on_issue(
 
 @mcp.tool(annotations=WRITE)
 async def close_issue(
-    repo: RepoTarget, rkey: RecordKey, expected_cid: str | None = None
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
+    expected_cid: str | None = None,
 ) -> StateResult:
-    """Close an issue."""
+    """Close an issue identified by record key (with repo), Tangled URL, or at:// URI."""
     return await runner.run_json(
         [
             "issue",
             "close",
-            "--repo",
-            repo,
+            *ticket_repo_flags(repo, rkey),
             *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
             "--",
             rkey,
@@ -369,15 +406,16 @@ async def close_issue(
 
 @mcp.tool(annotations=WRITE)
 async def complete_issue(
-    repo: RepoTarget, rkey: RecordKey, expected_cid: str | None = None
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
+    expected_cid: str | None = None,
 ) -> StateResult:
-    """Mark an issue completed."""
+    """Mark an issue completed (record key with repo, Tangled URL, or at:// URI)."""
     return await runner.run_json(
         [
             "issue",
             "complete",
-            "--repo",
-            repo,
+            *ticket_repo_flags(repo, rkey),
             *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
             "--",
             rkey,
@@ -388,15 +426,16 @@ async def complete_issue(
 
 @mcp.tool(annotations=WRITE)
 async def reopen_issue(
-    repo: RepoTarget, rkey: RecordKey, expected_cid: str | None = None
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
+    expected_cid: str | None = None,
 ) -> StateResult:
-    """Reopen a closed or completed issue."""
+    """Reopen a closed or completed issue (record key with repo, Tangled URL, or at:// URI)."""
     return await runner.run_json(
         [
             "issue",
             "reopen",
-            "--repo",
-            repo,
+            *ticket_repo_flags(repo, rkey),
             *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
             "--",
             rkey,
@@ -407,8 +446,8 @@ async def reopen_issue(
 
 @mcp.tool(annotations={**WRITE, "destructiveHint": True})
 async def delete_issue(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     expected_cid: Annotated[
         str,
         Field(
@@ -420,6 +459,7 @@ async def delete_issue(
 ) -> TicketDeleteResult:
     """Permanently delete an issue from a repository.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     Only repository owners and collaborators can delete issues. Prefer
     close_issue or complete_issue unless permanent deletion is intended.
     Pass expected_cid from view_issue to reject deletion if the issue changed.
@@ -428,8 +468,7 @@ async def delete_issue(
         [
             "issue",
             "delete",
-            "--repo",
-            repo,
+            *ticket_repo_flags(repo, rkey),
             "--yes",
             *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
             "--",
@@ -475,13 +514,16 @@ async def list_pull_requests(
 
 @mcp.tool(annotations=READ_ONLY)
 async def view_pull_request(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     comments: bool = False,
     checks: bool = False,
 ) -> ViewResult:
-    """Read a pull request (including all patch rounds, and optionally comments and CI checks)."""
-    arguments = ["pr", "view", "--repo", repo]
+    """Read a pull request (including all patch rounds, and optionally comments and CI checks).
+
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
+    """
+    arguments = ["pr", "view", *ticket_repo_flags(repo, rkey)]
     if comments:
         arguments.append("--comments")
     if checks:
@@ -490,17 +532,19 @@ async def view_pull_request(
 
 
 @mcp.tool(annotations=READ_ONLY)
-async def diff_pull_request(repo: RepoTarget, rkey: RecordKey) -> PullDiffResult:
-    """Read the latest pull request patch for code review."""
+async def diff_pull_request(
+    rkey: TicketRef, repo: RepoTarget | None = None
+) -> PullDiffResult:
+    """Read the latest pull request patch for code review (record key with repo, Tangled URL, or at:// URI)."""
     return await runner.run_json(
-        ["pr", "diff", "--repo", repo, "--", rkey], PullDiffResult
+        ["pr", "diff", *ticket_repo_flags(repo, rkey), "--", rkey], PullDiffResult
     )
 
 
 @mcp.tool(annotations={**WRITE, "idempotentHint": True})
 async def edit_pull_request(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     title: RecordTitle | None = None,
     body: str | None = None,
     attachments: list[AbsolutePath] | None = None,
@@ -510,6 +554,7 @@ async def edit_pull_request(
 ) -> UpdatedRecordResult:
     """Change the title, body, attachments, or labels of a pull request in the specified repository.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     Null leaves a field unchanged. An empty body clears it (unless attachments
     are provided). Pass attachments with absolute paths to local images (up to
     1,000,000 bytes) or MP4 videos (up to 5,000,000 bytes). Label names must
@@ -524,7 +569,7 @@ async def edit_pull_request(
         raise ToolError(
             "Provide title, body, attachments, or labels to edit a pull request"
         )
-    arguments = ["pr", "edit", "--repo", repo]
+    arguments = ["pr", "edit", *ticket_repo_flags(repo, rkey)]
     if expected_cid is not None:
         arguments.append(f"--expected-cid={expected_cid}")
     if title is not None:
@@ -538,8 +583,8 @@ async def edit_pull_request(
 
 @mcp.tool(annotations=WRITE)
 async def comment_on_pull_request(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     body: str = "",
     reply_to: Annotated[str, Field(min_length=1)] | None = None,
     commit: CommitSHA | None = None,
@@ -547,6 +592,7 @@ async def comment_on_pull_request(
 ) -> CreatedRecordResult:
     """Add a Markdown comment to a pull request.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     Pass reply_to with a comment rkey or AT-URI to reply, or pass commit with a
     full 40- or 64-character hex SHA to pin the comment to a commit. Pass
     attachments with absolute paths to local images (up to 1,000,000 bytes) or
@@ -556,7 +602,7 @@ async def comment_on_pull_request(
     attach_flags = repeated_flags("attach", attachments)
     if not body.strip() and not attach_flags:
         raise ToolError("Provide a non-empty body or at least one attachment")
-    arguments = ["pr", "comment", "--repo", repo]
+    arguments = ["pr", "comment", *ticket_repo_flags(repo, rkey)]
     if body.strip():
         arguments.append(f"--body={body}")
     arguments.extend(attach_flags)
@@ -597,15 +643,16 @@ async def pin_pull_request_comment(
 
 @mcp.tool(annotations=WRITE)
 async def close_pull_request(
-    repo: RepoTarget, rkey: RecordKey, expected_cid: str | None = None
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
+    expected_cid: str | None = None,
 ) -> StateResult:
-    """Mark a pull request as closed."""
+    """Mark a pull request as closed (record key with repo, Tangled URL, or at:// URI)."""
     return await runner.run_json(
         [
             "pr",
             "close",
-            "--repo",
-            repo,
+            *ticket_repo_flags(repo, rkey),
             *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
             "--",
             rkey,
@@ -616,15 +663,16 @@ async def close_pull_request(
 
 @mcp.tool(annotations=WRITE)
 async def reopen_pull_request(
-    repo: RepoTarget, rkey: RecordKey, expected_cid: str | None = None
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
+    expected_cid: str | None = None,
 ) -> StateResult:
-    """Reopen a closed pull request."""
+    """Reopen a closed pull request (record key with repo, Tangled URL, or at:// URI)."""
     return await runner.run_json(
         [
             "pr",
             "reopen",
-            "--repo",
-            repo,
+            *ticket_repo_flags(repo, rkey),
             *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
             "--",
             rkey,
@@ -635,12 +683,13 @@ async def reopen_pull_request(
 
 @mcp.tool(annotations=WRITE)
 async def mark_pull_request_merged(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     expected_cid: str | None = None,
 ) -> StateResult:
     """Mark a pull request as manually merged.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     Only updates the PR status. The code must already be integrated.
     After a timeout inspect the PR status before retrying.
     """
@@ -648,8 +697,7 @@ async def mark_pull_request_merged(
         [
             "pr",
             "mark-merged",
-            "--repo",
-            repo,
+            *ticket_repo_flags(repo, rkey),
             *([f"--expected-cid={expected_cid}"] if expected_cid is not None else []),
             "--",
             rkey,
@@ -677,8 +725,8 @@ def _validate_merge_author(raw: str) -> str:
 
 @mcp.tool(annotations={**WRITE, "destructiveHint": True})
 async def merge_pull_request(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     style: MergeStyle | None = None,
     message: Annotated[
         str,
@@ -698,6 +746,7 @@ async def merge_pull_request(
 ) -> MergePullResult:
     """Merge a pull request into its target branch.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     style defaults to "merge" (merge commit, previously rebase); pass "squash"
     or "rebase" to choose another strategy. message and author are only
     supported for "merge" and "squash" (not "rebase").
@@ -707,7 +756,7 @@ async def merge_pull_request(
     """
     if style == "rebase" and (message is not None or author is not None):
         raise ToolError("message and author are not supported with style='rebase'")
-    arguments = ["pr", "merge", "--repo", repo]
+    arguments = ["pr", "merge", *ticket_repo_flags(repo, rkey)]
     if style is not None:
         arguments.append(f"--{style}")
     input_data: bytes | None = None
@@ -728,8 +777,8 @@ async def merge_pull_request(
 
 @mcp.tool(annotations={**WRITE, "destructiveHint": True})
 async def delete_pull_request(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     expected_cid: Annotated[
         str,
         Field(
@@ -742,12 +791,13 @@ async def delete_pull_request(
 ) -> TicketDeleteResult:
     """Permanently delete a pull request from a repository.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     Deletion cannot be undone and requires owner or collaborator permissions.
     Pass expected_cid to require the current record CID before deleting.
     Merged pull requests are rejected unless force is true.
     After a timeout, inspect the pull request before retrying.
     """
-    arguments = ["pr", "delete", "--yes", "--repo", repo]
+    arguments = ["pr", "delete", "--yes", *ticket_repo_flags(repo, rkey)]
     if expected_cid is not None:
         arguments.append(f"--expected-cid={expected_cid}")
     if force:
@@ -1342,8 +1392,8 @@ async def create_pull_request(
 
 @mcp.tool(annotations=WRITE)
 async def update_pull_request(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     working_directory: AbsolutePath | None = None,
     base: NonEmptyText | None = None,
     head: NonEmptyText | None = None,
@@ -1353,6 +1403,7 @@ async def update_pull_request(
 ) -> PRUpdateResult:
     """Submit published commits as a new patch round for a PR.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     base and head accept full 40- or 64-character commit SHAs or local Git
     revisions (local revisions require working_directory). Omit head to use
     the published tip of source_branch (defaulting to the latest round's
@@ -1361,6 +1412,7 @@ async def update_pull_request(
     against the expected 0-based latest patch version. Use edit_pull_request
     for title or body changes.
     """
+    require_ticket_repo(repo, rkey)
     if working_directory is None:
         for name, revision in (("base", base), ("head", head)):
             if (
@@ -1395,18 +1447,20 @@ async def update_pull_request(
 
 @mcp.tool(annotations={**WRITE, "destructiveHint": True})
 async def checkout_pull_request(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
     working_directory: AbsolutePath,
+    repo: RepoTarget | None = None,
     branch: NonEmptyText | None = None,
     force: bool = False,
 ) -> PRCheckoutResult:
     """Apply a pull request's latest patch to a local branch.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     force resets an existing checkout branch.
     Use a checkout of the target repository as working_directory.
     Use diff_pull_request to review the patch without applying it.
     """
+    require_ticket_repo(repo, rkey)
     arguments = ["pr", "checkout", *optional_flags(repo=repo, branch=branch)]
     if force:
         arguments.append("--force")
@@ -1653,8 +1707,8 @@ async def retry_pipeline(
 
 @mcp.tool(annotations={"readOnlyHint": True, "idempotentHint": False})
 async def watch_pull_request(
-    repo: RepoTarget,
-    rkey: RecordKey,
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
     cursor: NonEmptyText | None = None,
     timeout_seconds: Annotated[float, Field(ge=1e-9, le=60, allow_inf_nan=False)] = 20,
     max_events: Annotated[int, Field(ge=1, le=10000)] = 100,
@@ -1662,6 +1716,7 @@ async def watch_pull_request(
 ) -> PullWatchResult:
     """Collect PR activity in a bounded, resumable batch.
 
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
     Omit cursor to start a snapshot. Continue with the returned cursor on this host.
     Events cover known record revisions, comments on all rounds, and observed CI
     transitions. Collection only runs during calls; transient CI states and comments
@@ -1670,6 +1725,7 @@ async def watch_pull_request(
     at capacity. Source errors preserve checkpoints. event_too_large does not
     advance past the event. max_bytes bounds encoded events, not result metadata.
     """
+    require_ticket_repo(repo, rkey)
     # Leave time for Go to commit the journal and serialize before the runner kills it.
     deadline = min(timeout_seconds, runner.config.timeout_seconds * 0.6)
     deadline_ns = max(1, int(deadline * 1_000_000_000))

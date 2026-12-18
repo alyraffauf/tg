@@ -13,22 +13,19 @@ func newPRCheckoutCommand(service *app.Service) *cobra.Command {
 	var force bool
 
 	command := &cobra.Command{
-		Use:   "checkout <record-key>",
+		Use:   "checkout <record-key|url|at-uri>",
 		Short: "Check out a pull request in Git",
-		Long:  "Apply the latest pull request round to a local branch.",
+		Long:  "Apply the latest pull request round to a local branch. Accepts a record key, Tangled web URL, or at:// URI.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			rkey := args[0]
-			repoDir, err := getwd()
+			target, rkey, err := service.ResolveOptionalTicketRef(ctx, repository, args[0], app.TicketKindPull)
 			if err != nil {
 				return err
 			}
-			var target *app.Target
-			if parsedTarget, ok, parseErr := parseOptionalTarget(repository); parseErr != nil {
-				return parseErr
-			} else if ok {
-				target = &parsedTarget
+			repoDir, err := getwd()
+			if err != nil {
+				return err
 			}
 			result, err := service.CheckoutPull(ctx, app.CheckoutPullInput{
 				RepoDir: repoDir,

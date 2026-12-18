@@ -13,6 +13,19 @@ type cwdTargetResolver interface {
 	TargetFromCWD(context.Context) (app.Target, error)
 }
 
+type ticketTargetResolver interface {
+	ResolveTicketRef(context.Context, string, string, app.TicketKind) (app.Target, string, error)
+}
+
+// resolveTicketFlag resolves an issue or pull request reference (record key,
+// Tangled web URL, or AT URI) together with an optional --repo flag.
+func resolveTicketFlag(ctx context.Context, repoFlag, rawArg string, kind app.TicketKind, service cwdTargetResolver) (app.Target, string, error) {
+	if resolver, ok := service.(ticketTargetResolver); ok {
+		return resolver.ResolveTicketRef(ctx, repoFlag, rawArg, kind)
+	}
+	return app.ResolveTicketRefOffline(ctx, repoFlag, rawArg, kind, service.TargetFromCWD)
+}
+
 // getwd returns the current working directory, wrapping the common error.
 func getwd() (string, error) {
 	dir, err := os.Getwd()

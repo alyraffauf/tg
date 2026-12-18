@@ -1605,6 +1605,243 @@ async def test_pipeline_filters_statuses_and_spindle_info(
     ]
 
 
+@pytest.mark.parametrize(
+    "tool, extra_args, payload, expected_prefix",
+    [
+        (
+            "view_issue",
+            {},
+            {
+                "rkey": "122",
+                "title": "Bug",
+                "state": "open",
+                "author": {"did": "did:plc:alice", "handle": "alice.example"},
+                "createdAt": "2026-01-01T00:00:00Z",
+            },
+            ["--json", "issue", "view"],
+        ),
+        (
+            "edit_issue",
+            {"title": "Updated"},
+            {"rkey": "122", "uri": "at://did:plc:repo/org.tangled.track.ticket/122"},
+            ["--json", "issue", "edit", "--title=Updated"],
+        ),
+        (
+            "comment_on_issue",
+            {"body": "Hello"},
+            {"rkey": "c1", "uri": "at://did:plc:repo/org.tangled.feed.comment/c1"},
+            ["--json", "issue", "comment", "--body=Hello"],
+        ),
+        (
+            "close_issue",
+            {},
+            {"rkey": "122", "state": "closed"},
+            ["--json", "issue", "close"],
+        ),
+        (
+            "complete_issue",
+            {},
+            {"rkey": "122", "state": "completed"},
+            ["--json", "issue", "complete"],
+        ),
+        (
+            "reopen_issue",
+            {},
+            {"rkey": "122", "state": "open"},
+            ["--json", "issue", "reopen"],
+        ),
+        (
+            "delete_issue",
+            {},
+            {
+                "rkey": "122",
+                "uri": "at://did:plc:repo/org.tangled.track.ticket/122",
+                "deleted": True,
+            },
+            ["--json", "issue", "delete", "--yes"],
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "https://tangled.org/aly.gg/tg/issues/122",
+        "at://did:plc:repo/org.tangled.track.ticket/122",
+    ],
+)
+async def test_issue_tools_accept_url_and_at_uri_without_repo(
+    client: Client,
+    fake_tg: FakeTG,
+    tool: str,
+    extra_args: dict[str, Any],
+    payload: dict[str, Any],
+    expected_prefix: list[str],
+    ref: str,
+) -> None:
+    fake_tg.configure(stdout=json.dumps(payload))
+    await client.call_tool(tool, {"rkey": ref, **extra_args})
+    assert fake_tg.requests[0]["arguments"] == [*expected_prefix, "--", ref]
+
+
+@pytest.mark.parametrize(
+    "tool, extra_args, payload, expected_prefix",
+    [
+        (
+            "view_pull_request",
+            {},
+            {
+                "rkey": "123",
+                "title": "PR",
+                "state": "open",
+                "author": {"did": "did:plc:alice", "handle": "alice.example"},
+                "createdAt": "2026-01-01T00:00:00Z",
+            },
+            ["--json", "pr", "view"],
+        ),
+        (
+            "diff_pull_request",
+            {},
+            {"patch": "diff --git a/a b/a\n"},
+            ["--json", "pr", "diff"],
+        ),
+        (
+            "edit_pull_request",
+            {"title": "Updated"},
+            {"rkey": "123", "uri": "at://did:plc:repo/org.tangled.track.ticket/123"},
+            ["--json", "pr", "edit", "--title=Updated"],
+        ),
+        (
+            "comment_on_pull_request",
+            {"body": "LGTM"},
+            {"rkey": "c1", "uri": "at://did:plc:repo/org.tangled.feed.comment/c1"},
+            ["--json", "pr", "comment", "--body=LGTM"],
+        ),
+        (
+            "close_pull_request",
+            {},
+            {"rkey": "123", "state": "closed"},
+            ["--json", "pr", "close"],
+        ),
+        (
+            "reopen_pull_request",
+            {},
+            {"rkey": "123", "state": "open"},
+            ["--json", "pr", "reopen"],
+        ),
+        (
+            "mark_pull_request_merged",
+            {},
+            {"rkey": "123", "state": "merged"},
+            ["--json", "pr", "mark-merged"],
+        ),
+        (
+            "merge_pull_request",
+            {},
+            {"rkey": "123", "merged": True, "statusRecorded": True},
+            ["--json", "pr", "merge"],
+        ),
+        (
+            "delete_pull_request",
+            {"expected_cid": "bafycid", "force": True},
+            {"rkey": "123", "uri": "at://did:plc:repo/org.tangled.track.ticket/123"},
+            ["--json", "pr", "delete", "--yes", "--expected-cid=bafycid", "--force"],
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "https://tangled.org/aly.gg/tg/pulls/123/latest",
+        "at://did:plc:repo/org.tangled.track.ticket/123",
+    ],
+)
+async def test_pull_tools_accept_url_and_at_uri_without_repo(
+    client: Client,
+    fake_tg: FakeTG,
+    tool: str,
+    extra_args: dict[str, Any],
+    payload: dict[str, Any],
+    expected_prefix: list[str],
+    ref: str,
+) -> None:
+    fake_tg.configure(stdout=json.dumps(payload))
+    await client.call_tool(tool, {"rkey": ref, **extra_args})
+    assert fake_tg.requests[0]["arguments"] == [*expected_prefix, "--", ref]
+
+
+async def test_mcp_accepts_uppercase_url_scheme_and_surrounding_whitespace(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    payload = {
+        "rkey": "122",
+        "title": "Bug",
+        "state": "open",
+        "author": {"did": "did:plc:alice", "handle": "alice.example"},
+        "createdAt": "2026-01-01T00:00:00Z",
+    }
+    for ref in (
+        "HTTPS://tangled.org/aly.gg/tg/issues/122",
+        "  https://tangled.org/aly.gg/tg/issues/122  ",
+    ):
+        fake_tg.configure(stdout=json.dumps(payload))
+        await client.call_tool("view_issue", {"rkey": ref})
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "issue",
+        "view",
+        "--",
+        "HTTPS://tangled.org/aly.gg/tg/issues/122",
+    ]
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "issue",
+        "view",
+        "--",
+        "  https://tangled.org/aly.gg/tg/issues/122  ",
+    ]
+
+
+async def test_git_and_watch_pr_tools_accept_url_without_repo_and_reject_plain_rkey_without_repo(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    url = "https://tangled.org/aly.gg/tg/pulls/123/latest"
+    fake_tg.configure(
+        stdout='{"rkey":"123","uri":"at://did:plc:repo/org.tangled.review.patch/1","version":1}'
+    )
+    await client.call_tool(
+        "update_pull_request", {"rkey": url, "working_directory": str(tmp_path)}
+    )
+    assert fake_tg.requests[0]["arguments"] == ["--json", "pr", "update", "--", url]
+
+    fake_tg.configure(stdout='{"rkey":"123","branch":"pr-123"}')
+    await client.call_tool(
+        "checkout_pull_request", {"rkey": url, "working_directory": str(tmp_path)}
+    )
+    assert fake_tg.requests[1]["arguments"] == ["--json", "pr", "checkout", "--", url]
+
+    fake_tg.configure(
+        stdout='{"events":[],"cursor":"cur","stopReason":"timeout","errors":[],"coverage":{}}'
+    )
+    await client.call_tool("watch_pull_request", {"rkey": url})
+    assert "--repo" not in " ".join(fake_tg.requests[2]["arguments"])
+    assert fake_tg.requests[2]["arguments"][-2:] == ["--", url]
+
+    # Plain rkey without repo must fail before launching tg.
+    before = len(fake_tg.requests)
+    for tool, args in (
+        ("view_issue", {"rkey": "122"}),
+        ("delete_issue", {"rkey": "122"}),
+        ("view_pull_request", {"rkey": "123"}),
+        ("delete_pull_request", {"rkey": "123"}),
+        ("update_pull_request", {"rkey": "123", "working_directory": str(tmp_path)}),
+        ("checkout_pull_request", {"rkey": "123", "working_directory": str(tmp_path)}),
+        ("watch_pull_request", {"rkey": "123"}),
+    ):
+        with pytest.raises(ToolError, match="Provide repo"):
+            await client.call_tool(tool, args)
+    assert len(fake_tg.requests) == before
+
+
 async def test_ticket_search_comments_checks_and_replies(
     client: Client, fake_tg: FakeTG
 ) -> None:

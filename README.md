@@ -47,8 +47,9 @@ tg repo clone microcosm.blue/microcosm-rs
 # Clone by repository DID
 tg repo clone did:plc:example
 
-# Work with issues and pull requests
+# Work with issues and pull requests (by record key, Tangled web URL, or at:// URI)
 tg issue list
+tg issue view https://tangled.org/aly.gg/tg/issues/122
 tg issue create --body "Details" "Bug report"
 tg pr create --title "Add feature" --base main
 tg pr merge <rkey>                  # merge commit (default; pass --rebase for previous rebase default or --squash)

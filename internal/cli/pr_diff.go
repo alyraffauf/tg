@@ -12,16 +12,17 @@ func newPRDiffCommand(service *app.Service) *cobra.Command {
 	var repository string
 
 	command := &cobra.Command{
-		Use:   "diff <record-key>",
+		Use:   "diff <record-key|url|at-uri>",
 		Short: "Print the latest patch for a pull request",
+		Long:  "Print the latest patch for a pull request identified by record key, Tangled web URL, or at:// URI.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
-			target, err := resolveTargetFlag(ctx, repository, service)
+			target, rkey, err := resolveTicketFlag(ctx, repository, args[0], app.TicketKindPull, service)
 			if err != nil {
 				return err
 			}
-			patch, err := service.PullPatch(ctx, target, args[0])
+			patch, err := service.PullPatch(ctx, target, rkey)
 			if err != nil {
 				return err
 			}

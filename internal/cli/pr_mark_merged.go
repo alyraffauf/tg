@@ -11,16 +11,16 @@ import (
 func newPRMarkMergedCommand(service *app.Service) *cobra.Command {
 	var repository, expectedCID string
 	command := &cobra.Command{
-		Use:   "mark-merged <record-key>",
+		Use:   "mark-merged <record-key|url|at-uri>",
 		Short: "Record an existing manual merge",
-		Long:  "Record a pull request as manually merged. The code must already be integrated. This only updates the pull request status.",
+		Long:  "Record a pull request as manually merged. Accepts a record key, Tangled web URL, or at:// URI. The code must already be integrated. This only updates the pull request status.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			target, err := resolveTargetFlag(cmd.Context(), repository, service)
+			target, rkey, err := resolveTicketFlag(cmd.Context(), repository, args[0], app.TicketKindPull, service)
 			if err != nil {
 				return err
 			}
-			result, err := service.MarkPullMerged(cmd.Context(), app.MarkPullMergedInput{Target: target, Rkey: args[0], ExpectedCID: expectedCID})
+			result, err := service.MarkPullMerged(cmd.Context(), app.MarkPullMergedInput{Target: target, Rkey: rkey, ExpectedCID: expectedCID})
 			if err != nil {
 				return err
 			}

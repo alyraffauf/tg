@@ -13,13 +13,15 @@ import (
 )
 
 type fakePullDeleteService struct {
-	called bool
-	input  app.DeletePullInput
-	result *app.TicketDeleteResult
-	err    error
+	cwdCalls int
+	called   bool
+	input    app.DeletePullInput
+	result   *app.TicketDeleteResult
+	err      error
 }
 
 func (f *fakePullDeleteService) TargetFromCWD(context.Context) (app.Target, error) {
+	f.cwdCalls++
 	return app.Target{Handle: "detected.test", Repo: "repo"}, nil
 }
 
@@ -148,6 +150,86 @@ func TestPRDeletePassesFlagsAndRendersOutputs(t *testing.T) {
 		}
 		if service.input.Target.Handle != "detected.test" || service.input.Target.Repo != "repo" {
 			t.Fatalf("detected target = %+v", service.input.Target)
+		}
+	})
+}
+
+func TestPRDeleteResolvesURLAndATURIAndPreservesSafeguards(t *testing.T) {
+	uri := "at://did:plc:repo/org.tangled.track.ticket/3m2zq4c6pmk2a"
+
+	t.Run("web URL without repo or CWD preserves flags", func(t *testing.T) {
+		service := &fakePullDeleteService{result: &app.TicketDeleteResult{Rkey: "3m2zq4c6pmk2a", URI: uri}}
+		root := newTestPRDeleteRoot(service)
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetArgs([]string{"pr", "delete", "--yes", "--force", "--expected-cid", "bafycid", "https://tangled.org/alice.test/demo/pulls/3m2zq4c6pmk2a/latest"})
+		if err := root.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if service.cwdCalls != 0 {
+			t.Fatalf("TargetFromCWD called %d times, want 0", service.cwdCalls)
+		}
+		if !service.called {
+			t.Fatal("DeletePull was not called")
+		}
+		if service.input.Target != (app.Target{Handle: "alice.test", Repo: "demo"}) || service.input.Rkey != "3m2zq4c6pmk2a" || service.input.ExpectedCID != "bafycid" || !service.input.Force {
+			t.Fatalf("input = %+v", service.input)
+		}
+	})
+
+	t.Run("AT URI without repo or CWD", func(t *testing.T) {
+		service := &fakePullDeleteService{result: &app.TicketDeleteResult{Rkey: "3m2zq4c6pmk2a", URI: uri}}
+		root := newTestPRDeleteRoot(service)
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetArgs([]string{"pr", "delete", "--yes", uri})
+		if err := root.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if service.cwdCalls != 0 {
+			t.Fatalf("TargetFromCWD called %d times, want 0", service.cwdCalls)
+		}
+		if service.input.Target != (app.Target{RepoDID: "did:plc:repo"}) || service.input.Rkey != "3m2zq4c6pmk2a" {
+			t.Fatalf("input = %+v", service.input)
+		}
+	})
+
+	t.Run("URL without --yes rejected before calling service", func(t *testing.T) {
+		service := &fakePullDeleteService{}
+		root := newTestPRDeleteRoot(service)
+		root.SetArgs([]string{"pr", "delete", "https://tangled.org/alice.test/demo/pulls/3m2zq4c6pmk2a"})
+		err := root.Execute()
+		if err == nil || !strings.Contains(err.Error(), "--yes") {
+			t.Fatalf("Execute() error = %v, want --yes error", err)
+		}
+		if service.called || service.cwdCalls != 0 {
+			t.Fatalf("unexpected service calls: called=%v cwdCalls=%d", service.called, service.cwdCalls)
+		}
+	})
+
+	t.Run("issue URL rejected before calling service", func(t *testing.T) {
+		service := &fakePullDeleteService{}
+		root := newTestPRDeleteRoot(service)
+		root.SetArgs([]string{"pr", "delete", "--yes", "https://tangled.org/alice.test/demo/issues/3m2zq4c6pmk2a"})
+		err := root.Execute()
+		if err == nil || !strings.Contains(err.Error(), "points to an issue, not a pull request") {
+			t.Fatalf("Execute() error = %v, want issue URL error", err)
+		}
+		if service.called {
+			t.Fatal("DeletePull called for issue URL")
+		}
+	})
+
+	t.Run("conflicting --repo rejected before calling service", func(t *testing.T) {
+		service := &fakePullDeleteService{}
+		root := newTestPRDeleteRoot(service)
+		root.SetArgs([]string{"pr", "delete", "--yes", "--repo", "other.test/repo", "https://tangled.org/alice.test/demo/pulls/3m2zq4c6pmk2a"})
+		err := root.Execute()
+		if err == nil || !strings.Contains(err.Error(), "conflicts with pull request repository") {
+			t.Fatalf("Execute() error = %v, want repo conflict error", err)
+		}
+		if service.called {
+			t.Fatal("DeletePull called on --repo conflict")
 		}
 	})
 }

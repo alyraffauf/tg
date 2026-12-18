@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 		Long:  "Subscribe to Tangled's Jetstream firehose with optional repository, actor, ticket, collection, cursor, timeout, and reconnect controls. Defaults to org.tangled.* when no DID or collection filter is provided. Without --issue/--pr, --repo and --actor combine as a union of DIDs; with --issue or --pr, --actor restricts matches within that ticket scope.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ticketRKey, err := resolveStreamTicketRKey(issueRKey, pullRKey)
+			target, ticketRKey, detectTarget, err := resolveStreamTicketTarget(cmd.Context(), service, repoFlag, issueRKey, pullRKey)
 			if err != nil {
 				return err
 			}
@@ -43,17 +44,6 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 			}
 			if cmd.Flags().Changed("timeout") && timeout <= 0 {
 				return errors.New("stream --timeout must be greater than zero")
-			}
-			var target *app.Target
-			detectTarget := false
-			if repoFlag != "" {
-				parsed, parseErr := app.ParseTarget(repoFlag)
-				if parseErr != nil {
-					return parseErr
-				}
-				target = &parsed
-			} else if ticketRKey != "" {
-				detectTarget = true
 			}
 
 			out := cmd.OutOrStdout()
@@ -82,8 +72,8 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 	_ = command.RegisterFlagCompletionFunc("collection", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		return completeStreamCollections(toComplete), cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
 	})
-	command.Flags().StringVar(&issueRKey, "issue", "", "Scope stream to activity on a single issue rkey")
-	command.Flags().StringVar(&pullRKey, "pr", "", "Scope stream to activity on a single pull request rkey")
+	command.Flags().StringVar(&issueRKey, "issue", "", "Scope stream to activity on a single issue (record key, Tangled URL, or at:// URI)")
+	command.Flags().StringVar(&pullRKey, "pr", "", "Scope stream to activity on a single pull request (record key, Tangled URL, or at:// URI)")
 	command.Flags().StringVar(&since, "since", "", "Replay from RFC3339 timestamp or Unix microsecond cursor")
 	command.Flags().IntVar(&limit, "limit", 0, "Stop after emitting this many events (0 for unlimited)")
 	command.Flags().DurationVar(&timeout, "timeout", 0, "Stop and exit with status 8 if the stream does not finish within this duration (e.g. 30s, 2m)")
@@ -92,14 +82,32 @@ func newStreamCommand(service *app.Service) *cobra.Command {
 	return command
 }
 
-func resolveStreamTicketRKey(issueRKey, pullRKey string) (string, error) {
+func resolveStreamTicketTarget(ctx context.Context, service *app.Service, repoFlag, issueRKey, pullRKey string) (*app.Target, string, bool, error) {
 	if issueRKey != "" && pullRKey != "" {
-		return "", errors.New("--issue and --pr cannot be used together")
+		return nil, "", false, errors.New("--issue and --pr cannot be used together")
+	}
+	if issueRKey != "" {
+		target, rkey, err := service.ResolveOptionalTicketRef(ctx, repoFlag, issueRKey, app.TicketKindIssue)
+		if err != nil {
+			return nil, "", false, err
+		}
+		return target, rkey, target == nil, nil
 	}
 	if pullRKey != "" {
-		return pullRKey, nil
+		target, rkey, err := service.ResolveOptionalTicketRef(ctx, repoFlag, pullRKey, app.TicketKindPull)
+		if err != nil {
+			return nil, "", false, err
+		}
+		return target, rkey, target == nil, nil
 	}
-	return issueRKey, nil
+	if repoFlag != "" {
+		parsed, err := app.ParseTarget(repoFlag)
+		if err != nil {
+			return nil, "", false, err
+		}
+		return &parsed, "", false, nil
+	}
+	return nil, "", false, nil
 }
 
 func writeStreamEvent(out io.Writer, encoder *json.Encoder, event app.StreamEvent, jsonOut, mdOut, pretty bool) error {
