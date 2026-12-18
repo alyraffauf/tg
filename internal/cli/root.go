@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -29,6 +30,10 @@ func NewRoot(service *app.Service) *cobra.Command {
 }
 
 func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol string) *cobra.Command {
+	return newRootWithAccount(service, defaultKnot, defaultSSHPort, defaultProtocol, "", false)
+}
+
+func newRootWithAccount(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol, explicitAccount string, accountExplicit bool) *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:           "tg",
 		Short:         "Use Tangled from the command line",
@@ -48,7 +53,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 	_ = rootCmd.RegisterFlagCompletionFunc("act-as", completeHandleFlag(service))
 
 	auth := newAuthCommand(service)
-	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
+	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthSetupGitCommand(service, explicitAccount, accountExplicit), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
 	rootCmd.AddCommand(auth)
 
 	issue := newIssueCommand(service)
@@ -102,7 +107,11 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		Stderr:         errorOutput,
 		RequestTimeout: settings.RequestTimeout,
 	})
-	service.SetAccount(settings.Account)
+	if settings.AccountExplicit {
+		service.SetAccount(settings.Account)
+	} else if service.ApplyPinnedAccount(context.Background()) == "" && settings.Account != "" {
+		service.SetAccount(settings.Account)
+	}
 	service.SetActAs(settings.ActAs)
 	if err = service.SetReadAuth(settings.ReadAuth); err != nil {
 		renderError(errorOutput, err)
@@ -124,7 +133,7 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		renderError(errorOutput, err)
 		return err
 	}
-	root := newRoot(service, settings.Knot, settings.SSHPort, settings.Protocol)
+	root := newRootWithAccount(service, settings.Knot, settings.SSHPort, settings.Protocol, settings.Account, settings.AccountExplicit)
 	root.SetArgs(arguments)
 	root.SetIn(input)
 	root.SetOut(output)

@@ -90,6 +90,8 @@ func renderAuthMarkdownValue(writer io.Writer, data any) (bool, error) {
 		})
 	case *app.AuthDelegationResult:
 		return true, renderAuthDelegationMarkdown(writer, v)
+	case *app.AuthSetupGitResult:
+		return true, renderAuthSetupGitMarkdown(writer, v)
 	case *app.AuthStatusResult:
 		return true, renderAuthStatusMarkdown(writer, v)
 	case *app.AuthLogoutResult:
@@ -871,12 +873,8 @@ func renderAuthListMarkdown(writer io.Writer, items []app.AuthAccountResult) err
 	}
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
-		active := ""
-		if item.Active {
-			active = "✓"
-		}
 		rows = append(rows, []string{
-			active,
+			formatAuthAccountActive(item),
 			escapeMarkdownTableProse(item.Handle),
 			markdownCodeTableCell(item.DID),
 			escapeMarkdownTableProse(item.Method),
@@ -897,6 +895,9 @@ func renderAuthStatusMarkdown(writer io.Writer, result *app.AuthStatusResult) er
 	}
 	if result.DID != "" {
 		fields = append(fields, detailField{"DID", markdownCode(result.DID)})
+	}
+	if result.Pinned {
+		fields = append(fields, detailField{"Pinned", markdownCode("tangled.user")})
 	}
 	if result.ControllerHandle != "" {
 		fields = append(fields, detailField{"Controller", escapeMarkdownInline(result.ControllerHandle)})
@@ -939,6 +940,38 @@ func renderAuthDelegationMarkdown(writer io.Writer, result *app.AuthDelegationRe
 		fields = append(fields, detailField{"Controller DID", markdownCode(result.ControllerDID)})
 	}
 	return renderMarkdownFields(writer, "Acting as organization", fields)
+}
+
+func renderAuthSetupGitMarkdown(writer io.Writer, result *app.AuthSetupGitResult) error {
+	fields := []detailField{
+		{"Repository", escapeMarkdownInline(result.Repo)},
+		{"Knot", markdownCode(result.Knot)},
+	}
+	configs := result.CredentialConfigs
+	if len(configs) == 0 && result.CredentialConfig != "" {
+		configs = []string{result.CredentialConfig}
+	}
+	for _, cfg := range configs {
+		fields = append(fields, detailField{"Config", markdownCode(cfg)})
+	}
+	usePathConfigs := result.UseHTTPPathConfigs
+	if len(usePathConfigs) == 0 && result.UseHTTPPathConfig != "" {
+		usePathConfigs = []string{result.UseHTTPPathConfig}
+	}
+	for _, cfg := range usePathConfigs {
+		fields = append(fields, detailField{"HTTP Path", markdownCode(cfg + " = true")})
+	}
+	fields = append(fields, detailField{"Helper", markdownCode(result.Helper)})
+	if result.PinnedDID != "" {
+		if result.PinnedHandle != "" {
+			fields = append(fields, detailField{"Pinned", escapeMarkdownInline(result.PinnedHandle)})
+		}
+		fields = append(fields,
+			detailField{"Pinned DID", markdownCode(result.PinnedDID)},
+			detailField{"Pin Scope", markdownCode("tangled.user")},
+		)
+	}
+	return renderMarkdownFields(writer, "Configured Git HTTPS credentials", fields)
 }
 
 func renderAttestationListMarkdown(writer io.Writer, result *app.AttestationListResult) error {

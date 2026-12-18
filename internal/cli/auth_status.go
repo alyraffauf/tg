@@ -86,6 +86,9 @@ func writeAuthIdentity(writer io.Writer, styles authOutputStyles, result *app.Au
 	if result.DID != "" {
 		writeAuthDetail(writer, styles, "DID", styles.dim.Render(terminalCommentText(result.DID)))
 	}
+	if result.Pinned {
+		writeAuthDetail(writer, styles, "Pinned", styles.dim.Render(".git/config (tangled.user)"))
+	}
 	if result.ControllerHandle != "" {
 		writeAuthDetail(writer, styles, "Controller", styles.value.Render(terminalCommentText(result.ControllerHandle)))
 	}

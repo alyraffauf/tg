@@ -8,8 +8,9 @@ precedence (later sources override earlier ones):
 
 1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`.
 2. **Config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`)
-3. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
-4. **Command-line flags** — e.g. `--appview`
+3. **Checkout Git config** — `tangled.user` in `.git/config` (account pinning only, set via `tg auth setup-git --account`)
+4. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
+5. **Command-line flags** — e.g. `--appview`
 
 The config file is optional; a missing file is not an error.
 

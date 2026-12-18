@@ -1871,3 +1871,78 @@ async def test_edit_repo_topics_validation_errors(
     with pytest.raises(ToolError):
         await client.call_tool("edit_repo", arguments)
     assert fake_tg.requests == []
+
+
+async def test_auth_status_and_list_accounts_pinned(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    from tgmcp.models import AuthSetupGitResult
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "authenticated": True,
+                "status": "active",
+                "did": "did:plc:alice",
+                "handle": "alice.example",
+                "pinned": True,
+            }
+        )
+    )
+    status = await client.call_tool("auth_status", {})
+    assert status.structured_content is not None
+    assert status.structured_content["pinned"] is True
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            [
+                {
+                    "active": False,
+                    "pinned": True,
+                    "did": "did:plc:alice",
+                    "handle": "alice.example",
+                    "method": "oauth",
+                }
+            ]
+        )
+    )
+    accounts = await client.call_tool("list_accounts", {})
+    assert accounts.structured_content is not None
+    assert accounts.structured_content["result"][0]["pinned"] is True
+
+    parsed = AuthSetupGitResult.model_validate_json(
+        json.dumps(
+            {
+                "repo": "alice.example/project",
+                "knot": "knot1.tangled.sh",
+                "credentialConfig": "credential.https://knot1.tangled.sh.helper",
+                "useHttpPathConfig": "credential.https://knot1.tangled.sh.useHttpPath",
+                "credentialConfigs": [
+                    "credential.https://knot1.tangled.sh.helper",
+                    "credential.https://tangled.org.helper",
+                ],
+                "useHttpPathConfigs": [
+                    "credential.https://knot1.tangled.sh.useHttpPath",
+                    "credential.https://tangled.org.useHttpPath",
+                ],
+                "helper": "!tg auth git-credential",
+                "pinnedDid": "did:plc:alice",
+                "pinnedHandle": "alice.example",
+                "warnings": ['remote "origin" pushes over SSH'],
+            }
+        )
+    )
+    assert parsed.pinned_did == "did:plc:alice"
+    assert parsed.credential_config == "credential.https://knot1.tangled.sh.helper"
+    assert parsed.credential_configs == [
+        "credential.https://knot1.tangled.sh.helper",
+        "credential.https://tangled.org.helper",
+    ]
+    assert (
+        parsed.use_http_path_config == "credential.https://knot1.tangled.sh.useHttpPath"
+    )
+    assert parsed.use_http_path_configs == [
+        "credential.https://knot1.tangled.sh.useHttpPath",
+        "credential.https://tangled.org.useHttpPath",
+    ]
+    assert parsed.warnings == ['remote "origin" pushes over SSH']

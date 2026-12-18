@@ -28,7 +28,10 @@ type testResolver struct {
 	pdsURL     string
 }
 
-func (r testResolver) ResolveHandle(context.Context, string) (*identity.Identity, error) {
+func (r testResolver) ResolveHandle(_ context.Context, handle string) (*identity.Identity, error) {
+	if found := r.identities[handle]; found != nil {
+		return found, nil
+	}
 	if r.identity != nil {
 		return r.identity, nil
 	}
@@ -226,24 +229,31 @@ func (p *testPDS) GetServiceAuth(_ context.Context, audience, lexiconMethod stri
 }
 
 type testGit struct {
-	branch         string
-	branchErr      error
-	branchCalls    int
-	commit         string
-	commits        map[string]string
-	resolveCalls   []string
-	patch          []byte
-	patchErr       error
-	patchBase      string
-	patchHead      string
-	pullBases      map[string]gitutil.PullBase
-	pullBaseInputs []string
-	cloneErr       error
-	pushErr        error
-	clones         []gitutil.CloneRepoParams
-	pushes         []gitutil.PushNewRepoParams
-	repoCandidates []gitutil.RepoContext
-	detectErr      error
+	branch           string
+	branchErr        error
+	branchCalls      int
+	commit           string
+	commits          map[string]string
+	resolveCalls     []string
+	patch            []byte
+	patchErr         error
+	patchBase        string
+	patchHead        string
+	pullBases        map[string]gitutil.PullBase
+	pullBaseInputs   []string
+	cloneErr         error
+	pushErr          error
+	clones           []gitutil.CloneRepoParams
+	pushes           []gitutil.PushNewRepoParams
+	repoCandidates   []gitutil.RepoContext
+	detectErr        error
+	ensureRepoErr    error
+	configureAuthErr error
+	pinnedErr        error
+	configuredAuths  []gitutil.ConfigureGitAuthParams
+	pushRemoteStatus gitutil.PushRemoteStatus
+	checkPushErr     error
+	pinnedAccount    string
 }
 
 func (g *testGit) CloneRepo(_ context.Context, input gitutil.CloneRepoParams) error {
@@ -310,6 +320,29 @@ func (g *testGit) DefaultPullBase(context.Context, string) (gitutil.PullBase, er
 
 func (g *testGit) DetectRepoCandidatesFromCWD(context.Context) ([]gitutil.RepoContext, error) {
 	return g.repoCandidates, g.detectErr
+}
+
+func (g *testGit) EnsureGitRepository(context.Context) error {
+	return g.ensureRepoErr
+}
+
+func (g *testGit) ConfigureGitAuth(_ context.Context, params gitutil.ConfigureGitAuthParams) error {
+	if g.configureAuthErr != nil {
+		return g.configureAuthErr
+	}
+	g.configuredAuths = append(g.configuredAuths, params)
+	if params.PinnedAccount != "" {
+		g.pinnedAccount = params.PinnedAccount
+	}
+	return nil
+}
+
+func (g *testGit) CheckHTTPSPushRemotes(context.Context, string) (gitutil.PushRemoteStatus, error) {
+	return g.pushRemoteStatus, g.checkPushErr
+}
+
+func (g *testGit) PinnedAccount(context.Context) (string, error) {
+	return g.pinnedAccount, g.pinnedErr
 }
 
 type testKnotFactory struct {

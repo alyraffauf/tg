@@ -23,6 +23,20 @@ var (
 	ErrNotActingAsOrg          = errors.New("not currently acting as an organization")
 )
 
+// PinnedAccountNotLoggedInError is returned when the checkout's local Git
+// config (tangled.user) pins an account that is not logged in.
+type PinnedAccountNotLoggedInError struct {
+	Account string
+	Known   []string
+}
+
+func (e *PinnedAccountNotLoggedInError) Error() string {
+	if len(e.Known) > 0 {
+		return fmt.Sprintf("pinned account %q (git config tangled.user) is not logged in (logged in as %s); run \"tg auth login %s\" or unset tangled.user", e.Account, strings.Join(e.Known, ", "), e.Account)
+	}
+	return fmt.Sprintf("pinned account %q (git config tangled.user) is not logged in; run \"tg auth login %s\" or unset tangled.user", e.Account, e.Account)
+}
+
 const (
 	SessionStatusActive  = "active"
 	SessionStatusExpired = "expired"
@@ -52,6 +66,7 @@ type AuthManager struct {
 	insecureStore     *insecureFileStore
 	client            *http.Client
 	selector          string
+	pinnedSelector    string
 	actAsSelector     string
 	pendingIdentifier string
 }
@@ -65,17 +80,35 @@ const (
 )
 
 func (m *AuthManager) SetAccount(selector string) {
-	m.selector = selector
+	m.selector = normalizeAccountSelector(selector)
 }
 
-func normalizeOrgSelector(selector string) string {
+// SetPinnedAccount configures the per-checkout pinned account read from git
+// config (tangled.user). Explicit SetAccount calls take precedence over it.
+func (m *AuthManager) SetPinnedAccount(selector string) {
+	m.pinnedSelector = normalizeAccountSelector(selector)
+}
+
+// IsPinnedAccount reports whether the active account selection comes from the
+// checkout's pinned tangled.user setting rather than an explicit override or
+// the global default.
+func (m *AuthManager) IsPinnedAccount() bool {
+	return m.selector == "" && m.actAsSelector == "" && m.pinnedSelector != ""
+}
+
+// PinnedAccountSelector returns the normalized checkout-pinned account selector.
+func (m *AuthManager) PinnedAccountSelector() string {
+	return m.pinnedSelector
+}
+
+func normalizeAccountSelector(selector string) string {
 	return strings.TrimPrefix(strings.TrimSpace(selector), "@")
 }
 
 // SetActAs temporarily delegates operations in this process to orgSelector
 // while preserving the active account as controller.
 func (m *AuthManager) SetActAs(orgSelector string) {
-	m.actAsSelector = normalizeOrgSelector(orgSelector)
+	m.actAsSelector = normalizeAccountSelector(orgSelector)
 }
 
 // ActAs switches the persisted active session to orgSelector while remembering
@@ -85,7 +118,7 @@ func (m *AuthManager) ActAs(orgSelector string) (Account, Account, error) {
 	if err != nil {
 		return Account{}, Account{}, err
 	}
-	org, controller, err := m.store.ActAs(normalizeOrgSelector(orgSelector), controllerSelector)
+	org, controller, err := m.store.ActAs(normalizeAccountSelector(orgSelector), controllerSelector)
 	if err != nil {
 		return Account{}, Account{}, err
 	}
@@ -95,12 +128,13 @@ func (m *AuthManager) ActAs(orgSelector string) (Account, Account, error) {
 		}
 	}
 	m.selector = org.DID
+	m.pinnedSelector = ""
 	m.actAsSelector = ""
 	return org, controller, nil
 }
 
 func (m *AuthManager) controllerForActAs() (string, error) {
-	if m.selector != "" {
+	if m.selector != "" || m.pinnedSelector != "" {
 		account, source, err := m.baseActiveAccount()
 		if err != nil {
 			return "", err
@@ -131,6 +165,7 @@ func (m *AuthManager) ExitOrg() (Account, string, error) {
 		return Account{}, "", err
 	}
 	m.selector = controller.DID
+	m.pinnedSelector = ""
 	m.actAsSelector = ""
 	return controller, exitedOrgDID, nil
 }
@@ -145,7 +180,7 @@ func (m *AuthManager) ControllerDID() (string, error) {
 		return "", nil
 	}
 	storedController, err := m.store.ControllerDID()
-	if err != nil || storedController == "" || m.selector == "" {
+	if err != nil || storedController == "" || (m.selector == "" && m.pinnedSelector == "") {
 		return storedController, err
 	}
 	return m.selectorControllerDID(storedController)
@@ -207,6 +242,7 @@ func (m *AuthManager) Accounts() ([]Account, string, error) {
 }
 
 func (m *AuthManager) SelectAccount(selector string) (Account, error) {
+	selector = normalizeAccountSelector(selector)
 	account, err := m.store.SelectAccount(selector)
 	if err == nil {
 		if m.insecureStore != nil {
@@ -215,6 +251,7 @@ func (m *AuthManager) SelectAccount(selector string) (Account, error) {
 			}
 		}
 		m.selector = account.DID
+		m.pinnedSelector = ""
 		return account, nil
 	}
 	fileAccount, hasFileAccount, fileErr := m.findInsecureFileAccount()
@@ -226,6 +263,7 @@ func (m *AuthManager) SelectAccount(selector string) (Account, error) {
 			return Account{}, activeErr
 		}
 		m.selector = fileAccount.DID
+		m.pinnedSelector = ""
 		return fileAccount, nil
 	}
 	return Account{}, err
@@ -239,11 +277,37 @@ func (m *AuthManager) activeAccount() (Account, sessionSource, error) {
 }
 
 func (m *AuthManager) baseActiveAccount() (Account, sessionSource, error) {
-	selector := m.selector
-	if selector == "" && m.insecureStore != nil {
+	if m.selector != "" {
+		return m.lookupAccount(m.selector)
+	}
+	if m.pinnedSelector != "" {
+		account, source, err := m.lookupAccount(m.pinnedSelector)
+		if errors.Is(err, ErrNotAuthenticated) {
+			return Account{}, sessionSourceKeyring, m.pinnedAccountNotLoggedInError()
+		}
+		return account, source, err
+	}
+	selector := ""
+	if m.insecureStore != nil {
 		selector = m.insecureStore.activeDID()
 	}
 	return m.lookupAccount(selector)
+}
+
+func (m *AuthManager) pinnedAccountNotLoggedInError() error {
+	accounts, _, err := m.Accounts()
+	if err != nil {
+		return &PinnedAccountNotLoggedInError{Account: m.pinnedSelector}
+	}
+	known := make([]string, 0, len(accounts))
+	for _, account := range accounts {
+		if account.Handle != "" {
+			known = append(known, account.Handle)
+		} else if account.DID != "" {
+			known = append(known, account.DID)
+		}
+	}
+	return &PinnedAccountNotLoggedInError{Account: m.pinnedSelector, Known: known}
 }
 
 func (m *AuthManager) lookupAccount(selector string) (Account, sessionSource, error) {
@@ -425,6 +489,7 @@ func (m *AuthManager) FinishLogin(ctx context.Context, query url.Values) error {
 			return err
 		}
 		m.selector = did
+		m.pinnedSelector = ""
 		return nil
 	}
 	if err = m.store.SetAccountHandle(did, handle); err != nil {
@@ -509,6 +574,9 @@ func (m *AuthManager) OAuthSessionHasScope(ctx context.Context, scope string) (h
 func (m *AuthManager) PeekViewerAuthReady(ctx context.Context) (string, error) {
 	account, source, err := m.activeAccount()
 	if errors.Is(err, ErrNotAuthenticated) {
+		return "", nil
+	}
+	if _, pinnedMissing := errors.AsType[*PinnedAccountNotLoggedInError](err); pinnedMissing {
 		return "", nil
 	}
 	if err != nil {
@@ -755,10 +823,12 @@ func (m *AuthManager) LogoutAll(ctx context.Context) error {
 	if len(accounts) == 0 && !hasFileAccount {
 		return ErrNotAuthenticated
 	}
-	originalSelector, originalActAs := m.selector, m.actAsSelector
+	originalSelector, originalPinned, originalActAs := m.selector, m.pinnedSelector, m.actAsSelector
+	m.pinnedSelector = ""
 	m.actAsSelector = ""
 	defer func() {
 		m.selector = originalSelector
+		m.pinnedSelector = originalPinned
 		m.actAsSelector = originalActAs
 	}()
 	var errs []error

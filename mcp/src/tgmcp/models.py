@@ -387,6 +387,7 @@ class AuthStatusResult(TGOutput):
     status: str = ""
     did: str = ""
     handle: str = ""
+    pinned: bool = False
     controller_did: str = ""
     controller_handle: str = ""
 
@@ -397,9 +398,24 @@ class AuthLogoutResult(TGOutput):
 
 class AuthAccountResult(TGOutput):
     active: bool
+    pinned: bool = False
     did: str
     handle: str
     method: str
+    warnings: list[str] | None = Field(default_factory=list)
+
+
+class AuthSetupGitResult(TGOutput):
+    repo: str
+    knot: str
+    credential_config: str
+    use_http_path_config: str = ""
+    credential_configs: list[str] | None = Field(default_factory=list)
+    use_http_path_configs: list[str] | None = Field(default_factory=list)
+    helper: str
+    pinned_did: str = ""
+    pinned_handle: str = ""
+    warnings: list[str] | None = Field(default_factory=list)
 
 
 class AuthAccountListResult(RootModel[list[AuthAccountResult] | None]):
