@@ -26,7 +26,7 @@ func accountTools() []tool {
 			`Check whether the tg account is logged in. Ask the user to run tg auth login <handle> if needed.`,
 		),
 		define("list_accounts", readOnly, "auth list", (*call).listAccounts,
-			`List saved tg accounts. Pass a handle or DID as as_account on any tool to choose its identity for one call. Active marks the CLI default. Use auth_status to check the effective identity.`,
+			`List locally saved handles and DIDs for as_account. Use the DID if a handle has changed or appears more than once. Active marks the CLI default. Use auth_status to check the effective identity.`,
 		),
 		define("auth_dir", readOnly, "auth dir", (*call).authDir,
 			`Inspect the directory where tg stores file-backed (--insecure) credentials.`,
@@ -154,7 +154,7 @@ func (c *call) authStatus(ctx context.Context) (*backend.AuthStatusResult, error
 }
 
 func (c *call) listAccounts(ctx context.Context) (*accountList, error) {
-	accounts, err := c.service.AuthAccounts(ctx)
+	accounts, err := c.service.SavedAuthAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}

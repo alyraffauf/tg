@@ -28,9 +28,11 @@ Tools call tg's Go services directly. The standalone server needs no separate
 
 ## Accounts
 
-Use `list_accounts` to find saved handles and DIDs. Its `active` field marks
-the CLI default and `pinned` marks the account configured in the server's
-checkout. Use `auth_status` to check which account a call will use.
+Use `list_accounts` to find the handles and DIDs saved on the host. A saved
+handle can differ from the current public handle shown by `tg auth list`.
+Use the DID if a handle has changed or appears more than once. The `active`
+field marks the CLI default and `pinned` marks the account configured in the
+server's checkout. Use `auth_status` to check which account a call will use.
 
 Every tool accepts an optional `as_account` handle or DID. For example,
 `list_repos` with these arguments uses Alice's credentials to list Bob's

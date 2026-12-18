@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
+	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/zalando/go-keyring"
 
@@ -206,6 +207,42 @@ func TestAccountSelectionBetweenCalls(t *testing.T) {
 	t.Setenv("TGMCP_ACCOUNT", "alice.example")
 	check(start(settingsFor(termui.FlagSettings{}), dir), "alice.example")
 	check(start(settingsFor(termui.FlagSettings{AccountSet: true, Account: "bob.example"}), dir), "bob.example")
+}
+
+func TestListAccountsReturnsSavedSelectorsAfterRename(t *testing.T) {
+	_, accounts := setupAccounts(t)
+	t.Chdir(t.TempDir())
+	cfg := localSettings(t)
+	var list call
+	if err := list.configure(t.Context(), cfg.flags); err != nil {
+		t.Fatal(err)
+	}
+	// Alice's new public handle is still saved locally for Bob.
+	directory := identity.NewMockDirectory()
+	directory.Insert(identity.Identity{DID: syntax.DID(accounts["alice.example"]), Handle: "bob.example"})
+	list.service.Resolver = &atproto.Resolver{Directory: directory}
+	display, err := list.service.AuthAccounts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range display {
+		if row.DID == accounts["alice.example"] && row.Handle != "bob.example" {
+			t.Fatalf("CLI did not resolve the current handle: %+v", row)
+		}
+	}
+	saved, err := list.listAccounts(t.Context())
+	if err != nil || len(*saved) != len(accounts) {
+		t.Fatalf("list_accounts = %v, %v", saved, err)
+	}
+	for _, row := range *saved {
+		next := call{values: map[string]any{"as_account": row.Handle}}
+		if err := next.configure(t.Context(), cfg.flags); err != nil {
+			t.Fatal(err)
+		}
+		if did, err := next.service.CurrentDID(t.Context()); err != nil || did != row.DID {
+			t.Errorf("as_account %q selected %q, want %q: %v", row.Handle, did, row.DID, err)
+		}
+	}
 }
 
 func TestCheckoutAccountIsolation(t *testing.T) {
