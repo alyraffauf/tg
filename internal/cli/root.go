@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/alyraffauf/tg/internal/app"
 )
@@ -39,6 +40,7 @@ type rootDefaults struct {
 	quiet           bool
 	logger          *slog.Logger
 	templates       templateConfig
+	resolved        *resolvedConfig
 }
 
 func NewRoot(service *app.Service) *cobra.Command {
@@ -100,7 +102,7 @@ func newRootWithDefaults(service *app.Service, defaults rootDefaults) *cobra.Com
 	_ = rootCmd.RegisterFlagCompletionFunc("interactive", completeStaticValues("auto", "always", "never"))
 
 	auth := newAuthCommand(service)
-	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthSetupGitCommand(service, defaults.explicitAccount, defaults.accountExplicit), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
+	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthDirCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthSetupGitCommand(service, defaults.explicitAccount, defaults.accountExplicit), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
 	rootCmd.AddCommand(auth)
 
 	issue := newIssueCommand(service)
@@ -143,9 +145,7 @@ func newRootWithDefaults(service *app.Service, defaults rootDefaults) *cobra.Com
 
 	stringsCmd := newStringCommand(service)
 	stringsCmd.AddCommand(newStringCreateCommand(service), newStringListCommand(service), newStringViewCommand(service), newStringDeleteCommand(service))
-	configCmd := newConfigCommand()
-	configCmd.AddCommand(newConfigTemplatesCommand())
-	rootCmd.AddCommand(stringsCmd, configCmd, newActorCommand(service), newKnotCommand(service), newIdentityCommand(service), newRecordCommand(service), newStreamCommand(service), newAPICommand(service), newBrowseCommand(service), newSkillCommand(service), newCompletionCommand(service), newManCommand(service))
+	rootCmd.AddCommand(stringsCmd, newConfigCommand(service, defaults.resolved), newActorCommand(service), newKnotCommand(service), newIdentityCommand(service), newRecordCommand(service), newStreamCommand(service), newAPICommand(service), newBrowseCommand(service), newSkillCommand(service), newCompletionCommand(service), newManCommand(service))
 	return rootCmd
 }
 
@@ -163,63 +163,12 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 	prevTerminalConfig := getTerminalConfig()
 	defer setTerminalConfig(prevTerminalConfig)
 	applyEarlyColorFlag(flags, prevTerminalConfig)
-	cfg, err := loadConfig(flags)
+	root, cleanup, err := buildRootForFlags(flags, output, errorOutput)
 	if err != nil {
 		renderError(errorOutput, err)
 		return err
 	}
-	setTerminalConfig(cfg.UI)
-	loggers, err := app.ConfigureLogging(errorOutput, app.LogConfig{
-		Verbosity: cfg.Verbose,
-		Debug:     cfg.Debug,
-		Filter:    cfg.Log,
-	})
-	if err != nil {
-		renderError(errorOutput, err)
-		return err
-	}
-	defaultLoggerMu.Lock()
-	prevDefault := slog.Default()
-	slog.SetDefault(loggers.Default)
-	defer func() {
-		slog.SetDefault(prevDefault)
-		defaultLoggerMu.Unlock()
-	}()
-
-	loggers.CLI.Debug("configured cli",
-		"appview", cfg.Appview,
-		"via", cfg.Via,
-		"read_auth", cfg.ReadAuth,
-		"quiet", cfg.Quiet,
-		"verbose", cfg.Verbose,
-		"debug", cfg.Debug,
-	)
-	progressOutput := output
-	if flags.StructuredOutput || (cfg.Templates.Default != "" && cfg.Templates.Default != "default") {
-		progressOutput = errorOutput
-	}
-	service := app.NewWithOptions(cfg.Appview, app.Options{
-		Stdout:         progressOutput,
-		Stderr:         errorOutput,
-		RequestTimeout: cfg.RequestTimeout,
-		Loggers:        loggers,
-		Quiet:          cfg.Quiet,
-	})
-	if err = configureService(service, cfg); err != nil {
-		renderError(errorOutput, err)
-		return err
-	}
-	root := newRootWithDefaults(service, rootDefaults{
-		knot:            cfg.Knot,
-		sshPort:         cfg.SSHPort,
-		protocol:        cfg.Protocol,
-		explicitAccount: cfg.Account,
-		accountExplicit: cfg.AccountExplicit,
-		quiet:           cfg.Quiet,
-		logger:          loggers.CLI,
-		templates:       cfg.Templates,
-	})
-	root.SetContext(withUISettings(context.Background(), cfg.UISettings))
+	defer cleanup()
 	root.SetArgs(arguments)
 	root.SetIn(input)
 	root.SetOut(output)
@@ -246,10 +195,93 @@ func applyEarlyColorFlag(flags flagSettings, base terminalConfig) {
 	}
 }
 
-func configureService(service *app.Service, cfg settings) error {
+func buildRootForFlags(flags flagSettings, output, errorOutput io.Writer) (*cobra.Command, func(), error) {
+	noop := func() {}
+	if flags.SkipConfigLoad {
+		pathResult, pathErr := inspectConfigPath(flags)
+		templates := templateConfig{Default: "default"}
+		if flags.TemplateSet {
+			templates.Default = flags.Template
+		}
+		return newRootWithDefaults(&app.Service{}, rootDefaults{
+			sshPort:   "22",
+			protocol:  "ssh",
+			quiet:     flags.Quiet,
+			templates: templates,
+			resolved: &resolvedConfig{
+				settings: settings{Templates: templates},
+				path:     pathResult,
+				pathErr:  pathErr,
+			},
+		}), noop, nil
+	}
+	resolvedCfg, err := loadResolvedConfig(flags)
+	if err != nil {
+		return nil, noop, err
+	}
+	cfg := resolvedCfg.settings
+	setTerminalConfig(cfg.UI)
+	loggers, err := app.ConfigureLogging(errorOutput, app.LogConfig{
+		Verbosity: cfg.Verbose,
+		Debug:     cfg.Debug,
+		Filter:    cfg.Log,
+	})
+	if err != nil {
+		return nil, noop, err
+	}
+	defaultLoggerMu.Lock()
+	prevDefault := slog.Default()
+	slog.SetDefault(loggers.Default)
+	cleanup := func() {
+		slog.SetDefault(prevDefault)
+		defaultLoggerMu.Unlock()
+	}
+
+	loggers.CLI.Debug("configured cli",
+		"appview", cfg.Appview,
+		"via", cfg.Via,
+		"read_auth", cfg.ReadAuth,
+		"quiet", cfg.Quiet,
+		"verbose", cfg.Verbose,
+		"debug", cfg.Debug,
+	)
+	progressOutput := output
+	if flags.StructuredOutput || (cfg.Templates.Default != "" && cfg.Templates.Default != "default") {
+		progressOutput = errorOutput
+	}
+	service := app.NewWithOptions(cfg.Appview, app.Options{
+		Stdout:         progressOutput,
+		Stderr:         errorOutput,
+		RequestTimeout: cfg.RequestTimeout,
+		Loggers:        loggers,
+		Quiet:          cfg.Quiet,
+	})
+	if err = configureService(service, &resolvedCfg); err != nil {
+		cleanup()
+		return nil, noop, err
+	}
+	root := newRootWithDefaults(service, rootDefaults{
+		knot:            cfg.Knot,
+		sshPort:         cfg.SSHPort,
+		protocol:        cfg.Protocol,
+		explicitAccount: cfg.Account,
+		accountExplicit: cfg.AccountExplicit,
+		quiet:           cfg.Quiet,
+		logger:          loggers.CLI,
+		templates:       cfg.Templates,
+		resolved:        &resolvedCfg,
+	})
+	root.SetContext(withUISettings(context.Background(), cfg.UISettings))
+	return root, cleanup, nil
+}
+
+func configureService(service *app.Service, resolvedCfg *resolvedConfig) error {
+	cfg := resolvedCfg.settings
 	if cfg.AccountExplicit {
 		service.SetAccount(cfg.Account)
-	} else if service.ApplyPinnedAccount(context.Background()) == "" && cfg.Account != "" {
+	} else if pinned := service.ApplyPinnedAccount(context.Background()); pinned != "" {
+		resolvedCfg.applyPinnedAccount(pinned)
+	} else if cfg.Account != "" {
 		service.SetAccount(cfg.Account)
 	}
 	service.SetActAs(cfg.ActAs)
@@ -300,7 +332,17 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	if err := command.ParseFlags(args); err != nil && !completing {
 		return flagSettings{}, err
 	}
-	flags := root.PersistentFlags()
+	parsed := flagSettingsFromFlagSet(root.PersistentFlags())
+	if prettyOutput, _ := command.Flags().GetBool("pretty"); prettyOutput {
+		parsed.StructuredOutput = true
+	}
+	if !completing && command.CommandPath() == "tg config path" {
+		parsed.SkipConfigLoad = true
+	}
+	return parsed, nil
+}
+
+func flagSettingsFromFlagSet(flags *pflag.FlagSet) flagSettings {
 	config, _ := flags.GetString("config")
 	configFiles, _ := flags.GetStringArray("config-file")
 	configOverrides, _ := flags.GetStringArray("config-set")
@@ -332,7 +374,6 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	nonInteractive, _ := flags.GetBool("non-interactive")
 	jsonOutput, _ := flags.GetBool("json")
 	markdownOutput, _ := flags.GetBool("markdown")
-	prettyOutput, _ := command.Flags().GetBool("pretty")
 	templateFlag, _ := flags.GetString("template")
 	templateSet := flags.Changed("template")
 	return flagSettings{
@@ -369,8 +410,8 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		Editor: editorCmd, EditorSet: flags.Changed("editor"),
 		Interactive: interactive, InteractiveSet: flags.Changed("interactive"),
 		NonInteractive: nonInteractive, NonInteractiveSet: flags.Changed("non-interactive"),
-		StructuredOutput: jsonOutput || markdownOutput || prettyOutput || (templateSet && templateFlag != "default"),
-	}, nil
+		StructuredOutput: jsonOutput || markdownOutput || (templateSet && templateFlag != "default"),
+	}
 }
 
 func configureRoot(rootCmd *cobra.Command) {

@@ -727,6 +727,47 @@ type AuthSetupGitResult struct {
 	Warnings           []string `json:"warnings,omitempty"`
 }
 
+// AuthDirResult describes the directory where tg stores file-backed credentials.
+type AuthDirResult struct {
+	Path            string `json:"path"`
+	Exists          bool   `json:"exists"`
+	CredentialsFile string `json:"credentialsFile"`
+	DefaultStorage  string `json:"defaultStorage"`
+}
+
+// Config origin source constants.
+const (
+	ConfigSourceDefault = "default"
+	ConfigSourceConfig  = "config"
+	ConfigSourceGit     = "git"
+	ConfigSourceEnv     = "env"
+	ConfigSourceFlag    = "flag"
+)
+
+// ConfigSetting describes one resolved configuration setting and its origin.
+type ConfigSetting struct {
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	Default   string `json:"default"`
+	IsDefault bool   `json:"isDefault"`
+	Source    string `json:"source"`
+	Origin    string `json:"origin,omitempty"`
+}
+
+// ConfigListResult is returned by config list.
+type ConfigListResult struct {
+	ConfigPath string          `json:"configPath,omitempty"`
+	Items      []ConfigSetting `json:"items"`
+}
+
+// ConfigPathResult is returned by config path.
+type ConfigPathResult struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+	Source string `json:"source"`
+	Origin string `json:"origin,omitempty"`
+}
+
 // GitCredentialResult contains credentials for a Git HTTPS request.
 // MatchesRequestedHost is false when the request is not for the current
 // repository's recorded Knot.

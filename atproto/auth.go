@@ -414,7 +414,8 @@ func NewAuthManagerWithLogger(httpClient *http.Client, authLogger, httpLogger *s
 		app.Dir = dir
 	}
 	// Best-effort: --insecure login reports unavailable file storage.
-	insecureStore, _ := newInsecureFileStore()
+	// Use lazy open so read-only commands never create or chmod $XDG_DATA_HOME/tg.
+	insecureStore, _ := openInsecureFileStore()
 	return &AuthManager{
 		app:           app,
 		store:         store,

@@ -234,6 +234,37 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
   - **Color values:** `"default"`, `#RGB`, `#RRGGBB`, `ansi-color-0` through `ansi-color-255`, or standard 16 ANSI color names (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, with optional `bright ` prefix).
   - **Supported keys:** built-in semantic keys (`heading`, `title`, `bold`, `identifier` (`id`), `muted` (`punct`), `subtle` (`rest`), `rule`, `accent` (`prefix`), `active`, `warning` (`warning heading`), `error` (`error heading`), `link` (`hyperlink`), `directory`, `commit` (`commit-hash`), `symlink`, `submodule`, `state open`, `state closed`, `state completed`, `state merged`, `state draft`, `status success`, `status failed`, `status timeout`, `status running`, `status pending`, `status blocked`, `status cancelled`, `json key`, `json string`, `json number`, `json bool`, `json null`, `json punct`, `diff header`, `diff hunk`, `diff added`, `diff removed`) as well as any custom space-separated label selector used with `label("...", expr)` in [Output Templates & Aliases](/cookbooks/templates/).
 
+## Inspecting configuration
+
+Use `tg config` to inspect the active config file path and effective settings:
+
+```bash
+# Print the resolved config file path
+tg config path
+
+# List explicitly configured settings with their origins
+tg config list --show-origin
+
+# List every setting, including built-in defaults
+tg config list --include-defaults --show-origin
+
+# Filter a dotted section (such as [ui] or [write])
+tg config list ui --include-defaults --show-origin
+tg config list write --include-defaults --show-origin
+
+# Print one effective setting
+tg config get appview
+tg config get ui.color
+tg config get write.retries
+```
+
+Pass `--json` to `tg config list` or `tg config get` for structured output
+including each setting's effective value, default value, source (`default`,
+`config`, `git`, `env`, or `flag`), and origin. Pass `--json` to `tg config path`
+for the resolved path, whether the file exists, and its source/origin. An empty
+`knot` value means repository creation selects `knot1.tangled.sh` automatically
+through the `tangled.org` proxy.
+
 ## Environment variables
 
 | Variable                             | Config key                | Purpose                                                                                                          |

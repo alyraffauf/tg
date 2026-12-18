@@ -26,6 +26,17 @@ const (
 	configOverrideFl = "--config-set"
 )
 
+const (
+	configRankStandardEnv = iota + 1
+	configRankPrimaryFile
+	configRankEnv
+	configRankEnvFiles
+	configRankFlagFiles
+	configRankEnvOverrides
+	configRankFlagOverrides
+	configRankFlag
+)
+
 // configTable holds arbitrary decoded TOML configuration tables.
 //
 //nolint:forbidigo // TOML configuration tables store arbitrary dynamic values across layers
@@ -35,6 +46,12 @@ type configTable map[string]any
 //
 //nolint:forbidigo // TOML configuration entries store arbitrary dynamic values across layers
 type configValue any
+
+type configOrigin struct {
+	source string
+	origin string
+	rank   int
+}
 
 // settings holds resolved CLI configuration values in increasing precedence:
 // defaults, standard environment variables (PAGER, VISUAL, EDITOR), primary
@@ -127,10 +144,23 @@ type flagSettings struct {
 	NonInteractive     bool
 	NonInteractiveSet  bool
 	StructuredOutput   bool
+	SkipConfigLoad     bool
 	ConfigSet          bool
 	AppviewSet         bool
 	WebURLSet          bool
 	AccountSet         bool
+}
+
+type resolvedConfigPath struct {
+	result app.ConfigPathResult
+	err    error
+}
+
+type resolvedConfig struct {
+	settings settings
+	entries  []app.ConfigSetting
+	path     app.ConfigPathResult
+	pathErr  error
 }
 
 var envKeyMappings = []struct {
@@ -165,45 +195,46 @@ var uiEnvKeyMappings = []struct {
 }
 
 func loadConfig(flags flagSettings) (settings, error) {
-	merged := defaultConfigTable()
-	uiValues := standardEnvUIValues()
-
-	if err := applyPrimaryConfigLayer(merged, &uiValues, flags); err != nil {
-		return settings{}, err
-	}
-	accountExplicit := applyEnvLayer(merged, &uiValues)
-	if setAccount, err := applyAdditionalConfigFiles(merged, &uiValues, splitConfigFileList(os.Getenv(configFilesEnv)), configFilesEnv); err != nil {
-		return settings{}, err
-	} else if setAccount {
-		accountExplicit = true
-	}
-	if setAccount, err := applyAdditionalConfigFiles(merged, &uiValues, flags.ConfigFiles, configFileFlag); err != nil {
-		return settings{}, err
-	} else if setAccount {
-		accountExplicit = true
-	}
-	if setAccount, err := applyConfigOverrides(merged, &uiValues, splitConfigOverrideLines(os.Getenv(configItemsEnv)), configItemsEnv); err != nil {
-		return settings{}, err
-	} else if setAccount {
-		accountExplicit = true
-	}
-	if setAccount, err := applyConfigOverrides(merged, &uiValues, flags.ConfigOverrides, configOverrideFl); err != nil {
-		return settings{}, err
-	} else if setAccount {
-		accountExplicit = true
-	}
-	if applyFlagLayer(merged, flags) {
-		accountExplicit = true
-	}
-
-	resolved, err := resolveSettings(merged, uiValues, flags, accountExplicit, shouldDeferColorErrors(flags))
+	resolved, err := loadResolvedConfig(flags)
 	if err != nil {
 		return settings{}, err
 	}
+	return resolved.settings, nil
+}
+
+func loadResolvedConfig(flags flagSettings) (resolvedConfig, error) {
+	merged := defaultConfigTable()
+	uiValues := standardEnvUIValues()
+	origins := make(map[string]configOrigin, len(knownConfigKeys)+len(knownWriteKeys)+len(knownUIKeys)+4)
+	recordStandardEnvUIOrigins(origins)
+
+	primaryPath, err := applyPrimaryConfigLayer(merged, &uiValues, origins, flags)
+	if err != nil {
+		return resolvedConfig{}, err
+	}
+	accountExplicit, err := applyLayeredSources(merged, &uiValues, origins, flags)
+	if err != nil {
+		return resolvedConfig{}, err
+	}
+	resolved, err := resolveSettings(merged, uiValues, origins, flags, accountExplicit, shouldDeferColorErrors(flags))
+	if err != nil {
+		return resolvedConfig{}, err
+	}
 	if flags.TemplateSet {
 		resolved.Templates.Default = flags.Template
+		origins["ui.template"] = configOrigin{source: app.ConfigSourceFlag, origin: "--template", rank: configRankFlag}
 	}
-	return resolved, nil
+	if orig, ok := origins["ui.template"]; !ok || orig.source == "" {
+		if fallback, ok := origins["template"]; ok && fallback.source != "" {
+			origins["ui.template"] = fallback
+		}
+	}
+	return resolvedConfig{
+		settings: resolved,
+		entries:  buildConfigEntries(resolved, origins),
+		path:     primaryPath.result,
+		pathErr:  primaryPath.err,
+	}, nil
 }
 
 func shouldDeferColorErrors(flags flagSettings) bool {
@@ -211,6 +242,46 @@ func shouldDeferColorErrors(flags flagSettings) bool {
 		return true
 	}
 	return flags.TemplateSet && (flags.Template == "json" || flags.Template == "markdown")
+}
+
+func applyLayeredSources(merged configTable, uiValues *configFileUIValues, origins map[string]configOrigin, flags flagSettings) (bool, error) {
+	accountExplicit := applyEnvLayer(merged, uiValues, origins)
+	if setAccount, err := applyAdditionalConfigFiles(merged, uiValues, origins, splitConfigFileList(os.Getenv(configFilesEnv)), configFilesEnv, configRankEnvFiles); err != nil {
+		return false, err
+	} else if setAccount {
+		accountExplicit = true
+	}
+	if setAccount, err := applyAdditionalConfigFiles(merged, uiValues, origins, flags.ConfigFiles, configFileFlag, configRankFlagFiles); err != nil {
+		return false, err
+	} else if setAccount {
+		accountExplicit = true
+	}
+	if setAccount, err := applyConfigOverrides(merged, uiValues, origins, splitConfigOverrideLines(os.Getenv(configItemsEnv)), configItemsEnv, app.ConfigSourceEnv, configRankEnvOverrides); err != nil {
+		return false, err
+	} else if setAccount {
+		accountExplicit = true
+	}
+	if setAccount, err := applyConfigOverrides(merged, uiValues, origins, flags.ConfigOverrides, configOverrideFl, app.ConfigSourceFlag, configRankFlagOverrides); err != nil {
+		return false, err
+	} else if setAccount {
+		accountExplicit = true
+	}
+	if applyFlagLayer(merged, origins, flags) {
+		accountExplicit = true
+	}
+	return accountExplicit, nil
+}
+
+func (c *resolvedConfig) applyPinnedAccount(pinned string) {
+	if pinned == "" {
+		return
+	}
+	for i := range c.entries {
+		if c.entries[i].Key == "account" {
+			c.entries[i] = newConfigSetting("account", pinned, "", app.ConfigSourceGit, "tangled.user")
+			return
+		}
+	}
 }
 
 var writeEnvKeyMappings = []struct {
@@ -292,24 +363,41 @@ var knownWriteKeys = map[string]struct{}{
 	"on-attest-failure": {},
 }
 
-func applyPrimaryConfigLayer(merged configTable, uiValues *configFileUIValues, flags flagSettings) error {
-	configPath := flags.ConfigPath
-	explicitConfig := flags.ConfigSet || configPath != ""
-	if !explicitConfig {
-		configPath = os.Getenv("TG_CONFIG")
-		explicitConfig = configPath != ""
+var knownUIKeys = map[string]struct{}{
+	"color":      {},
+	"hyperlinks": {},
+	"graphics":   {},
+	"template":   {},
+}
+
+func knownSectionKeys(section string) map[string]struct{} {
+	switch section {
+	case "write":
+		return knownWriteKeys
+	case "ui":
+		return knownUIKeys
+	default:
+		return nil
 	}
+}
+
+func applyPrimaryConfigLayer(merged configTable, uiValues *configFileUIValues, origins map[string]configOrigin, flags flagSettings) (resolvedConfigPath, error) {
+	pathResult, explicitConfig, pathErr := resolveConfigFile(flags)
 	if explicitConfig {
-		if configPath == "" {
-			return fmt.Errorf("read config %q: path must not be empty", configPath)
+		if pathErr != nil {
+			return resolvedConfigPath{err: pathErr}, fmt.Errorf("read config %q: %w", flags.ConfigPath, pathErr)
 		}
-		table, err := readConfigFile(configPath)
+		table, err := readConfigFile(pathResult.Path)
 		if err != nil {
-			return fmt.Errorf("read config %q: %w", configPath, err)
+			return resolvedConfigPath{}, fmt.Errorf("read config %q: %w", pathResult.Path, err)
 		}
 		applyTableUIValues(uiValues, table)
-		mergeConfigTable(merged, normalizeKnownTopLevelKeys(table))
-		return nil
+		recordTableUIOrigins(origins, table, app.ConfigSourceConfig, pathResult.Path, configRankPrimaryFile)
+		normalized := normalizeKnownTopLevelKeys(table)
+		mergeConfigTable(merged, normalized)
+		recordTableOrigins(origins, normalized, app.ConfigSourceConfig, pathResult.Path, configRankPrimaryFile)
+		pathResult.Exists = true
+		return resolvedConfigPath{result: pathResult}, nil
 	}
 	for _, dir := range configSearchDirs() {
 		for _, filename := range []string{configName + "." + configType, configName} {
@@ -319,61 +407,233 @@ func applyPrimaryConfigLayer(merged configTable, uiValues *configFileUIValues, f
 				continue
 			}
 			if err != nil {
-				return fmt.Errorf("read config %q: %w", candidate, err)
+				return resolvedConfigPath{}, fmt.Errorf("read config %q: %w", candidate, err)
 			}
 			applyTableUIValues(uiValues, table)
-			mergeConfigTable(merged, normalizeKnownTopLevelKeys(table))
-			return nil
+			recordTableUIOrigins(origins, table, app.ConfigSourceConfig, candidate, configRankPrimaryFile)
+			normalized := normalizeKnownTopLevelKeys(table)
+			mergeConfigTable(merged, normalized)
+			recordTableOrigins(origins, normalized, app.ConfigSourceConfig, candidate, configRankPrimaryFile)
+			pathResult.Path = candidate
+			pathResult.Exists = true
+			return resolvedConfigPath{result: pathResult}, nil
 		}
 	}
-	return nil
+	return resolvedConfigPath{result: pathResult, err: pathErr}, nil
 }
 
-func applyEnvLayer(merged configTable, uiValues *configFileUIValues) bool {
+// inspectConfigPath resolves the active primary config file path and checks
+// whether it exists on disk without parsing settings or accessing Git.
+func inspectConfigPath(flags flagSettings) (app.ConfigPathResult, error) {
+	pathResult, explicitConfig, err := resolveConfigFile(flags)
+	if err != nil {
+		return app.ConfigPathResult{}, err
+	}
+	if explicitConfig {
+		info, statErr := os.Stat(pathResult.Path)
+		pathResult.Exists = statErr == nil && !info.IsDir()
+		return pathResult, nil
+	}
+	for _, dir := range configSearchDirs() {
+		for _, filename := range []string{configName + "." + configType, configName} {
+			candidate := filepath.Join(dir, filename)
+			info, statErr := os.Stat(candidate)
+			if statErr == nil && !info.IsDir() {
+				pathResult.Path = candidate
+				pathResult.Exists = true
+				return pathResult, nil
+			}
+		}
+	}
+	return pathResult, nil
+}
+
+func resolveConfigFile(flags flagSettings) (pathResult app.ConfigPathResult, explicit bool, pathErr error) {
+	if flags.ConfigSet || flags.ConfigPath != "" {
+		if strings.TrimSpace(flags.ConfigPath) == "" {
+			return app.ConfigPathResult{}, true, errors.New("path must not be empty")
+		}
+		return app.ConfigPathResult{
+			Path:   flags.ConfigPath,
+			Source: app.ConfigSourceFlag,
+			Origin: "--config",
+		}, true, nil
+	}
+	if envPath := os.Getenv("TG_CONFIG"); envPath != "" {
+		return app.ConfigPathResult{
+			Path:   envPath,
+			Source: app.ConfigSourceEnv,
+			Origin: "TG_CONFIG",
+		}, true, nil
+	}
+	defaultPath, err := defaultConfigPath()
+	return app.ConfigPathResult{
+		Path:   defaultPath,
+		Source: app.ConfigSourceDefault,
+	}, false, err
+}
+
+func defaultConfigPath() (string, error) {
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "tg", configName+"."+configType), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("locate home directory: %w", err)
+	}
+	return filepath.Join(home, ".config", "tg", configName+"."+configType), nil
+}
+
+func tracksSectionKeyOrigin(section, subKey string, value configValue) bool {
+	if section == "ui" && subKey == "template" {
+		s, ok := value.(string)
+		return ok && s != ""
+	}
+	return true
+}
+
+func recordTableOrigins(origins map[string]configOrigin, table configTable, source, origin string, rank int) {
+	entry := configOrigin{source: source, origin: origin, rank: rank}
+	for key, value := range table {
+		if _, known := knownConfigKeys[key]; known {
+			origins[key] = entry
+			continue
+		}
+		if key == "template" {
+			if s, ok := value.(string); ok && s != "" {
+				origins["template"] = entry
+			}
+			continue
+		}
+		recordSectionTableOrigins(origins, key, value, entry)
+	}
+}
+
+func recordSectionTableOrigins(origins map[string]configOrigin, section string, value configValue, entry configOrigin) {
+	sectionKeys := knownSectionKeys(section)
+	if sectionKeys == nil {
+		return
+	}
+	nested, ok := asConfigTable(value)
+	if !ok {
+		return
+	}
+	for subKey, subVal := range nested {
+		if _, known := sectionKeys[subKey]; known && tracksSectionKeyOrigin(section, subKey, subVal) {
+			origins[section+"."+subKey] = entry
+		}
+	}
+}
+
+func recordStandardEnvUIOrigins(origins map[string]configOrigin) {
+	if _, ok := lookupEnv("PAGER"); ok {
+		origins["pager"] = configOrigin{source: app.ConfigSourceEnv, origin: "PAGER", rank: configRankStandardEnv}
+	}
+	if value, ok := lookupEnv("VISUAL"); ok && strings.TrimSpace(value) != "" {
+		origins["editor"] = configOrigin{source: app.ConfigSourceEnv, origin: "VISUAL", rank: configRankStandardEnv}
+	} else if value, ok := lookupEnv("EDITOR"); ok && strings.TrimSpace(value) != "" {
+		origins["editor"] = configOrigin{source: app.ConfigSourceEnv, origin: "EDITOR", rank: configRankStandardEnv}
+	}
+}
+
+func recordTGEnvUIOrigins(origins map[string]configOrigin) {
+	if _, ok := lookupEnv("TG_PAGER"); ok {
+		origins["pager"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_PAGER", rank: configRankEnv}
+	}
+	if _, ok := lookupEnv("TG_DIFF_PAGER"); ok {
+		origins["diff-pager"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_DIFF_PAGER", rank: configRankEnv}
+	}
+	if value, ok := lookupEnv("TG_EDITOR"); ok && strings.TrimSpace(value) != "" {
+		origins["editor"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_EDITOR", rank: configRankEnv}
+	}
+	if value, ok := lookupEnv("TG_INTERACTIVE"); ok && strings.TrimSpace(value) != "" {
+		origins["interactive"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_INTERACTIVE", rank: configRankEnv}
+	}
+}
+
+func recordTableUIOrigins(origins map[string]configOrigin, table configTable, source, origin string, rank int) {
+	entry := configOrigin{source: source, origin: origin, rank: rank}
+	for _, key := range []string{"pager", "diff-pager", "editor", "interactive"} {
+		if _, ok := lookupTableUIValue(table, key); ok {
+			origins[key] = entry
+		}
+	}
+}
+
+func recordOverrideUIOrigin(origins map[string]configOrigin, path []string, originSource, source string, rank int) {
+	var key string
+	switch len(path) {
+	case 1:
+		key = strings.ToLower(path[0])
+	case 2:
+		if !strings.EqualFold(path[0], "ui") {
+			return
+		}
+		key = strings.ToLower(path[1])
+	default:
+		return
+	}
+	switch key {
+	case "pager", "diff-pager", "editor", "interactive":
+		origins[key] = configOrigin{source: originSource, origin: source, rank: rank}
+	}
+}
+
+func applyEnvLayer(merged configTable, uiValues *configFileUIValues, origins map[string]configOrigin) bool {
 	for _, mapping := range envKeyMappings {
 		if value := os.Getenv(mapping.env); value != "" {
 			merged[mapping.key] = value
+			origins[mapping.key] = configOrigin{source: app.ConfigSourceEnv, origin: mapping.env, rank: configRankEnv}
 		}
 	}
 	if value, present := os.LookupEnv("TG_VERBOSE"); present {
 		merged["verbose"] = value
+		origins["verbose"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_VERBOSE", rank: configRankEnv}
 	}
 	if value, present := os.LookupEnv("TG_LOG"); present {
 		merged["log"] = value
+		origins["log"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_LOG", rank: configRankEnv}
 	}
 	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
 		merged["jetstream"] = value
+		origins["jetstream"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_JETSTREAM", rank: configRankEnv}
 	}
-	applyNestedEnvLayer(merged, uiValues)
+	applyNestedEnvLayer(merged, uiValues, origins)
 	if value, present := os.LookupEnv("TG_ACCOUNT"); present && strings.TrimSpace(value) != "" {
 		merged["account"] = value
+		origins["account"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_ACCOUNT", rank: configRankEnv}
 		return true
 	}
 	return false
 }
 
-func applyNestedEnvLayer(merged configTable, uiValues *configFileUIValues) {
+func applyNestedEnvLayer(merged configTable, uiValues *configFileUIValues, origins map[string]configOrigin) {
 	for _, mapping := range writeEnvKeyMappings {
 		if value := os.Getenv(mapping.env); value != "" {
 			setConfigPath(merged, []string{"write", mapping.key}, value)
+			origins["write."+mapping.key] = configOrigin{source: app.ConfigSourceEnv, origin: mapping.env, rank: configRankEnv}
 		}
 	}
 	for _, mapping := range uiEnvKeyMappings {
 		if value, ok := lookupEnv(mapping.env); ok && value != "" {
 			setConfigPath(merged, mapping.path, value)
+			origins[mapping.path[0]+"."+mapping.path[1]] = configOrigin{source: app.ConfigSourceEnv, origin: mapping.env, rank: configRankEnv}
 		}
 	}
 	applyTGEnvUIValues(uiValues)
+	recordTGEnvUIOrigins(origins)
 	if value, present := os.LookupEnv("TG_TEMPLATE"); present && strings.TrimSpace(value) != "" {
 		merged["template"] = value
 		setConfigPath(merged, []string{"ui", "template"}, value)
+		origins["ui.template"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_TEMPLATE", rank: configRankEnv}
 	}
 	if value, present := os.LookupEnv("TG_UI_TEMPLATE"); present && strings.TrimSpace(value) != "" {
 		setConfigPath(merged, []string{"ui", "template"}, value)
+		origins["ui.template"] = configOrigin{source: app.ConfigSourceEnv, origin: "TG_UI_TEMPLATE", rank: configRankEnv}
 	}
 }
 
-func applyAdditionalConfigFiles(merged configTable, uiValues *configFileUIValues, paths []string, source string) (bool, error) {
+func applyAdditionalConfigFiles(merged configTable, uiValues *configFileUIValues, origins map[string]configOrigin, paths []string, source string, rank int) (bool, error) {
 	var accountExplicit bool
 	for _, path := range paths {
 		if path == "" {
@@ -384,16 +644,18 @@ func applyAdditionalConfigFiles(merged configTable, uiValues *configFileUIValues
 			return false, fmt.Errorf("read config file %q (%s): %w", path, source, err)
 		}
 		applyTableUIValues(uiValues, table)
+		recordTableUIOrigins(origins, table, app.ConfigSourceConfig, path, rank)
 		normalized := normalizeKnownTopLevelKeys(table)
 		if _, hasAccount := normalized["account"]; hasAccount {
 			accountExplicit = true
 		}
 		mergeConfigTable(merged, normalized)
+		recordTableOrigins(origins, normalized, app.ConfigSourceConfig, path, rank)
 	}
 	return accountExplicit, nil
 }
 
-func applyConfigOverrides(merged configTable, uiValues *configFileUIValues, items []string, source string) (bool, error) {
+func applyConfigOverrides(merged configTable, uiValues *configFileUIValues, origins map[string]configOrigin, items []string, source, originSource string, rank int) (bool, error) {
 	var accountExplicit bool
 	for _, item := range items {
 		path, value, err := parseConfigOverride(item)
@@ -401,14 +663,65 @@ func applyConfigOverrides(merged configTable, uiValues *configFileUIValues, item
 			return false, fmt.Errorf("invalid config override %q (%s): %w", item, source, err)
 		}
 		applyOverrideUIValue(uiValues, path, value)
+		recordOverrideUIOrigin(origins, path, originSource, source, rank)
 		var setsAccount bool
 		value, setsAccount = normalizeConfigOverride(path, value)
 		if setsAccount {
 			accountExplicit = true
 		}
 		setConfigPath(merged, path, value)
+		recordOverrideOrigin(origins, path, value, originSource, source, rank)
 	}
 	return accountExplicit, nil
+}
+
+func recordOverrideOrigin(origins map[string]configOrigin, path []string, value configValue, originSource, source string, rank int) {
+	entry := configOrigin{source: originSource, origin: source, rank: rank}
+	switch len(path) {
+	case 1:
+		if _, known := knownConfigKeys[path[0]]; known {
+			origins[path[0]] = entry
+			return
+		}
+		if path[0] == "template" {
+			if s, ok := value.(string); ok && s != "" {
+				origins["template"] = entry
+			}
+			return
+		}
+		recordSectionOverrideOrigins(origins, path[0], value, entry)
+	case 2:
+		sectionKeys := knownSectionKeys(path[0])
+		if sectionKeys == nil {
+			return
+		}
+		if _, known := sectionKeys[path[1]]; !known {
+			return
+		}
+		if tracksSectionKeyOrigin(path[0], path[1], value) {
+			origins[path[0]+"."+path[1]] = entry
+		} else {
+			delete(origins, path[0]+"."+path[1])
+		}
+	}
+}
+
+func recordSectionOverrideOrigins(origins map[string]configOrigin, section string, value configValue, entry configOrigin) {
+	sectionKeys := knownSectionKeys(section)
+	if sectionKeys == nil {
+		return
+	}
+	nested, ok := asConfigTable(value)
+	if !ok {
+		return
+	}
+	for subKey := range sectionKeys {
+		if subVal, exists := nested[subKey]; exists && tracksSectionKeyOrigin(section, subKey, subVal) {
+			origins[section+"."+subKey] = entry
+		} else {
+			delete(origins, section+"."+subKey)
+		}
+	}
 }
 
 func normalizeConfigOverride(path []string, value configValue) (configValue, bool) {
@@ -422,8 +735,12 @@ func normalizeConfigOverride(path []string, value configValue) (configValue, boo
 		value = normalizeWriteOverride(path, value)
 	} else if _, section := knownConfigSections[lower]; section {
 		path[0] = lower
-		if lower == "ui" && len(path) > 1 {
-			path[1] = strings.ToLower(path[1])
+		if lower == "ui" {
+			if len(path) > 1 {
+				path[1] = strings.ToLower(path[1])
+			} else {
+				value = normalizeUISectionValue(value)
+			}
 		}
 	}
 	return value, path[0] == "account"
@@ -509,83 +826,123 @@ func normalizeUISectionValue(value configValue) configValue {
 	return normalized
 }
 
-func applyFlagLayer(merged configTable, flags flagSettings) bool {
+func applyFlagLayer(merged configTable, origins map[string]configOrigin, flags flagSettings) bool {
+	setFlag := func(key string, value configValue) {
+		merged[key] = value
+		origins[key] = configOrigin{source: app.ConfigSourceFlag, origin: "--" + key, rank: configRankFlag}
+	}
 	if flags.FosterKnotSet {
-		merged["foster-knot"] = flags.FosterKnot
+		setFlag("foster-knot", flags.FosterKnot)
 	}
 	if flags.ViaSet {
-		merged["via"] = flags.Via
+		setFlag("via", flags.Via)
 	}
 	if flags.JetstreamSet {
-		merged["jetstream"] = flags.Jetstream
+		setFlag("jetstream", flags.Jetstream)
 	}
 	if flags.AppviewSet {
-		merged["appview"] = flags.Appview
+		setFlag("appview", flags.Appview)
 	}
 	if flags.WebURLSet {
-		merged["web-url"] = flags.WebURL
+		setFlag("web-url", flags.WebURL)
 	}
 	if flags.AccountSet {
-		merged["account"] = flags.Account
+		setFlag("account", flags.Account)
 	}
 	if flags.ActAsSet {
-		merged["act-as"] = flags.ActAs
+		setFlag("act-as", flags.ActAs)
 	}
 	if flags.ReadAuthSet {
-		merged["read-auth"] = flags.ReadAuth
+		setFlag("read-auth", flags.ReadAuth)
 	}
 	if flags.AnonymousSet {
-		merged["anonymous"] = flags.Anonymous
+		setFlag("anonymous", flags.Anonymous)
 	}
 	if flags.RequestTimeoutSet {
-		merged["request-timeout"] = flags.RequestTimeout
+		setFlag("request-timeout", flags.RequestTimeout)
 	}
-	applyLoggingFlagLayer(merged, flags)
-	applyWriteFlagLayer(merged, flags)
-	applyUIFlagLayer(merged, flags)
+	applyLoggingFlagLayer(merged, origins, flags)
+	applyWriteFlagLayer(merged, origins, flags)
+	applyUIFlagLayer(merged, origins, flags)
 	return flags.AccountSet
 }
 
-func applyLoggingFlagLayer(merged configTable, flags flagSettings) {
+func applyLoggingFlagLayer(merged configTable, origins map[string]configOrigin, flags flagSettings) {
+	setFlag := func(key string, value configValue) {
+		merged[key] = value
+		origins[key] = configOrigin{source: app.ConfigSourceFlag, origin: "--" + key, rank: configRankFlag}
+	}
 	if flags.QuietSet {
-		merged["quiet"] = flags.Quiet
+		setFlag("quiet", flags.Quiet)
 	}
 	if flags.VerboseSet {
-		merged["verbose"] = flags.Verbose
+		setFlag("verbose", flags.Verbose)
 	}
 	if flags.DebugSet {
-		merged["debug"] = flags.Debug
+		setFlag("debug", flags.Debug)
 	}
 }
 
-func applyWriteFlagLayer(merged configTable, flags flagSettings) {
+func applyWriteFlagLayer(merged configTable, origins map[string]configOrigin, flags flagSettings) {
+	setWriteFlag := func(subKey, flagName string, value configValue) {
+		setConfigPath(merged, []string{"write", subKey}, value)
+		origins["write."+subKey] = configOrigin{source: app.ConfigSourceFlag, origin: flagName, rank: configRankFlag}
+	}
 	if flags.WriteRetriesSet {
-		setConfigPath(merged, []string{"write", "retries"}, flags.WriteRetries)
+		setWriteFlag("retries", "--write-retries", flags.WriteRetries)
 	}
 	if flags.WriteBackoffSet {
-		setConfigPath(merged, []string{"write", "backoff"}, flags.WriteBackoff)
+		setWriteFlag("backoff", "--write-backoff", flags.WriteBackoff)
 	}
 	if flags.WriteRetryDelaySet {
-		setConfigPath(merged, []string{"write", "retry-delay"}, flags.WriteRetryDelay)
+		setWriteFlag("retry-delay", "--write-retry-delay", flags.WriteRetryDelay)
 	}
 	if flags.OnAttestFailureSet {
-		setConfigPath(merged, []string{"write", "on-attest-failure"}, flags.OnAttestFailure)
+		setWriteFlag("on-attest-failure", "--on-attest-failure", flags.OnAttestFailure)
 	}
 }
 
-func applyUIFlagLayer(merged configTable, flags flagSettings) {
+func applyUIFlagLayer(merged configTable, origins map[string]configOrigin, flags flagSettings) {
+	setUIFlag := func(subKey, flagName string, value configValue) {
+		setConfigPath(merged, []string{"ui", subKey}, value)
+		origins["ui."+subKey] = configOrigin{source: app.ConfigSourceFlag, origin: flagName, rank: configRankFlag}
+	}
 	if flags.ColorSet {
-		setConfigPath(merged, []string{"ui", "color"}, flags.Color)
+		setUIFlag("color", "--color", flags.Color)
 	}
 	if flags.HyperlinksSet {
-		setConfigPath(merged, []string{"ui", "hyperlinks"}, flags.Hyperlinks)
+		setUIFlag("hyperlinks", "--hyperlinks", flags.Hyperlinks)
 	}
 	if flags.GraphicsSet {
-		setConfigPath(merged, []string{"ui", "graphics"}, flags.Graphics)
+		setUIFlag("graphics", "--graphics", flags.Graphics)
+	}
+	applyUISettingsFlagOrigins(origins, flags)
+}
+
+func applyUISettingsFlagOrigins(origins map[string]configOrigin, flags flagSettings) {
+	if flags.NoPager {
+		noPager := configOrigin{source: app.ConfigSourceFlag, origin: "--no-pager", rank: configRankFlag}
+		origins["pager"] = noPager
+		origins["diff-pager"] = noPager
+	} else {
+		if flags.PagerSet {
+			origins["pager"] = configOrigin{source: app.ConfigSourceFlag, origin: "--pager", rank: configRankFlag}
+		}
+		if flags.DiffPagerSet {
+			origins["diff-pager"] = configOrigin{source: app.ConfigSourceFlag, origin: "--diff-pager", rank: configRankFlag}
+		}
+	}
+	if flags.EditorSet {
+		origins["editor"] = configOrigin{source: app.ConfigSourceFlag, origin: "--editor", rank: configRankFlag}
+	}
+	if flags.NonInteractive {
+		origins["interactive"] = configOrigin{source: app.ConfigSourceFlag, origin: "--non-interactive", rank: configRankFlag}
+	} else if flags.InteractiveSet {
+		origins["interactive"] = configOrigin{source: app.ConfigSourceFlag, origin: "--interactive", rank: configRankFlag}
 	}
 }
 
-func resolveSettings(merged configTable, uiValues configFileUIValues, flags flagSettings, accountExplicit, deferColorErrors bool) (settings, error) {
+func resolveSettings(merged configTable, uiValues configFileUIValues, origins map[string]configOrigin, flags flagSettings, accountExplicit, deferColorErrors bool) (settings, error) {
 	requestTimeout, err := resolveRequestTimeout(merged["request-timeout"])
 	if err != nil {
 		return settings{}, err
@@ -627,6 +984,8 @@ func resolveSettings(merged configTable, uiValues configFileUIValues, flags flag
 		// continue to work even if a user's [templates], [template-aliases], or [colors]
 		// table has an error.
 		templates = templateConfig{Default: "default", LoadErr: tplErr}
+		delete(origins, "ui.template")
+		delete(origins, "template")
 	}
 	resolved := settings{
 		Appview:         v.GetString("appview"),
@@ -653,10 +1012,23 @@ func resolveSettings(merged configTable, uiValues configFileUIValues, flags flag
 		Templates:       templates,
 		UISettings:      ui,
 	}
-	if resolved.Anonymous {
-		resolved.ReadAuth = "none"
-	}
+	finalizeResolvedSettings(&resolved, origins)
 	return resolved, nil
+}
+
+func finalizeResolvedSettings(resolved *settings, origins map[string]configOrigin) {
+	anonOrigin := origins["anonymous"]
+	readAuthOrigin := origins["read-auth"]
+	if resolved.Anonymous && anonOrigin.rank >= readAuthOrigin.rank {
+		resolved.ReadAuth = "none"
+		origins["read-auth"] = anonOrigin
+	}
+	if strings.TrimSpace(resolved.ReadAuth) == "" {
+		resolved.ReadAuth = "viewer"
+	}
+	if strings.TrimSpace(resolved.Via) == "" {
+		resolved.Via = "bobbin"
+	}
 }
 
 func resolveTerminalConfig(merged configTable, deferColorErrors bool) (terminalConfig, error) {
@@ -774,6 +1146,77 @@ func validateVerboseInt(v int) (int, error) {
 		return 0, fmt.Errorf("invalid verbose %d: must be zero or greater", v)
 	}
 	return v, nil
+}
+
+func formatPagerSettingValue(cfg pagerConfig) string {
+	if cfg.Disabled {
+		return "false"
+	}
+	return cfg.Program.String()
+}
+
+func buildConfigEntries(resolved settings, origins map[string]configOrigin) []app.ConfigSetting {
+	makeEntry := func(key, value, def string) app.ConfigSetting {
+		orig, ok := origins[key]
+		if !ok || orig.source == "" {
+			return newConfigSetting(key, value, def, app.ConfigSourceDefault, "")
+		}
+		return newConfigSetting(key, value, def, orig.source, orig.origin)
+	}
+	effectiveTemplate := resolved.Templates.Default
+	if effectiveTemplate == "" {
+		effectiveTemplate = "default"
+	}
+	diffPagerValue := ""
+	if resolved.UISettings.DiffPagerExplicit || (resolved.UISettings.DiffPager.Disabled && origins["diff-pager"].origin == "--no-pager") {
+		diffPagerValue = formatPagerSettingValue(resolved.UISettings.DiffPager)
+	}
+	editorValue := ""
+	if resolved.UISettings.EditorExplicit {
+		editorValue = resolved.UISettings.Editor.String()
+	}
+	return []app.ConfigSetting{
+		makeEntry("account", resolved.Account, ""),
+		makeEntry("act-as", resolved.ActAs, ""),
+		makeEntry("anonymous", strconv.FormatBool(resolved.Anonymous), "false"),
+		makeEntry("appview", resolved.Appview, defaultAppview),
+		makeEntry("debug", strconv.FormatBool(resolved.Debug), "false"),
+		makeEntry("diff-pager", diffPagerValue, ""),
+		makeEntry("editor", editorValue, ""),
+		makeEntry("foster-knot", resolved.FosterKnot, ""),
+		makeEntry("interactive", string(resolved.UISettings.Interactive), string(interactiveAuto)),
+		makeEntry("jetstream", resolved.Jetstream, app.DefaultJetstream),
+		makeEntry("knot", resolved.Knot, ""),
+		makeEntry("log", resolved.Log, ""),
+		makeEntry("pager", formatPagerSettingValue(resolved.UISettings.Pager), defaultPagerConfig().Program.String()),
+		makeEntry("protocol", resolved.Protocol, "ssh"),
+		makeEntry("quiet", strconv.FormatBool(resolved.Quiet), "false"),
+		makeEntry("read-auth", resolved.ReadAuth, "viewer"),
+		makeEntry("request-timeout", resolved.RequestTimeout.String(), app.DefaultRequestTimeout.String()),
+		makeEntry("ssh-port", resolved.SSHPort, "22"),
+		makeEntry("ui.color", string(resolved.UI.Color), string(colorAuto)),
+		makeEntry("ui.graphics", string(resolved.UI.Graphics), string(graphicsAuto)),
+		makeEntry("ui.hyperlinks", string(resolved.UI.Hyperlinks), string(hyperlinksAuto)),
+		makeEntry("ui.template", effectiveTemplate, "default"),
+		makeEntry("verbose", strconv.Itoa(resolved.Verbose), "0"),
+		makeEntry("via", resolved.Via, "bobbin"),
+		makeEntry("web-url", resolved.WebURL, app.DefaultWebURL),
+		makeEntry("write.backoff", string(resolved.Write.Backoff), string(app.DefaultWriteBackoff)),
+		makeEntry("write.on-attest-failure", string(resolved.Write.OnAttestFailure), string(app.DefaultOnAttestFailure)),
+		makeEntry("write.retries", strconv.Itoa(resolved.Write.Attempts), strconv.Itoa(app.DefaultWriteAttempts)),
+		makeEntry("write.retry-delay", resolved.Write.RetryDelay.String(), app.DefaultWriteRetryDelay.String()),
+	}
+}
+
+func newConfigSetting(key, value, def, source, origin string) app.ConfigSetting {
+	return app.ConfigSetting{
+		Key:       key,
+		Value:     value,
+		Default:   def,
+		IsDefault: source == app.ConfigSourceDefault,
+		Source:    source,
+		Origin:    origin,
+	}
 }
 
 func isCompositeConfigValue(value configValue) bool {

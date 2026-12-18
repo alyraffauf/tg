@@ -537,6 +537,34 @@ class AuthAccountListResult(RootModel[list[AuthAccountResult] | None]):
     """Top-level array returned by tg auth list."""
 
 
+class AuthDirResult(TGOutput):
+    path: str
+    exists: bool
+    credentials_file: str
+    default_storage: str
+
+
+class ConfigSetting(TGOutput):
+    key: str
+    value: str
+    default: str
+    is_default: bool
+    source: str
+    origin: str = ""
+
+
+class ConfigListResult(TGOutput):
+    config_path: str = ""
+    items: list[ConfigSetting] = Field(default_factory=list)
+
+
+class ConfigPathResult(TGOutput):
+    path: str
+    exists: bool
+    source: str
+    origin: str = ""
+
+
 class PipelineListResult(RootModel[list[Pipeline] | None]):
     """Top-level array returned by tg pipeline list."""
 

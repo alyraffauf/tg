@@ -1297,7 +1297,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 91
+    assert len(tools) == 95
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -4363,3 +4363,112 @@ async def test_assign_accepts_ticket_url_and_at_uri_without_repo(
     with pytest.raises(ToolError, match="Provide repo"):
         await client.call_tool(tool, {"rkey": "153", "add": ["me"]})
     assert len(fake_tg.requests) == 1
+
+
+async def test_config_and_auth_dir_tools(client: Client, fake_tg: FakeTG) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "configPath": "/home/alice/.config/tg/config.toml",
+                "items": [
+                    {
+                        "key": "appview",
+                        "value": "https://api.tangled.org",
+                        "default": "https://api.tangled.org",
+                        "isDefault": True,
+                        "source": "default",
+                    }
+                ],
+            }
+        )
+    )
+    listed = await client.call_tool(
+        "list_config", {"key": "appview", "include_defaults": True}
+    )
+    assert listed.structured_content == {
+        "configPath": "/home/alice/.config/tg/config.toml",
+        "items": [
+            {
+                "key": "appview",
+                "value": "https://api.tangled.org",
+                "default": "https://api.tangled.org",
+                "isDefault": True,
+                "source": "default",
+                "origin": "",
+            }
+        ],
+    }
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "config",
+        "list",
+        "--include-defaults",
+        "--",
+        "appview",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "key": "protocol",
+                "value": "https",
+                "default": "ssh",
+                "isDefault": False,
+                "source": "env",
+                "origin": "TG_PROTOCOL",
+            }
+        )
+    )
+    got = await client.call_tool("get_config", {"key": "protocol"})
+    assert got.structured_content == {
+        "key": "protocol",
+        "value": "https",
+        "default": "ssh",
+        "isDefault": False,
+        "source": "env",
+        "origin": "TG_PROTOCOL",
+    }
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "config",
+        "get",
+        "--",
+        "protocol",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "path": "/home/alice/.config/tg/config.toml",
+                "exists": True,
+                "source": "default",
+            }
+        )
+    )
+    cfg_path = await client.call_tool("config_path", {})
+    assert cfg_path.structured_content == {
+        "path": "/home/alice/.config/tg/config.toml",
+        "exists": True,
+        "source": "default",
+        "origin": "",
+    }
+    assert fake_tg.requests[-1]["arguments"] == ["--json", "config", "path"]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "path": "/home/alice/.local/share/tg",
+                "exists": True,
+                "credentialsFile": "/home/alice/.local/share/tg/credentials.json",
+                "defaultStorage": "keyring",
+            }
+        )
+    )
+    auth_directory = await client.call_tool("auth_dir", {})
+    assert auth_directory.structured_content == {
+        "path": "/home/alice/.local/share/tg",
+        "exists": True,
+        "credentialsFile": "/home/alice/.local/share/tg/credentials.json",
+        "defaultStorage": "keyring",
+    }
+    assert fake_tg.requests[-1]["arguments"] == ["--json", "auth", "dir"]

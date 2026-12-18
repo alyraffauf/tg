@@ -177,7 +177,9 @@ tg auth login alice.example.com xxxx-xxxx-xxxx-xxxx --insecure
 
 This stores one account in plaintext at `$XDG_DATA_HOME/tg/credentials.json`
 (default `~/.local/share/tg/credentials.json`); logging in again overwrites it.
-The directory and file are created with `0700` and `0600` permissions.
+The directory and file are created with `0700` and `0600` permissions. Run
+`tg auth dir` to print this directory path (or `tg auth dir --json` for the
+directory, credentials file path, and default storage mode).
 
 Use the keyring when available. `--insecure` stores OAuth tokens and signing
 keys, or the app-password session, in plaintext. Later commands read the saved
