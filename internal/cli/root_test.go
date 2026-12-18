@@ -196,6 +196,10 @@ func TestParseFlagSettings(t *testing.T) {
 		"--config-set", "protocol=https",
 		"--config-set", `templates.mine.ticket_list=row(id, title)`,
 		"--request-timeout", "2m",
+		"--write-retries", "3",
+		"--write-backoff", "constant",
+		"--write-retry-delay", "500ms",
+		"--on-attest-failure", "rollback",
 		"--", "--account", "ignored", "--config-file", "ignored.toml", "--config-set", "knot=ignored",
 	})
 	if err != nil {
@@ -224,6 +228,18 @@ func TestParseFlagSettings(t *testing.T) {
 	if flags.RequestTimeout != 2*time.Minute || !flags.RequestTimeoutSet {
 		t.Fatalf("unexpected request-timeout settings: %+v", flags)
 	}
+	if flags.WriteRetries != 3 || !flags.WriteRetriesSet {
+		t.Fatalf("unexpected write-retries settings: %+v", flags)
+	}
+	if flags.WriteBackoff != "constant" || !flags.WriteBackoffSet {
+		t.Fatalf("unexpected write-backoff settings: %+v", flags)
+	}
+	if flags.WriteRetryDelay != 500*time.Millisecond || !flags.WriteRetryDelaySet {
+		t.Fatalf("unexpected write-retry-delay settings: %+v", flags)
+	}
+	if flags.OnAttestFailure != "rollback" || !flags.OnAttestFailureSet {
+		t.Fatalf("unexpected on-attest-failure settings: %+v", flags)
+	}
 }
 
 func TestParseFlagSettingsRejectsMissingValue(t *testing.T) {
@@ -233,13 +249,13 @@ func TestParseFlagSettingsRejectsMissingValue(t *testing.T) {
 }
 
 func TestCommandValuesDoNotChangeGlobalSettings(t *testing.T) {
-	for _, value := range []string{"--config", "--config-file", "--config-set", "--account", "--appview", "--web-url", "--foster-knot", "--request-timeout"} {
+	for _, value := range []string{"--config", "--config-file", "--config-set", "--account", "--appview", "--web-url", "--foster-knot", "--request-timeout", "--write-retries", "--write-backoff", "--write-retry-delay", "--on-attest-failure"} {
 		t.Run(value, func(t *testing.T) {
 			flags, err := parseFlagSettings([]string{"issue", "edit", "key", "--title", value, "--help"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if flags.ConfigSet || len(flags.ConfigFiles) > 0 || len(flags.ConfigOverrides) > 0 || flags.AccountSet || flags.AppviewSet || flags.WebURLSet || flags.FosterKnotSet || flags.RequestTimeoutSet {
+			if flags.ConfigSet || len(flags.ConfigFiles) > 0 || len(flags.ConfigOverrides) > 0 || flags.AccountSet || flags.AppviewSet || flags.WebURLSet || flags.FosterKnotSet || flags.RequestTimeoutSet || flags.WriteRetriesSet || flags.WriteBackoffSet || flags.WriteRetryDelaySet || flags.OnAttestFailureSet {
 				t.Fatalf("command value changed settings: %+v", flags)
 			}
 		})
@@ -354,6 +370,28 @@ func TestInvalidWebURLReportsDiagnostic(t *testing.T) {
 	err := ExecuteWith([]string{"--web-url=javascript:alert(1)", "--version"}, nil, &bytes.Buffer{}, &stderr)
 	if err == nil || !strings.Contains(stderr.String(), "web URL") {
 		t.Fatalf("error=%v diagnostic=%q", err, stderr.String())
+	}
+}
+
+func TestInvalidWritePolicyReportsDiagnostic(t *testing.T) {
+	var stderr bytes.Buffer
+	err := ExecuteWith([]string{"--on-attest-failure=bogus", "--version"}, nil, &bytes.Buffer{}, &stderr)
+	if err == nil || !strings.Contains(stderr.String(), "on-attest-failure") {
+		t.Fatalf("error=%v diagnostic=%q", err, stderr.String())
+	}
+}
+
+func TestAttestationSubcommandAliases(t *testing.T) {
+	for _, alias := range []string{"pending", "flush"} {
+		t.Run(alias, func(t *testing.T) {
+			var stdout bytes.Buffer
+			if err := ExecuteWith([]string{"auth", "attestations", alias, "--help"}, nil, &stdout, &bytes.Buffer{}); err != nil {
+				t.Fatalf("auth attestations %s --help error = %v", alias, err)
+			}
+			if stdout.Len() == 0 {
+				t.Fatalf("auth attestations %s --help produced empty help", alias)
+			}
+		})
 	}
 }
 

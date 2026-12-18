@@ -44,6 +44,11 @@ type Service struct {
 	spindle              spindleClientFactory
 	jetstream            jetstreamSubscriber
 	httpClient           *http.Client
+	writePolicySet       bool
+	writePolicyCfg       WritePolicy
+	writeSleep           func(context.Context, time.Duration) error
+	writeNow             func() time.Time
+	writeRandFloat       func() float64
 }
 
 // DefaultKnot is used when repository creation does not specify a knot.
@@ -226,6 +231,17 @@ func (s *Service) SetJetstream(raw string) error {
 	}
 	s.jetstreamURL = client.Endpoint
 	s.jetstream = client
+	return nil
+}
+
+// SetWritePolicy configures bounded retries, backoff, and attestation failure
+// handling for knot writes, merges, and attestations.
+func (s *Service) SetWritePolicy(policy WritePolicy) error {
+	if err := ValidateWritePolicy(policy); err != nil {
+		return err
+	}
+	s.writePolicyCfg = policy.normalized()
+	s.writePolicySet = true
 	return nil
 }
 

@@ -245,8 +245,23 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 		result.Warnings = append(result.Warnings, patchWarnings...)
 		return result, nil
 	}
-	// A transport failure may have saved the patch. Only erase after a definite rejection.
-	if !isDefiniteRejection(err) {
+	return s.handleCreatePullPatchError(ctx, repo, receipt, result, err)
+}
+
+func (s *Service) handleCreatePullPatchError(ctx context.Context, repo *tangled.Repo, receipt *knot.Receipt, result *PRCreateResult, err error) (*PRCreateResult, error) {
+	// A transport failure, uncertain submission, or failed patch rollback may
+	// leave the patch on the knot. Check those before HTTP status inspection so
+	// a wrapped 4xx attestation/rollback error never deletes the ticket.
+	if _, rollbackFailed := errors.AsType[*AttestationRollbackFailedError](err); rollbackFailed {
+		result.PatchStatus = PatchUnknown
+		return result, fmt.Errorf("submit patch for %s: %w; inspect this ticket before retrying", receipt.URI, err)
+	}
+	if _, maybeWritten := errors.AsType[*MaybeWrittenError](err); maybeWritten {
+		result.PatchStatus = PatchUnknown
+		return result, fmt.Errorf("submit patch for %s: %w; inspect this ticket before retrying", receipt.URI, err)
+	}
+	_, rolledBack := errors.AsType[*AttestationRolledBackError](err)
+	if !rolledBack && !isDefiniteRejection(err) {
 		result.PatchStatus = PatchUnknown
 		return result, fmt.Errorf("submit patch for %s: %w; inspect this ticket before retrying", receipt.URI, err)
 	}

@@ -3,9 +3,11 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,34 +58,43 @@ type settings struct {
 	Protocol        string
 	RequestTimeout  time.Duration
 	Values          configTable
+	Write           app.WritePolicy
 }
 
 type flagSettings struct {
-	FosterKnot        string
-	FosterKnotSet     bool
-	Via               string
-	ViaSet            bool
-	Jetstream         string
-	JetstreamSet      bool
-	ConfigPath        string
-	ConfigFiles       []string
-	ConfigOverrides   []string
-	Appview           string
-	WebURL            string
-	Account           string
-	ActAs             string
-	ActAsSet          bool
-	ReadAuth          string
-	ReadAuthSet       bool
-	Anonymous         bool
-	AnonymousSet      bool
-	RequestTimeout    time.Duration
-	RequestTimeoutSet bool
-	StructuredOutput  bool
-	ConfigSet         bool
-	AppviewSet        bool
-	WebURLSet         bool
-	AccountSet        bool
+	FosterKnot         string
+	FosterKnotSet      bool
+	Via                string
+	ViaSet             bool
+	Jetstream          string
+	JetstreamSet       bool
+	ConfigPath         string
+	ConfigFiles        []string
+	ConfigOverrides    []string
+	Appview            string
+	WebURL             string
+	Account            string
+	ActAs              string
+	ActAsSet           bool
+	ReadAuth           string
+	ReadAuthSet        bool
+	Anonymous          bool
+	AnonymousSet       bool
+	RequestTimeout     time.Duration
+	RequestTimeoutSet  bool
+	WriteRetries       int
+	WriteRetriesSet    bool
+	WriteBackoff       string
+	WriteBackoffSet    bool
+	WriteRetryDelay    time.Duration
+	WriteRetryDelaySet bool
+	OnAttestFailure    string
+	OnAttestFailureSet bool
+	StructuredOutput   bool
+	ConfigSet          bool
+	AppviewSet         bool
+	WebURLSet          bool
+	AccountSet         bool
 }
 
 var envKeyMappings = []struct {
@@ -137,6 +148,25 @@ func loadConfig(flags flagSettings) (settings, error) {
 	return resolveSettings(merged, accountExplicit)
 }
 
+var writeEnvKeyMappings = []struct {
+	env string
+	key string
+}{
+	{env: "TG_WRITE_RETRIES", key: "retries"},
+	{env: "TG_WRITE_BACKOFF", key: "backoff"},
+	{env: "TG_WRITE_RETRY_DELAY", key: "retry-delay"},
+	{env: "TG_WRITE_ON_ATTEST_FAILURE", key: "on-attest-failure"},
+}
+
+func defaultWriteTable() configTable {
+	return configTable{
+		"retries":           app.DefaultWriteAttempts,
+		"backoff":           string(app.DefaultWriteBackoff),
+		"retry-delay":       app.DefaultWriteRetryDelay.String(),
+		"on-attest-failure": string(app.DefaultOnAttestFailure),
+	}
+}
+
 func defaultConfigTable() configTable {
 	return configTable{
 		"appview":         defaultAppview,
@@ -152,6 +182,7 @@ func defaultConfigTable() configTable {
 		"ssh-port":        "22",
 		"protocol":        "ssh",
 		"request-timeout": app.DefaultRequestTimeout.String(),
+		"write":           defaultWriteTable(),
 	}
 }
 
@@ -169,6 +200,13 @@ var knownConfigKeys = map[string]struct{}{
 	"ssh-port":        {},
 	"protocol":        {},
 	"request-timeout": {},
+}
+
+var knownWriteKeys = map[string]struct{}{
+	"retries":           {},
+	"backoff":           {},
+	"retry-delay":       {},
+	"on-attest-failure": {},
 }
 
 func applyPrimaryConfigLayer(merged configTable, flags flagSettings) error {
@@ -212,6 +250,11 @@ func applyEnvLayer(merged configTable) bool {
 			merged[mapping.key] = value
 		}
 	}
+	for _, mapping := range writeEnvKeyMappings {
+		if value := os.Getenv(mapping.env); value != "" {
+			setConfigPath(merged, []string{"write", mapping.key}, value)
+		}
+	}
 	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
 		merged["jetstream"] = value
 	}
@@ -248,25 +291,77 @@ func applyConfigOverrides(merged configTable, items []string, source string) (bo
 		if err != nil {
 			return false, fmt.Errorf("invalid config override %q (%s): %w", item, source, err)
 		}
-		if len(path) > 0 {
-			lower := strings.ToLower(path[0])
-			if _, known := knownConfigKeys[lower]; known {
-				path[0] = lower
-			}
-			if path[0] == "account" {
-				accountExplicit = true
-			}
+		var setsAccount bool
+		value, setsAccount = normalizeConfigOverride(path, value)
+		if setsAccount {
+			accountExplicit = true
 		}
 		setConfigPath(merged, path, value)
 	}
 	return accountExplicit, nil
 }
 
+func normalizeConfigOverride(path []string, value configValue) (configValue, bool) {
+	if len(path) == 0 {
+		return value, false
+	}
+	lower := strings.ToLower(path[0])
+	if _, known := knownConfigKeys[lower]; known {
+		path[0] = lower
+	} else if lower == "write" {
+		value = normalizeWriteOverride(path, value)
+	}
+	return value, path[0] == "account"
+}
+
+func normalizeWriteOverride(path []string, value configValue) configValue {
+	path[0] = "write"
+	if len(path) >= 2 {
+		sub := strings.ToLower(path[1])
+		if _, known := knownWriteKeys[sub]; known {
+			path[1] = sub
+		}
+		return value
+	}
+	if nested, ok := asConfigTable(value); ok {
+		return normalizeKnownTableKeys(nested, knownWriteKeys)
+	}
+	return value
+}
+
 func normalizeKnownTopLevelKeys(table configTable) configTable {
 	normalized := make(configTable, len(table))
 	for key, value := range table {
 		lower := strings.ToLower(key)
+		if lower == "write" {
+			if nested, ok := asConfigTable(value); ok {
+				value = normalizeKnownTableKeys(nested, knownWriteKeys)
+			}
+			if key == lower {
+				normalized[lower] = value
+			} else if _, exists := normalized[lower]; !exists {
+				normalized[lower] = value
+			}
+			continue
+		}
 		if _, known := knownConfigKeys[lower]; known {
+			if key == lower {
+				normalized[lower] = value
+			} else if _, exists := normalized[lower]; !exists {
+				normalized[lower] = value
+			}
+			continue
+		}
+		normalized[key] = value
+	}
+	return normalized
+}
+
+func normalizeKnownTableKeys(table configTable, known map[string]struct{}) configTable {
+	normalized := make(configTable, len(table))
+	for key, value := range table {
+		lower := strings.ToLower(key)
+		if _, ok := known[lower]; ok {
 			if key == lower {
 				normalized[lower] = value
 			} else if _, exists := normalized[lower]; !exists {
@@ -310,11 +405,27 @@ func applyFlagLayer(merged configTable, flags flagSettings) bool {
 	if flags.RequestTimeoutSet {
 		merged["request-timeout"] = flags.RequestTimeout
 	}
+	if flags.WriteRetriesSet {
+		setConfigPath(merged, []string{"write", "retries"}, flags.WriteRetries)
+	}
+	if flags.WriteBackoffSet {
+		setConfigPath(merged, []string{"write", "backoff"}, flags.WriteBackoff)
+	}
+	if flags.WriteRetryDelaySet {
+		setConfigPath(merged, []string{"write", "retry-delay"}, flags.WriteRetryDelay)
+	}
+	if flags.OnAttestFailureSet {
+		setConfigPath(merged, []string{"write", "on-attest-failure"}, flags.OnAttestFailure)
+	}
 	return flags.AccountSet
 }
 
 func resolveSettings(merged configTable, accountExplicit bool) (settings, error) {
 	requestTimeout, err := resolveRequestTimeout(merged["request-timeout"])
+	if err != nil {
+		return settings{}, err
+	}
+	writePolicy, err := resolveWritePolicy(merged["write"])
 	if err != nil {
 		return settings{}, err
 	}
@@ -345,6 +456,7 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 		Protocol:        v.GetString("protocol"),
 		RequestTimeout:  requestTimeout,
 		Values:          merged,
+		Write:           writePolicy,
 	}
 	if resolved.Anonymous {
 		resolved.ReadAuth = "none"
@@ -384,6 +496,125 @@ func resolveRequestTimeout(raw configValue) (time.Duration, error) {
 	default:
 		return 0, fmt.Errorf("invalid request-timeout %v: expected a duration string such as \"60s\"", raw)
 	}
+}
+
+func resolveWritePolicy(raw configValue) (app.WritePolicy, error) {
+	table, ok := asConfigTable(raw)
+	if !ok {
+		return app.WritePolicy{}, fmt.Errorf("invalid write %v: expected a table", raw)
+	}
+	defaults := defaultWriteTable()
+	writeVal := func(key string) configValue {
+		if value, exists := table[key]; exists {
+			return value
+		}
+		return defaults[key]
+	}
+	retries, err := resolveWriteRetries(writeVal("retries"))
+	if err != nil {
+		return app.WritePolicy{}, err
+	}
+	backoff, err := resolveWriteBackoff(writeVal("backoff"))
+	if err != nil {
+		return app.WritePolicy{}, err
+	}
+	retryDelay, err := resolveWriteRetryDelay(writeVal("retry-delay"))
+	if err != nil {
+		return app.WritePolicy{}, err
+	}
+	onAttestFailure, err := resolveOnAttestFailure(writeVal("on-attest-failure"))
+	if err != nil {
+		return app.WritePolicy{}, err
+	}
+	policy := app.DefaultWritePolicy()
+	policy.Attempts = retries
+	policy.Backoff = backoff
+	policy.RetryDelay = retryDelay
+	policy.OnAttestFailure = onAttestFailure
+	if err := app.ValidateWritePolicy(policy); err != nil {
+		return app.WritePolicy{}, err
+	}
+	return policy, nil
+}
+
+func resolveWriteRetries(raw configValue) (int, error) {
+	switch value := raw.(type) {
+	case int:
+		return value, nil
+	case int64:
+		if value < math.MinInt || value > math.MaxInt {
+			return 0, fmt.Errorf("invalid write.retries %d: out of range", value)
+		}
+		return int(value), nil
+	case uint64:
+		if value > math.MaxInt {
+			return 0, fmt.Errorf("invalid write.retries %d: out of range", value)
+		}
+		return int(value), nil
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			return 0, fmt.Errorf("invalid write.retries %q: expected an integer between 1 and %d", value, app.MaxWriteAttempts)
+		}
+		return parsed, nil
+	default:
+		return 0, fmt.Errorf("invalid write.retries %v: expected an integer between 1 and %d", raw, app.MaxWriteAttempts)
+	}
+}
+
+func resolveWriteBackoff(raw configValue) (app.BackoffStrategy, error) {
+	value, ok := raw.(string)
+	if !ok {
+		return "", fmt.Errorf("invalid write.backoff %v: expected \"none\", \"constant\", or \"exponential\"", raw)
+	}
+	return app.ParseBackoffStrategy(value)
+}
+
+func resolveWriteRetryDelay(raw configValue) (time.Duration, error) {
+	switch value := raw.(type) {
+	case time.Duration:
+		return value, nil
+	case int:
+		return parseMillisDuration(int64(value))
+	case int64:
+		return parseMillisDuration(value)
+	case uint64:
+		if value > math.MaxInt64 {
+			return 0, fmt.Errorf("invalid write.retry-delay %d: out of range", value)
+		}
+		return parseMillisDuration(int64(value))
+	case string:
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			return 0, fmt.Errorf("invalid write.retry-delay %q: expected a duration such as \"250ms\" or integer milliseconds", value)
+		}
+		if ms, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+			return parseMillisDuration(ms)
+		}
+		parsed, err := time.ParseDuration(trimmed)
+		if err != nil {
+			return 0, fmt.Errorf("invalid write.retry-delay %q: %w", value, err)
+		}
+		return parsed, nil
+	default:
+		return 0, fmt.Errorf("invalid write.retry-delay %v: expected a duration such as \"250ms\" or integer milliseconds", raw)
+	}
+}
+
+func parseMillisDuration(ms int64) (time.Duration, error) {
+	const maxMillis = math.MaxInt64 / int64(time.Millisecond)
+	if ms < 0 || ms > maxMillis {
+		return 0, fmt.Errorf("invalid write.retry-delay %d: out of range", ms)
+	}
+	return time.Duration(ms) * time.Millisecond, nil
+}
+
+func resolveOnAttestFailure(raw configValue) (app.OnAttestFailure, error) {
+	value, ok := raw.(string)
+	if !ok {
+		return "", fmt.Errorf("invalid write.on-attest-failure %v: expected \"defer\", \"rollback\", or \"keep\"", raw)
+	}
+	return app.ParseOnAttestFailure(value)
 }
 
 func splitConfigFileList(raw string) []string {

@@ -10,7 +10,7 @@ import (
 
 func newAttestationsCommand(service *app.Service) *cobra.Command {
 	parent := &cobra.Command{Use: "attestations", Short: "Inspect and retry pending claims for saved knot changes"}
-	parent.AddCommand(&cobra.Command{Use: "list", Short: "List pending attestations for the active account", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+	parent.AddCommand(&cobra.Command{Use: "list", Aliases: []string{"pending"}, Short: "List pending attestations for the active account", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := service.ListPendingAttestations(cmd.Context())
 		if err != nil {
 			return err
@@ -21,7 +21,7 @@ func newAttestationsCommand(service *app.Service) *cobra.Command {
 			}
 		})
 	}})
-	parent.AddCommand(&cobra.Command{Use: "retry", Short: "Retry pending attestations for the active account", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+	parent.AddCommand(&cobra.Command{Use: "retry", Aliases: []string{"flush"}, Short: "Retry pending attestations for the active account", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		result, err := service.RetryPendingAttestations(cmd.Context())
 		if err != nil {
 			return err

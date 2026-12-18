@@ -966,3 +966,227 @@ func TestLoadConfigAccountExplicitAcrossLayers(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigWritePolicyPrecedence(t *testing.T) {
+	tests := []struct {
+		name  string
+		cfg   string
+		env   map[string]string
+		flags flagSettings
+		want  app.WritePolicy
+	}{
+		{
+			name: "defaults",
+			want: app.DefaultWritePolicy(),
+		},
+		{
+			name: "config with duration and rollback",
+			cfg:  "[write]\nretries = 4\nbackoff = \"constant\"\nretry-delay = \"500ms\"\non-attest-failure = \"rollback\"\n",
+			want: app.WritePolicy{
+				Attempts:        4,
+				Backoff:         app.BackoffConstant,
+				RetryDelay:      500 * time.Millisecond,
+				MaxBackoff:      app.DefaultWriteMaxBackoff,
+				MaxWait:         app.DefaultWriteMaxWait,
+				OnAttestFailure: app.OnAttestFailureRollback,
+			},
+		},
+		{
+			name: "config accepts integer milliseconds for retry-delay",
+			cfg:  "[write]\nretries = 2\nbackoff = \"none\"\nretry-delay = 250\non-attest-failure = \"keep\"\n",
+			want: app.WritePolicy{
+				Attempts:        2,
+				Backoff:         app.BackoffNone,
+				RetryDelay:      250 * time.Millisecond,
+				MaxBackoff:      app.DefaultWriteMaxBackoff,
+				MaxWait:         app.DefaultWriteMaxWait,
+				OnAttestFailure: app.OnAttestFailureKeep,
+			},
+		},
+		{
+			name: "environment overrides config",
+			cfg:  "[write]\nretries = 2\nbackoff = \"constant\"\nretry-delay = \"100ms\"\non-attest-failure = \"defer\"\n",
+			env: map[string]string{
+				"TG_WRITE_RETRIES":           "5",
+				"TG_WRITE_BACKOFF":           "exponential",
+				"TG_WRITE_RETRY_DELAY":       "750",
+				"TG_WRITE_ON_ATTEST_FAILURE": "rollback",
+			},
+			want: app.WritePolicy{
+				Attempts:        5,
+				Backoff:         app.BackoffExponential,
+				RetryDelay:      750 * time.Millisecond,
+				MaxBackoff:      app.DefaultWriteMaxBackoff,
+				MaxWait:         app.DefaultWriteMaxWait,
+				OnAttestFailure: app.OnAttestFailureRollback,
+			},
+		},
+		{
+			name: "flags override environment and config",
+			cfg:  "[write]\nretries = 2\nbackoff = \"constant\"\nretry-delay = \"100ms\"\non-attest-failure = \"defer\"\n",
+			env: map[string]string{
+				"TG_WRITE_RETRIES":           "5",
+				"TG_WRITE_BACKOFF":           "exponential",
+				"TG_WRITE_RETRY_DELAY":       "750ms",
+				"TG_WRITE_ON_ATTEST_FAILURE": "rollback",
+			},
+			flags: flagSettings{
+				WriteRetries:       3,
+				WriteRetriesSet:    true,
+				WriteBackoff:       "none",
+				WriteBackoffSet:    true,
+				WriteRetryDelay:    0,
+				WriteRetryDelaySet: true,
+				OnAttestFailure:    "keep",
+				OnAttestFailureSet: true,
+			},
+			want: app.WritePolicy{
+				Attempts:        3,
+				Backoff:         app.BackoffNone,
+				RetryDelay:      0,
+				MaxBackoff:      app.DefaultWriteMaxBackoff,
+				MaxWait:         app.DefaultWriteMaxWait,
+				OnAttestFailure: app.OnAttestFailureKeep,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			xdg := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("TG_CONFIG", "")
+			t.Setenv("TG_CONFIG_FILES", "")
+			t.Setenv("TG_CONFIG_ITEMS", "")
+			for _, key := range []string{"TG_WRITE_RETRIES", "TG_WRITE_BACKOFF", "TG_WRITE_RETRY_DELAY", "TG_WRITE_ON_ATTEST_FAILURE"} {
+				if val, ok := tt.env[key]; ok {
+					t.Setenv(key, val)
+				} else {
+					t.Setenv(key, "")
+					if err := os.Unsetenv(key); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tt.cfg != "" {
+				configDir := filepath.Join(xdg, "tg")
+				if err := os.MkdirAll(configDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(tt.cfg), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got, err := loadConfig(tt.flags)
+			if err != nil {
+				t.Fatalf("loadConfig() error = %v", err)
+			}
+			if got.Write != tt.want {
+				t.Fatalf("Write = %+v, want %+v", got.Write, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfigWritePolicyLayeredPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TG_CONFIG", "")
+	t.Setenv("TG_WRITE_RETRIES", "2")
+	t.Setenv("TG_WRITE_BACKOFF", "constant")
+	t.Setenv("TG_WRITE_RETRY_DELAY", "100ms")
+	t.Setenv("TG_WRITE_ON_ATTEST_FAILURE", "keep")
+
+	primary := filepath.Join(dir, "primary.toml")
+	envFile := filepath.Join(dir, "env.toml")
+	flagFile := filepath.Join(dir, "flag.toml")
+
+	writeTestFile(t, primary, "[WRITE]\nRETRIES = 6\nbackoff = \"none\"\nretry-delay = \"50ms\"\non-attest-failure = \"defer\"\n")
+	writeTestFile(t, envFile, "[write]\nretries = 3\nretry-delay = 200\n")
+	writeTestFile(t, flagFile, "[write]\nbackoff = \"exponential\"\n")
+
+	t.Setenv("TG_CONFIG_FILES", envFile)
+	t.Setenv("TG_CONFIG_ITEMS", "write.retries=4\nwrite.on-attest-failure=rollback\n")
+
+	got, err := loadConfig(flagSettings{
+		ConfigPath:      primary,
+		ConfigSet:       true,
+		ConfigFiles:     []string{flagFile},
+		ConfigOverrides: []string{"WRITE.RETRY-DELAY=400ms", "write.retries=5"},
+		WriteRetries:    7,
+		WriteRetriesSet: true,
+	})
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	want := app.WritePolicy{
+		Attempts:        7,                      // dedicated flag beats --config-set
+		Backoff:         app.BackoffExponential, // --config-file beats TG_WRITE_BACKOFF
+		RetryDelay:      400 * time.Millisecond, // --config-set beats TG_CONFIG_FILES
+		MaxBackoff:      app.DefaultWriteMaxBackoff,
+		MaxWait:         app.DefaultWriteMaxWait,
+		OnAttestFailure: app.OnAttestFailureRollback, // TG_CONFIG_ITEMS beats TG_WRITE_ON_ATTEST_FAILURE
+	}
+	if got.Write != want {
+		t.Fatalf("Write = %+v, want %+v", got.Write, want)
+	}
+}
+
+func TestLoadConfigRejectsInvalidWritePolicy(t *testing.T) {
+	tests := []struct {
+		name  string
+		cfg   string
+		env   map[string]string
+		flags flagSettings
+		want  string
+	}{
+		{name: "zero retries in config", cfg: "[write]\nretries = 0\n", want: "retries"},
+		{name: "excessive retries in config", cfg: "[write]\nretries = 11\n", want: "retries"},
+		{name: "malformed retries in env", env: map[string]string{"TG_WRITE_RETRIES": "many"}, want: "retries"},
+		{name: "boolean retries in config", cfg: "[write]\nretries = true\n", want: "retries"},
+		{name: "unknown backoff", cfg: "[write]\nbackoff = \"linear\"\n", want: "backoff"},
+		{name: "empty backoff", cfg: "[write]\nbackoff = \"\"\n", want: "backoff"},
+		{name: "negative retry-delay", cfg: "[write]\nretry-delay = \"-5ms\"\n", want: "retry-delay"},
+		{name: "excessive retry-delay", cfg: "[write]\nretry-delay = \"1m\"\n", want: "retry-delay"},
+		{name: "malformed retry-delay", env: map[string]string{"TG_WRITE_RETRY_DELAY": "slow"}, want: "retry-delay"},
+		{name: "unknown on-attest-failure", cfg: "[write]\non-attest-failure = \"ignore\"\n", want: "on-attest-failure"},
+		{name: "flag invalid retries", flags: flagSettings{WriteRetries: 0, WriteRetriesSet: true}, want: "retries"},
+		{name: "flag invalid on-attest-failure", flags: flagSettings{OnAttestFailure: "drop", OnAttestFailureSet: true}, want: "on-attest-failure"},
+		{name: "non-table write override", flags: flagSettings{ConfigOverrides: []string{"write=invalid"}}, want: "write"},
+		{name: "invalid write.retries config-set", flags: flagSettings{ConfigOverrides: []string{"write.retries=12"}}, want: "retries"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			xdg := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", xdg)
+			t.Setenv("TG_CONFIG", "")
+			t.Setenv("TG_CONFIG_FILES", "")
+			t.Setenv("TG_CONFIG_ITEMS", "")
+			for _, key := range []string{"TG_WRITE_RETRIES", "TG_WRITE_BACKOFF", "TG_WRITE_RETRY_DELAY", "TG_WRITE_ON_ATTEST_FAILURE"} {
+				if val, ok := tt.env[key]; ok {
+					t.Setenv(key, val)
+				} else {
+					t.Setenv(key, "")
+					if err := os.Unsetenv(key); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tt.cfg != "" {
+				configDir := filepath.Join(xdg, "tg")
+				if err := os.MkdirAll(configDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(configDir, "config.toml"), []byte(tt.cfg), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if _, err := loadConfig(tt.flags); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("loadConfig() error = %v, want error mentioning %q", err, tt.want)
+			}
+		})
+	}
+}

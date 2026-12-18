@@ -10,6 +10,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
+	"github.com/alyraffauf/tg/atproto"
 	"github.com/alyraffauf/tg/tangled"
 )
 
@@ -174,21 +175,56 @@ func (s *Service) MergePull(ctx context.Context, input MergePullInput) (*MergePu
 	if err != nil {
 		return nil, err
 	}
-	token, err := pds.GetServiceAuth(ctx, writeTokenAudienceFor(knotDesc, repo.Value.Knot, did), "org.tangled.git.receivePack")
-	if err != nil {
-		return nil, err
-	}
+	audience := writeTokenAudienceFor(knotDesc, repo.Value.Knot, did)
 	message := normalized.message
 	if normalized.style != MergeStyleRebase && strings.TrimSpace(message) == "" {
 		message = defaultMergeMessage(input.Rkey, ticket.Title.Text)
 	}
 	payload := mergeCommitInput(did, ticket.TargetBranch, targetHead, source, head, normalized.style, message, normalized.author)
-	if err = s.appview.Merge(ctx, token, payload); err != nil {
+	if err = s.mergeCommitWithRetry(ctx, pds, audience, payload); err != nil {
 		return nil, fmt.Errorf("merge request failed; inspect the target branch before retrying: %w", explainMirrorError(err))
 	}
 	result := &MergePullResult{Rkey: input.Rkey, Style: string(normalized.style), Merged: true}
 	result.StatusRecorded, result.Warnings = s.completeMergedPull(ctx, input.Target, input.Rkey, item, patch)
 	return result, nil
+}
+
+func (s *Service) mergeCommitWithRetry(ctx context.Context, pds pdsClient, audience string, payload map[string]any) error {
+	const method = "org.tangled.temp.git.mergeCommit"
+	policy := s.writePolicy()
+	var (
+		lastRPC          bool
+		lastNeverReached bool
+	)
+	err := s.retryWrite(
+		ctx,
+		policy.Attempts,
+		policy,
+		func(_ error, neverReached bool) bool { return neverReached },
+		func(int) (string, bool, error) {
+			lastRPC = false
+			lastNeverReached = true
+			attemptTimeoutCtx, cancel := context.WithTimeout(ctx, s.requestTimeout())
+			defer cancel()
+			tokenCtx, tokenMeta := atproto.WithWriteAttemptMeta(attemptTimeoutCtx)
+			token, authErr := pds.GetServiceAuth(tokenCtx, audience, "org.tangled.git.receivePack")
+			if authErr != nil {
+				return tokenMeta.RetryAfter(), true, authErr
+			}
+			attemptCtx, meta := atproto.WithWriteAttemptMeta(attemptTimeoutCtx)
+			rpcErr := s.appview.Merge(attemptCtx, token, payload)
+			if rpcErr != nil {
+				lastRPC = true
+				lastNeverReached = errorNeverReachedServer(rpcErr, meta)
+				return meta.RetryAfter(), lastNeverReached, rpcErr
+			}
+			return "", false, nil
+		},
+	)
+	if err != nil && lastRPC && !lastNeverReached && isAmbiguousWriteError(ctx, err) {
+		return &MaybeWrittenError{Method: method, Err: err}
+	}
+	return err
 }
 
 func (s *Service) confirmMergeablePull(ctx context.Context, repo *tangled.Repo, did, rkey string) (*tangled.ListItem, tangled.Ticket, error) {

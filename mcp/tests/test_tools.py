@@ -974,6 +974,20 @@ async def test_saved_write_preserves_warning(client: Client, fake_tg: FakeTG) ->
     assert len(fake_tg.requests) == 1
 
 
+async def test_rolled_back_write_surfaces_error_without_retry(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        exit_code=1,
+        stderr="attestation failed for at://did:plc:repo/org.tangled.track.ticket/k and the knot write was rolled back: PDS offline",
+    )
+    with pytest.raises(ToolError, match="rolled back"):
+        await client.call_tool(
+            "create_issue", {"repo": "alice.example/repo", "title": "Rolled back"}
+        )
+    assert len(fake_tg.requests) == 1
+
+
 @pytest.mark.parametrize(
     "tool, payload, expected_command",
     [
