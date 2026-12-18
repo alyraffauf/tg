@@ -100,6 +100,8 @@ type flagSettings struct {
 	GraphicsSet        bool
 	Template           string
 	TemplateSet        bool
+	JSONOutput         bool
+	MarkdownOutput     bool
 	StructuredOutput   bool
 	ConfigSet          bool
 	AppviewSet         bool
@@ -167,7 +169,8 @@ func loadConfig(flags flagSettings) (settings, error) {
 		accountExplicit = true
 	}
 
-	resolved, err := resolveSettings(merged, accountExplicit)
+	deferColorErrors := flags.JSONOutput || flags.MarkdownOutput || (flags.TemplateSet && (flags.Template == "json" || flags.Template == "markdown"))
+	resolved, err := resolveSettings(merged, accountExplicit, deferColorErrors)
 	if err != nil {
 		return settings{}, err
 	}
@@ -509,7 +512,7 @@ func applyUIFlagLayer(merged configTable, flags flagSettings) {
 	}
 }
 
-func resolveSettings(merged configTable, accountExplicit bool) (settings, error) {
+func resolveSettings(merged configTable, accountExplicit, deferColorErrors bool) (settings, error) {
 	requestTimeout, err := resolveRequestTimeout(merged["request-timeout"])
 	if err != nil {
 		return settings{}, err
@@ -518,7 +521,7 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 	if err != nil {
 		return settings{}, err
 	}
-	uiConfig, err := resolveTerminalConfig(merged)
+	uiConfig, err := resolveTerminalConfig(merged, deferColorErrors)
 	if err != nil {
 		return settings{}, err
 	}
@@ -566,7 +569,7 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 	return resolved, nil
 }
 
-func resolveTerminalConfig(merged configTable) (terminalConfig, error) {
+func resolveTerminalConfig(merged configTable, deferColorErrors bool) (terminalConfig, error) {
 	uiTable, ok := asConfigTable(merged["ui"])
 	if !ok {
 		return terminalConfig{}, fmt.Errorf("invalid ui section %v: expected a TOML table", merged["ui"])
@@ -597,7 +600,10 @@ func resolveTerminalConfig(merged configTable) (terminalConfig, error) {
 	}
 	colors, err := resolveColorOverrides(merged)
 	if err != nil {
-		return terminalConfig{}, err
+		if !deferColorErrors {
+			return terminalConfig{}, err
+		}
+		colors = map[string]styleSpec{}
 	}
 	return terminalConfig{
 		Color:      colorVal,

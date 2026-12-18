@@ -170,9 +170,14 @@ func TestLoadConfigRejectsInvalidTerminalUISettings(t *testing.T) {
 			wantErr: "colors",
 		},
 		{
-			name:    "unknown style key",
-			cfg:     "[colors]\nheadng = \"red\"\n",
-			wantErr: "unknown style key",
+			name:    "empty style key",
+			cfg:     "[colors]\n\"\" = \"red\"\n",
+			wantErr: "key must not be empty",
+		},
+		{
+			name:    "invalid color on custom template label key",
+			cfg:     "[colors]\ncustom_tag = \"chartreuse\"\n",
+			wantErr: "not a valid color",
 		},
 		{
 			name:    "invalid color name",

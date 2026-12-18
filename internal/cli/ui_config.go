@@ -241,14 +241,16 @@ func parseColorOverrides(raw map[string]any) (map[string]styleSpec, error) {
 	resolved := make(map[string]styleSpec, len(raw))
 	for _, key := range keys {
 		normalized := normalizeStyleKey(key)
-		if _, ok := supportedStyleKeys[normalized]; !ok {
-			return nil, fmt.Errorf("unknown style key colors.%q", key)
+		if normalized == "" {
+			return nil, fmt.Errorf("invalid style key colors.%q: key must not be empty", key)
 		}
 		spec, err := parseStyleSpec(key, raw[key])
 		if err != nil {
 			return nil, err
 		}
-		resolved[normalized] = spec
+		if _, ok := supportedStyleKeys[normalized]; ok {
+			resolved[normalized] = spec
+		}
 	}
 	return resolved, nil
 }

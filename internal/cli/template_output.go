@@ -158,10 +158,7 @@ func buildTemplateEngine(cfg templateConfig, formatName string, meta templateMet
 	engine.SetConstant("show_comments", template.BoolValue(meta.showComments))
 	engine.SetConstant("show_checks", template.BoolValue(meta.showChecks))
 
-	palette := template.DefaultPalette()
-	for _, key := range slices.Sorted(maps.Keys(cfg.Colors)) {
-		_ = palette.AddRule(key, cfg.Colors[key])
-	}
+	palette := buildTemplatePalette(cfg.Colors)
 	allowColor := true
 	if def, ok := cfg.Formats[formatName]; ok && def.Color != nil {
 		allowColor = *def.Color
@@ -169,6 +166,33 @@ func buildTemplateEngine(cfg templateConfig, formatName string, meta templateMet
 		allowColor = false
 	}
 	return engine, palette, allowColor
+}
+
+var uiColorKeyAliases = map[string]string{
+	"identifier": "id",
+	"muted":      "punct",
+	"subtle":     "rest",
+	"accent":     "prefix",
+	"warning":    "warning heading",
+	"error":      "error heading",
+}
+
+func buildTemplatePalette(colors map[string]template.StyleSpec) *template.Palette {
+	palette := template.DefaultPalette()
+	normalized := make(map[string]struct{}, len(colors))
+	for key := range colors {
+		normalized[normalizeStyleKey(key)] = struct{}{}
+	}
+	for _, key := range slices.Sorted(maps.Keys(colors)) {
+		spec := colors[key]
+		if target, ok := uiColorKeyAliases[normalizeStyleKey(key)]; ok {
+			if _, explicit := normalized[target]; !explicit {
+				_ = palette.AddRule(target, spec)
+			}
+		}
+		_ = palette.AddRule(key, spec)
+	}
+	return palette
 }
 
 func mergedTemplateSources(cfg templateConfig, formatName string) map[string]template.Source {
@@ -690,10 +714,7 @@ func renderDynamicInlineTemplate(cmd *cobra.Command, mode resolvedOutputMode, da
 	if err != nil {
 		return err
 	}
-	palette := template.DefaultPalette()
-	for _, key := range slices.Sorted(maps.Keys(mode.config.Colors)) {
-		_ = palette.AddRule(key, mode.config.Colors[key])
-	}
+	palette := buildTemplatePalette(mode.config.Colors)
 	return writeRenderedTemplate(cmd.OutOrStdout(), nil, tpl, template.Value{}, values, isList, palette, true)
 }
 
@@ -732,7 +753,7 @@ func writeRenderedTemplate(
 	caps := detectTerminalCaps(writer)
 	opts := template.RenderOptions{
 		Color: allowColor && caps.colorEnabled,
-		Links: caps.interactive && allowColor && caps.colorEnabled,
+		Links: allowColor && caps.hyperlinksEnabled,
 		Width: caps.width,
 		Gap:   2,
 	}

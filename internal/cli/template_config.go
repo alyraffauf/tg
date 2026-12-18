@@ -241,7 +241,10 @@ func parseColorsSection(raw configValue, cfg *templateConfig) error {
 	}
 	pal := template.NewPalette()
 	for key, val := range tbl {
-		spec, err := parseStyleSpec(key, val)
+		if strings.TrimSpace(key) == "" {
+			return fmt.Errorf("invalid style key colors.%q: key must not be empty", key)
+		}
+		spec, err := parseTemplateStyleSpec(key, val)
 		if err != nil {
 			return err
 		}
@@ -253,7 +256,7 @@ func parseColorsSection(raw configValue, cfg *templateConfig) error {
 	return nil
 }
 
-func parseStyleSpec(key string, val configValue) (template.StyleSpec, error) {
+func parseTemplateStyleSpec(key string, val configValue) (template.StyleSpec, error) {
 	if s, ok := val.(string); ok {
 		return template.StyleSpec{FG: s}, nil
 	}
@@ -263,15 +266,15 @@ func parseStyleSpec(key string, val configValue) (template.StyleSpec, error) {
 	}
 	var spec template.StyleSpec
 	for field, fval := range tbl {
-		if err := applyStyleField(key, field, fval, &spec); err != nil {
+		if err := applyTemplateStyleField(key, field, fval, &spec); err != nil {
 			return template.StyleSpec{}, err
 		}
 	}
 	return spec, nil
 }
 
-func applyStyleField(colorKey, field string, val configValue, spec *template.StyleSpec) error {
-	switch field {
+func applyTemplateStyleField(colorKey, field string, val configValue, spec *template.StyleSpec) error {
+	switch strings.ToLower(strings.TrimSpace(field)) {
 	case "fg":
 		s, ok := val.(string)
 		if !ok {
@@ -289,14 +292,14 @@ func applyStyleField(colorKey, field string, val configValue, spec *template.Sty
 		if !ok {
 			return fmt.Errorf("invalid color for colors.%q.%s: expected boolean", colorKey, field)
 		}
-		assignStyleBool(field, b, spec)
+		assignTemplateStyleBool(strings.ToLower(strings.TrimSpace(field)), b, spec)
 	default:
 		return fmt.Errorf("unknown style field colors.%q.%s", colorKey, field)
 	}
 	return nil
 }
 
-func assignStyleBool(field string, b bool, spec *template.StyleSpec) {
+func assignTemplateStyleBool(field string, b bool, spec *template.StyleSpec) {
 	switch field {
 	case "bold":
 		spec.Bold = &b

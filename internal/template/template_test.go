@@ -458,3 +458,33 @@ func TestDynamicFromJSONStaticStructEmptyListAndOmitEmpty(t *testing.T) {
 		t.Fatalf("omitempty output = %q, want abc123:", got)
 	}
 }
+
+func TestPaletteExtendedColorsAndAttributes(t *testing.T) {
+	t.Parallel()
+	tr := true
+	pal := DefaultPalette()
+	if err := pal.AddRule("ansi256", StyleSpec{FG: "ansi-color-42", BG: "ansi-color-201", Reverse: &tr, Strikethrough: &tr}); err != nil {
+		t.Fatalf("AddRule ansi256 error = %v", err)
+	}
+	if err := pal.AddRule("state open", StyleSpec{FG: "default", Reverse: &tr}); err != nil {
+		t.Fatalf("AddRule default override error = %v", err)
+	}
+	if err := pal.AddRule("bad", StyleSpec{FG: "ansi-color-256"}); err == nil {
+		t.Fatal("expected error for ansi-color-256")
+	}
+
+	styled := Styled{Pieces: []Piece{{Span: Span{Text: "hi", Labels: []string{"ansi256"}}}}}
+	got := Render(styled, pal, RenderOptions{Color: true})
+	want := "\x1b[7;9;38;5;42;48;5;201mhi\x1b[0m"
+	if got != want {
+		t.Fatalf("ansi256 + reverse + strikethrough = %q, want %q", got, want)
+	}
+
+	// "default" clears the default green foreground on "state open" while keeping reverse.
+	openStyled := Styled{Pieces: []Piece{{Span: Span{Text: "open", Labels: []string{"state", "open"}}}}}
+	gotOpen := Render(openStyled, pal, RenderOptions{Color: true})
+	wantOpen := "\x1b[7mopen\x1b[0m"
+	if gotOpen != wantOpen {
+		t.Fatalf("default fg override = %q, want %q", gotOpen, wantOpen)
+	}
+}

@@ -36,7 +36,7 @@ func newPRDiffCommand(service *app.Service) *cobra.Command {
 			if mode.kind != outputHuman {
 				var writeErr error
 				if outErr := output(cmd, app.PullDiffResult{Patch: string(patch.Patch)}, func(diff app.PullDiffResult) {
-					if _, wErr := io.WriteString(cmd.OutOrStdout(), diff.Patch); wErr != nil {
+					if wErr := renderPatchDiff(cmd.OutOrStdout(), []byte(diff.Patch)); wErr != nil {
 						writeErr = fmt.Errorf("write patch: %w", wErr)
 					}
 				}); outErr != nil {

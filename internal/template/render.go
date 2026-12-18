@@ -27,13 +27,15 @@ type ansiColorKind int
 
 const (
 	colorNone ansiColorKind = iota
+	colorDefault
 	colorANSI
+	colorANSI256
 	colorRGB
 )
 
 type ansiColor struct {
 	kind   ansiColorKind
-	code   int // 0-7 standard, 8-15 bright
+	code   int // 0-7 standard, 8-15 bright, or 0-255 for colorANSI256
 	rgbVal RGB
 }
 
@@ -77,8 +79,8 @@ func (r resolvedStyle) merged(other resolvedStyle) resolvedStyle {
 }
 
 func (r resolvedStyle) isEmpty() bool {
-	return r.fg.kind == colorNone &&
-		r.bg.kind == colorNone &&
+	return (r.fg.kind == colorNone || r.fg.kind == colorDefault) &&
+		(r.bg.kind == colorNone || r.bg.kind == colorDefault) &&
 		!boolTrue(r.bold) &&
 		!boolTrue(r.dim) &&
 		!boolTrue(r.italic) &&
@@ -137,7 +139,7 @@ func (r resolvedStyle) sgrPrefix() string {
 
 func colorSGR(c ansiColor, bg bool) string {
 	switch c.kind {
-	case colorNone:
+	case colorNone, colorDefault:
 		return ""
 	case colorANSI:
 		base := 30
@@ -149,6 +151,12 @@ func colorSGR(c ansiColor, bg bool) string {
 			return strconv.Itoa(base + (c.code - 8))
 		}
 		return strconv.Itoa(base + c.code)
+	case colorANSI256:
+		lead := "38;5"
+		if bg {
+			lead = "48;5"
+		}
+		return fmt.Sprintf("%s;%d", lead, c.code)
 	case colorRGB:
 		lead := "38;2"
 		if bg {
@@ -315,8 +323,11 @@ func ParseHexColor(text string) (RGB, bool) {
 
 func parseColor(text string) (ansiColor, error) {
 	norm := strings.ToLower(strings.TrimSpace(text))
-	if norm == "" || norm == "default" {
+	if norm == "" {
 		return ansiColor{}, nil
+	}
+	if norm == "default" {
+		return ansiColor{kind: colorDefault}, nil
 	}
 	if strings.HasPrefix(norm, "#") {
 		rgb, ok := ParseHexColor(norm)
@@ -325,6 +336,14 @@ func parseColor(text string) (ansiColor, error) {
 		}
 		return ansiColor{kind: colorRGB, rgbVal: rgb}, nil
 	}
+	if num, ok := strings.CutPrefix(norm, "ansi-color-"); ok {
+		index, err := strconv.Atoi(num)
+		if err != nil || index < 0 || index > 255 {
+			return ansiColor{}, fmt.Errorf("%q is not a valid color", text)
+		}
+		return ansiColor{kind: colorANSI256, code: index}, nil
+	}
+	norm = strings.Join(strings.Fields(norm), " ")
 	bright := false
 	if after, ok := strings.CutPrefix(norm, "bright "); ok {
 		bright = true

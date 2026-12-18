@@ -1146,3 +1146,235 @@ func TestTemplateLinksHonorConfiguredWebURL(t *testing.T) {
 		}
 	})
 }
+
+type fakeSecretPreflightService struct {
+	targetCalls int
+	addCalls    int
+	deleteCalls int
+}
+
+func (f *fakeSecretPreflightService) TargetFromCWD(context.Context) (app.Target, error) {
+	f.targetCalls++
+	return app.Target{Handle: "aly.gg", Repo: "tg"}, nil
+}
+
+func (f *fakeSecretPreflightService) AddSecret(context.Context, app.Target, string, string) (*app.SecretAddResult, error) {
+	f.addCalls++
+	return &app.SecretAddResult{Key: "FAKE_KEY"}, nil
+}
+
+func (f *fakeSecretPreflightService) DeleteSecret(context.Context, app.Target, string) (*app.SecretDeleteResult, error) {
+	f.deleteCalls++
+	return &app.SecretDeleteResult{Key: "FAKE_KEY"}, nil
+}
+
+type failOnReadReader struct {
+	reads int
+}
+
+func (r *failOnReadReader) Read([]byte) (int, error) {
+	r.reads++
+	return 0, errors.New("stdin must not be read when template preflight fails")
+}
+
+func TestSecretMutationsPreflightBeforeInputOrWrite(t *testing.T) {
+	t.Run("secret add rejects bad -T before reading stdin or calling AddSecret", func(t *testing.T) {
+		svc := &fakeSecretPreflightService{}
+		cmd := newSecretAddCommand(svc)
+		cmd.Flags().Bool("json", false, "")
+		cmd.Flags().Bool("markdown", false, "")
+		cmd.Flags().StringP("template", "T", "", "")
+		cmd.SetContext(withTemplateRuntime(context.Background(), templateRuntime{config: templateConfig{Default: "default"}}))
+		in := &failOnReadReader{}
+		cmd.SetIn(in)
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"-R", "aly.gg/tg", "-T", "no_such_field", "FAKE_KEY"})
+
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "no_such_field") {
+			t.Fatalf("secret add bad -T error = %v, want no_such_field", err)
+		}
+		if in.reads != 0 {
+			t.Fatalf("stdin reads = %d, want 0", in.reads)
+		}
+		if svc.targetCalls != 0 || svc.addCalls != 0 {
+			t.Fatalf("secret add service calls = (target=%d, add=%d), want (0, 0)", svc.targetCalls, svc.addCalls)
+		}
+	})
+
+	t.Run("secret add renders valid -T template with fake service", func(t *testing.T) {
+		svc := &fakeSecretPreflightService{}
+		cmd := newSecretAddCommand(svc)
+		cmd.Flags().Bool("json", false, "")
+		cmd.Flags().Bool("markdown", false, "")
+		cmd.Flags().StringP("template", "T", "", "")
+		cmd.SetContext(withTemplateRuntime(context.Background(), templateRuntime{config: templateConfig{Default: "default"}}))
+		var out bytes.Buffer
+		cmd.SetIn(strings.NewReader("fake-value\n"))
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"-R", "aly.gg/tg", "-T", `key`, "FAKE_KEY"})
+
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("secret add valid -T error = %v", err)
+		}
+		if svc.addCalls != 1 || out.String() != "FAKE_KEY\n" {
+			t.Fatalf("secret add valid -T = (calls=%d, out=%q), want (1, \"FAKE_KEY\\n\")", svc.addCalls, out.String())
+		}
+	})
+
+	t.Run("secret delete rejects bad -T before calling DeleteSecret", func(t *testing.T) {
+		svc := &fakeSecretPreflightService{}
+		cmd := newSecretDeleteCommand(svc)
+		cmd.Flags().Bool("json", false, "")
+		cmd.Flags().Bool("markdown", false, "")
+		cmd.Flags().StringP("template", "T", "", "")
+		cmd.SetContext(withTemplateRuntime(context.Background(), templateRuntime{config: templateConfig{Default: "default"}}))
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs([]string{"-R", "aly.gg/tg", "-T", "no_such_field", "FAKE_KEY"})
+
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "no_such_field") {
+			t.Fatalf("secret delete bad -T error = %v, want no_such_field", err)
+		}
+		if svc.targetCalls != 0 || svc.deleteCalls != 0 {
+			t.Fatalf("secret delete service calls = (target=%d, delete=%d), want (0, 0)", svc.targetCalls, svc.deleteCalls)
+		}
+	})
+}
+
+type fakeTicketLabelService struct {
+	issueCalls int
+	pullCalls  int
+}
+
+func (f *fakeTicketLabelService) TargetFromCWD(context.Context) (app.Target, error) {
+	return app.Target{Handle: "aly.gg", Repo: "tg"}, nil
+}
+
+func (f *fakeTicketLabelService) EditIssue(context.Context, app.EditTicketInput) (*app.UpdatedRecordResult, error) {
+	f.issueCalls++
+	return &app.UpdatedRecordResult{Rkey: "12", URI: "at://did:plc:aly/sh.tangled.repo.issue/12", CID: "bafycid"}, nil
+}
+
+func (f *fakeTicketLabelService) EditPull(context.Context, app.EditTicketInput) (*app.UpdatedRecordResult, error) {
+	f.pullCalls++
+	return &app.UpdatedRecordResult{Rkey: "160", URI: "at://did:plc:aly/sh.tangled.repo.pull/160", CID: "bafycid"}, nil
+}
+
+func TestTicketLabelPreflightAndWriteMetadata(t *testing.T) {
+	run := func(t *testing.T, cmd *cobra.Command, args []string) (string, error) {
+		t.Helper()
+		cmd.Flags().Bool("json", false, "")
+		cmd.Flags().Bool("markdown", false, "")
+		cmd.Flags().StringP("template", "T", "", "")
+		cmd.SetContext(withTemplateRuntime(context.Background(), templateRuntime{config: templateConfig{Default: "default"}}))
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	t.Run("issue label preflight rejects bad -T before EditIssue", func(t *testing.T) {
+		svc := &fakeTicketLabelService{}
+		_, err := run(t, newIssueLabelCommand(svc), []string{"-R", "aly.gg/tg", "-T", "bogus_field", "12", "bug"})
+		if err == nil || !strings.Contains(err.Error(), "bogus_field") {
+			t.Fatalf("issue label bad -T error = %v, want bogus_field", err)
+		}
+		if svc.issueCalls != 0 {
+			t.Fatalf("EditIssue calls = %d, want 0", svc.issueCalls)
+		}
+	})
+
+	t.Run("issue label populates write metadata", func(t *testing.T) {
+		svc := &fakeTicketLabelService{}
+		out, err := run(t, newIssueLabelCommand(svc), []string{"-R", "aly.gg/tg", "-T", `kind ++ "|" ++ action ++ "|" ++ repo ++ "|" ++ id.key()`, "12", "bug"})
+		if err != nil {
+			t.Fatalf("issue label valid -T error = %v", err)
+		}
+		if svc.issueCalls != 1 || out != "issue|edited|aly.gg/tg|12\n" {
+			t.Fatalf("issue label output = %q (calls=%d), want issue|edited|aly.gg/tg|12", out, svc.issueCalls)
+		}
+	})
+
+	t.Run("pr label preflight and write metadata", func(t *testing.T) {
+		svc := &fakeTicketLabelService{}
+		if _, err := run(t, newPRLabelCommand(svc), []string{"-R", "aly.gg/tg", "-T", "bogus_field", "160", "enhancement"}); err == nil || !strings.Contains(err.Error(), "bogus_field") {
+			t.Fatalf("pr label bad -T error = %v, want bogus_field", err)
+		}
+		if svc.pullCalls != 0 {
+			t.Fatalf("EditPull calls after bad -T = %d, want 0", svc.pullCalls)
+		}
+		out, err := run(t, newPRLabelCommand(svc), []string{"-R", "aly.gg/tg", "-T", `kind ++ "|" ++ action ++ "|" ++ repo ++ "|" ++ id.key()`, "160", "enhancement"})
+		if err != nil {
+			t.Fatalf("pr label valid -T error = %v", err)
+		}
+		if svc.pullCalls != 1 || out != "pull request|edited|aly.gg/tg|160\n" {
+			t.Fatalf("pr label output = %q (calls=%d), want pull request|edited|aly.gg/tg|160", out, svc.pullCalls)
+		}
+	})
+}
+
+func TestSharedColorsAndTerminalFlagsInTemplates(t *testing.T) {
+	origTerm := isTerminal
+	prevTermCfg := getTerminalConfig()
+	t.Cleanup(func() {
+		isTerminal = origTerm
+		setTerminalConfig(prevTermCfg)
+		resetTerminalCaches()
+	})
+
+	cfgPath := filepath.Join(t.TempDir(), "config.toml")
+	cfgContent := `[ui]
+color = "always"
+hyperlinks = "always"
+
+[colors]
+identifier = { fg = "ansi-color-42", reverse = true }
+"status running" = { fg = "bright magenta", reverse = true }
+"error heading" = { fg = "red", bg = "default", strikethrough = true }
+urgent = { fg = "bright red", reverse = true, strikethrough = true }
+`
+	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := loadConfig(flagSettings{ConfigPath: cfgPath, ConfigSet: true})
+	if err != nil {
+		t.Fatalf("loadConfig shared [colors] error = %v", err)
+	}
+	setTerminalConfig(loaded.UI)
+	isTerminal = func(io.Writer) bool { return false }
+	t.Setenv("NO_COLOR", "1")
+
+	cmd, out := newTestOutputCommand(t, loaded.Templates, "-T", `label("id", "42") ++ " " ++ label("urgent", "HOT") ++ " " ++ hyperlink("https://tangled.org/aly.gg/tg", "tg")`)
+	if outErr := output(cmd, &app.DeletedRecordResult{Rkey: "1"}, func(*app.DeletedRecordResult) {}); outErr != nil {
+		t.Fatalf("render shared colors error = %v", outErr)
+	}
+	got := out.String()
+	// identifier alias maps to id (reverse + ansi-color-42), urgent has reverse + strikethrough + bright red (91),
+	// and ui.color=always + ui.hyperlinks=always force ANSI and OSC-8 even on piped output with NO_COLOR=1.
+	for _, want := range []string{"\x1b[7;38;5;42m42\x1b[0m", "\x1b[7;9;91mHOT\x1b[0m", "\x1b]8;;https://tangled.org/aly.gg/tg\x1b\\tg\x1b]8;;\x1b\\"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("rendered template output = %q, want substring %q", got, want)
+		}
+	}
+
+	// --color=never + --hyperlinks=never suppress both ANSI and OSC-8 even on a TTY.
+	isTerminal = func(io.Writer) bool { return true }
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+	setTerminalConfig(terminalConfig{Color: colorNever, Hyperlinks: hyperlinksNever})
+
+	cmdNever, outNever := newTestOutputCommand(t, loaded.Templates, "-T", `label("urgent", "HOT") ++ " " ++ hyperlink("https://tangled.org/aly.gg/tg", "tg")`)
+	if outErr := output(cmdNever, &app.DeletedRecordResult{Rkey: "1"}, func(*app.DeletedRecordResult) {}); outErr != nil {
+		t.Fatalf("render color/hyperlinks never error = %v", outErr)
+	}
+	if outNever.String() != "HOT tg\n" {
+		t.Fatalf("color=never hyperlinks=never output = %q, want %q", outNever.String(), "HOT tg\n")
+	}
+}

@@ -75,6 +75,9 @@ Secrets are immutable: delete and add the secret again to rotate its value.
 Without --repo, tg uses the origin remote in the current directory.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.SecretAddResult{}); err != nil {
+				return err
+			}
 			key := args[0]
 			if err := app.ValidateSecretKey(key); err != nil {
 				return err

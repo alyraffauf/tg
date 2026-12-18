@@ -45,6 +45,9 @@ Non-clear edits also drop references to deleted definitions and report a
 warning.`, articleNoun),
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			labels.AddLabels = args[1:]
 			if labels.ClearLabels && len(labels.RemoveLabels) > 0 {
 				return errors.New("cannot combine --clear with --remove")
@@ -65,6 +68,12 @@ warning.`, articleNoun),
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{
+				repo:        target.String(),
+				isPull:      kind == app.TicketKindPull,
+				writeKind:   noun,
+				writeAction: "edited",
+			})
 			return output(cmd, result, func(result *app.UpdatedRecordResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Updated %s %s labels\n", noun, result.Rkey)
 			})

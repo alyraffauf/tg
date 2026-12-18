@@ -271,6 +271,8 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		Hyperlinks: hyperlinksFlag, HyperlinksSet: flags.Changed("hyperlinks"),
 		Graphics: graphicsFlag, GraphicsSet: flags.Changed("graphics"),
 		Template: templateFlag, TemplateSet: templateSet,
+		JSONOutput:       jsonOutput,
+		MarkdownOutput:   markdownOutput,
 		StructuredOutput: jsonOutput || markdownOutput || prettyOutput || (templateSet && templateFlag != "default"),
 	}, nil
 }

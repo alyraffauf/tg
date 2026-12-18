@@ -25,6 +25,9 @@ func newSecretDeleteCommand(service secretDeleteService) *cobra.Command {
 Without --repo, tg uses the origin remote in the current directory.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.SecretDeleteResult{}); err != nil {
+				return err
+			}
 			target, err := resolveTargetFlag(cmd.Context(), repository, service)
 			if err != nil {
 				return err
