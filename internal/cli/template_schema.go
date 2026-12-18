@@ -396,7 +396,17 @@ func commentObjects(comments []app.Comment) template.Value {
 	return template.ListValue(vals)
 }
 
-func ticketWebURL(repo string, isPull bool, rkey string) string {
+func effectiveWebURL(base string) string {
+	if base == "" {
+		return app.DefaultWebURL
+	}
+	if normalized, err := app.ValidateWebURL(base); err == nil {
+		return normalized
+	}
+	return app.DefaultWebURL
+}
+
+func ticketWebURL(webBase, repo string, isPull bool, rkey string) string {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || rkey == "" {
 		return ""
@@ -405,22 +415,22 @@ func ticketWebURL(repo string, isPull bool, rkey string) string {
 	if isPull {
 		section = "pulls"
 	}
-	return fmt.Sprintf("https://tangled.org/%s/%s/%s/%s", url.PathEscape(owner), url.PathEscape(name), section, url.PathEscape(rkey))
+	return fmt.Sprintf("%s/%s/%s/%s/%s", effectiveWebURL(webBase), url.PathEscape(owner), url.PathEscape(name), section, url.PathEscape(rkey))
 }
 
-func repoWebURL(owner, name string) string {
+func repoWebURL(webBase, owner, name string) string {
 	if owner == "" || name == "" || strings.HasPrefix(owner, "did:") {
 		return ""
 	}
-	return fmt.Sprintf("https://tangled.org/%s/%s", url.PathEscape(owner), url.PathEscape(name))
+	return fmt.Sprintf("%s/%s/%s", effectiveWebURL(webBase), url.PathEscape(owner), url.PathEscape(name))
 }
 
-func pipelineWebURL(repo, id string) string {
+func pipelineWebURL(webBase, repo, id string) string {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || id == "" {
 		return ""
 	}
-	return fmt.Sprintf("https://tangled.org/%s/%s/pipelines/%s", url.PathEscape(owner), url.PathEscape(name), url.PathEscape(id))
+	return fmt.Sprintf("%s/%s/%s/pipelines/%s", effectiveWebURL(webBase), url.PathEscape(owner), url.PathEscape(name), url.PathEscape(id))
 }
 
 func itemToTicketValue(item app.Item, headCommit template.CommitID, meta templateMeta) template.Value {
@@ -444,7 +454,7 @@ func itemToTicketValue(item app.Item, headCommit template.CommitID, meta templat
 		With("updated", template.TimeValue(template.ParseTimestamp(updated))).
 		With("comments", template.ListValue(nil)).
 		With("comment_count", template.IntValue(item.CommentCount)).
-		With("url", template.StringValue(ticketWebURL(meta.repo, isPull, item.Rkey))).
+		With("url", template.StringValue(ticketWebURL(meta.webURL, meta.repo, isPull, item.Rkey))).
 		With("kind", template.StringValue(kind)).
 		With("is_pull", template.BoolValue(isPull)).
 		With("target_branch", template.StringValue(item.TargetBranch)).
@@ -463,7 +473,7 @@ func viewToTicketValue(view *app.ViewResult, meta templateMeta) template.Value {
 	if isPull {
 		kind = "pull request"
 	}
-	pipeVals := pipelineValues(view.Pipelines, meta.repo)
+	pipeVals := pipelineValues(view.Pipelines, meta.repo, meta.webURL)
 	return template.ObjectValue(template.NewObject("Ticket", view.Title).
 		With("id", idObject(view.Rkey)).
 		With("title", template.ObjectValue(template.NewObject("InlineMarkdown", view.Title))).
@@ -475,7 +485,7 @@ func viewToTicketValue(view *app.ViewResult, meta templateMeta) template.Value {
 		With("updated", template.TimeValue(template.ParseTimestamp(view.CreatedAt))).
 		With("comments", commentObjects(view.Comments)).
 		With("comment_count", template.IntValue(int64(len(view.Comments)))).
-		With("url", template.StringValue(ticketWebURL(meta.repo, isPull, view.Rkey))).
+		With("url", template.StringValue(ticketWebURL(meta.webURL, meta.repo, isPull, view.Rkey))).
 		With("kind", template.StringValue(kind)).
 		With("is_pull", template.BoolValue(isPull)).
 		With("target_branch", template.StringValue(view.TargetBranch)).
@@ -488,7 +498,7 @@ func viewToTicketValue(view *app.ViewResult, meta templateMeta) template.Value {
 		With("at_uri", template.StringValue(view.URI)))
 }
 
-func repoItemValue(repo app.RepoItem, readme string) template.Value {
+func repoItemValue(repo app.RepoItem, readme, webBase string) template.Value {
 	topics := make([]template.Value, len(repo.Topics))
 	for i, topic := range repo.Topics {
 		topics[i] = template.StringValue(topic)
@@ -509,7 +519,7 @@ func repoItemValue(repo app.RepoItem, readme string) template.Value {
 		With("created", template.TimeValue(template.ParseTimestamp(repo.CreatedAt))).
 		With("labels", labelObjects(repo.Labels)).
 		With("readme", template.ObjectValue(template.NewObject("Markdown", readme))).
-		With("url", template.StringValue(repoWebURL(repo.Author, repo.Name))).
+		With("url", template.StringValue(repoWebURL(webBase, repo.Author, repo.Name))).
 		With("at_uri", template.StringValue(repo.URI)))
 }
 
@@ -591,7 +601,7 @@ func aggregatePipelineStatus(workflows []app.PipelineWorkflow) (status string, p
 	return worst, passed
 }
 
-func pipelineValues(pipelines []app.Pipeline, repo string) []template.Value {
+func pipelineValues(pipelines []app.Pipeline, repo, webBase string) []template.Value {
 	hexes := make([]string, len(pipelines))
 	for i, p := range pipelines {
 		hexes[i] = p.Commit
@@ -599,12 +609,12 @@ func pipelineValues(pipelines []app.Pipeline, repo string) []template.Value {
 	commits := template.UniqueCommitIDs(hexes)
 	vals := make([]template.Value, len(pipelines))
 	for i, p := range pipelines {
-		vals[i] = pipelineValue(p, commits[i], repo)
+		vals[i] = pipelineValue(p, commits[i], repo, webBase)
 	}
 	return vals
 }
 
-func pipelineValue(p app.Pipeline, commit template.CommitID, repo string) template.Value {
+func pipelineValue(p app.Pipeline, commit template.CommitID, repo, webBase string) template.Value {
 	agg, passed := aggregatePipelineStatus(p.Workflows)
 	triggerKind, ref, source := parsePipelineTriggerParts(p.Trigger)
 	wfs := make([]template.Value, len(p.Workflows))
@@ -636,7 +646,7 @@ func pipelineValue(p app.Pipeline, commit template.CommitID, repo string) templa
 		With("created", template.TimeValue(template.ParseTimestamp(p.CreatedAt))).
 		With("source_repo", template.StringValue(p.SourceRepo)).
 		With("workflows", template.ListValue(wfs)).
-		With("url", template.StringValue(pipelineWebURL(targetRepo, p.ID))).
+		With("url", template.StringValue(pipelineWebURL(webBase, targetRepo, p.ID))).
 		With("repo", template.StringValue(targetRepo)))
 }
 

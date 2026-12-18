@@ -35,7 +35,7 @@ func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol 
 }
 
 func newRootWithTemplates(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol, explicitAccount string, accountExplicit bool, templates templateConfig) *cobra.Command {
-	rt := templateRuntime{config: templates}
+	rt := templateRuntime{config: templates, webURL: service.WebURL()}
 	rootCmd := &cobra.Command{
 		Use:           "tg",
 		Short:         "Use Tangled from the command line",
@@ -43,7 +43,16 @@ func newRootWithTemplates(service *app.Service, defaultKnot, defaultSSHPort, def
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			cmd.SetContext(withTemplateRuntime(cmd.Context(), rt))
+			runtimeForCmd := rt
+			if cmd.Flags().Changed("web-url") {
+				rawWebURL, _ := cmd.Flags().GetString("web-url")
+				validated, err := app.ValidateWebURL(rawWebURL)
+				if err != nil {
+					return err
+				}
+				runtimeForCmd.webURL = validated
+			}
+			cmd.SetContext(withTemplateRuntime(cmd.Context(), runtimeForCmd))
 			return validateExplicitTemplateSyntax(cmd)
 		},
 	}

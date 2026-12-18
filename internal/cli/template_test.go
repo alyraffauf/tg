@@ -949,3 +949,121 @@ func TestWriteTemplatePreflightBlocksMutationsOnTypeError(t *testing.T) {
 		}
 	})
 }
+
+func TestTemplateLinksHonorConfiguredWebURL(t *testing.T) {
+	const rawBase = "https://Forge.Example.com/tangled///"
+	const wantBase = "https://forge.example.com/tangled"
+
+	newWebURLCmd := func(t *testing.T, expr string) (*cobra.Command, *bytes.Buffer) {
+		t.Helper()
+		cmd, buf := newTestOutputCommand(t, templateConfig{Default: "default"}, "-T", expr)
+		cmd.SetContext(withTemplateRuntime(cmd.Context(), templateRuntime{
+			config: templateConfig{Default: "default"},
+			webURL: rawBase,
+		}))
+		return cmd, buf
+	}
+
+	t.Run("ticket list and view including nested pipelines", func(t *testing.T) {
+		cmd, buf := newWebURLCmd(t, `url`)
+		setTemplateMeta(cmd, templateMeta{repo: "aly.gg/tg"})
+		if err := output(cmd, &app.ItemListResult{Items: []app.Item{{Rkey: "42", Title: "Bug"}}}, func(*app.ItemListResult) {}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := buf.String(), wantBase+"/aly.gg/tg/issues/42\n"; got != want {
+			t.Fatalf("ticket list url = %q, want %q", got, want)
+		}
+
+		cmd, buf = newWebURLCmd(t, `url ++ "|" ++ pipelines.map(|p| p.url()).join(",")`)
+		setTemplateMeta(cmd, templateMeta{repo: "aly.gg/tg", isPull: true})
+		if err := output(cmd, &app.ViewResult{
+			Rkey: "160", Title: "Templates", SourceBranch: "feat", TargetBranch: "master",
+			Pipelines: []app.Pipeline{{ID: "pipe1", Commit: "abcdef1234567890"}},
+		}, func(*app.ViewResult) {}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := buf.String(), wantBase+"/aly.gg/tg/pulls/160|"+wantBase+"/aly.gg/tg/pipelines/pipe1\n"; got != want {
+			t.Fatalf("ticket view url = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("repo and pipeline slots", func(t *testing.T) {
+		cmd, buf := newWebURLCmd(t, `url`)
+		if err := output(cmd, &app.RepoItem{Author: "aly.gg", Name: "tg"}, func(*app.RepoItem) {}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := buf.String(), wantBase+"/aly.gg/tg\n"; got != want {
+			t.Fatalf("repo view url = %q, want %q", got, want)
+		}
+
+		cmd, buf = newWebURLCmd(t, `url`)
+		setTemplateMeta(cmd, templateMeta{repo: "aly.gg/tg"})
+		if err := output(cmd, []app.Pipeline{{ID: "pipe2", Commit: "1234567890abcdef"}}, func([]app.Pipeline) {}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := buf.String(), wantBase+"/aly.gg/tg/pipelines/pipe2\n"; got != want {
+			t.Fatalf("pipeline list url = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("write results", func(t *testing.T) {
+		cmd, buf := newWebURLCmd(t, `url`)
+		setTemplateMeta(cmd, templateMeta{repo: "aly.gg/tg", writeKind: "issue", writeAction: "created"})
+		if err := output(cmd, &app.CreatedRecordResult{Rkey: "7", URI: "at://did:plc:aly/org.tangled.track.ticket/7"}, func(*app.CreatedRecordResult) {}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := buf.String(), wantBase+"/aly.gg/tg/issues/7\n"; got != want {
+			t.Fatalf("issue create url = %q, want %q", got, want)
+		}
+
+		cmd, buf = newWebURLCmd(t, `url`)
+		setTemplateMeta(cmd, templateMeta{repo: "aly.gg/tg", isPull: true, writeKind: "pull request", writeAction: "created"})
+		if err := output(cmd, &app.PRCreateResult{URI: "at://did:plc:aly/org.tangled.track.ticket/160", Title: "PR", Head: "feat"}, func(*app.PRCreateResult) {}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := buf.String(), wantBase+"/aly.gg/tg/pulls/160\n"; got != want {
+			t.Fatalf("pr create url = %q, want %q", got, want)
+		}
+
+		cmd, buf = newWebURLCmd(t, `url`)
+		if err := output(cmd, &app.RepoCreateResult{Handle: "aly.gg", Name: "tg"}, func(*app.RepoCreateResult) {}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := buf.String(), wantBase+"/aly.gg/tg\n"; got != want {
+			t.Fatalf("repo create url = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("root wires service web URL and --web-url override into template runtime", func(t *testing.T) {
+		service := &app.Service{}
+		if err := service.SetWebURL(rawBase); err != nil {
+			t.Fatal(err)
+		}
+		root := NewRoot(service)
+		var captured string
+		probe := &cobra.Command{
+			Use: "probe",
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				captured = templateRuntimeFromContext(cmd.Context()).webURL
+				return nil
+			},
+		}
+		root.AddCommand(probe)
+
+		root.SetArgs([]string{"probe"})
+		if err := root.Execute(); err != nil {
+			t.Fatalf("root.Execute() error = %v", err)
+		}
+		if captured != wantBase {
+			t.Fatalf("runtime webURL from service = %q, want %q", captured, wantBase)
+		}
+
+		root.SetArgs([]string{"--web-url", "https://Alt.Example.com/prefix/", "probe"})
+		if err := root.Execute(); err != nil {
+			t.Fatalf("root.Execute(--web-url) error = %v", err)
+		}
+		if captured != "https://alt.example.com/prefix" {
+			t.Fatalf("runtime webURL from --web-url = %q, want https://alt.example.com/prefix", captured)
+		}
+	})
+}

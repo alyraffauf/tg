@@ -25,10 +25,12 @@ type (
 
 type templateRuntime struct {
 	config templateConfig
+	webURL string
 }
 
 type templateMeta struct {
 	repo         string
+	webURL       string
 	isPull       bool
 	showComments bool
 	showChecks   bool
@@ -344,7 +346,7 @@ func extractTicketAndRepoPayload(data any, meta templateMeta) (templatePayload, 
 	case *app.RepoListResult:
 		vals := make([]template.Value, len(v.Items))
 		for i, item := range v.Items {
-			vals[i] = repoItemValue(item, "")
+			vals[i] = repoItemValue(item, "", meta.webURL)
 		}
 		return templatePayload{
 			slot:       slotRepoList,
@@ -359,7 +361,7 @@ func extractTicketAndRepoPayload(data any, meta templateMeta) (templatePayload, 
 		return templatePayload{
 			slot:     slotRepoView,
 			thisType: "Repo",
-			values:   []template.Value{repoItemValue(*v, meta.readme)},
+			values:   []template.Value{repoItemValue(*v, meta.readme, meta.webURL)},
 		}, true
 	case *app.CollaboratorListResult:
 		vals := make([]template.Value, len(v.Items))
@@ -384,7 +386,7 @@ func extractTicketAndRepoPayload(data any, meta templateMeta) (templatePayload, 
 func extractPipelineAndMiscPayload(data any, meta templateMeta) (templatePayload, bool) {
 	switch v := data.(type) {
 	case []app.Pipeline:
-		vals := pipelineValues(v, meta.repo)
+		vals := pipelineValues(v, meta.repo, meta.webURL)
 		return templatePayload{
 			slot:       slotPipelineList,
 			headerSlot: slotPipelineListHeader,
@@ -397,7 +399,7 @@ func extractPipelineAndMiscPayload(data any, meta templateMeta) (templatePayload
 		return templatePayload{
 			slot:     slotPipelineView,
 			thisType: "Pipeline",
-			values:   []template.Value{pipelineValue(*v, template.NewCommitID(v.Commit, 8), meta.repo)},
+			values:   []template.Value{pipelineValue(*v, template.NewCommitID(v.Commit, 8), meta.repo, meta.webURL)},
 		}, true
 	case *app.StringListResult:
 		vals := make([]template.Value, len(v.Items))
@@ -471,15 +473,15 @@ func extractRecordWritePayload(data any, meta templateMeta) (templatePayload, bo
 	case *app.CreatedRecordResult:
 		kind := coalesceStr(meta.writeKind, "record")
 		action := coalesceStr(meta.writeAction, "created")
-		return writePayload(slotCreated, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(kind, meta.repo, v.Rkey), v.CID, "", ""), true
+		return writePayload(slotCreated, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(meta.webURL, kind, meta.repo, v.Rkey), v.CID, "", ""), true
 	case *app.UpdatedRecordResult:
 		kind := coalesceStr(meta.writeKind, "record")
 		action := coalesceStr(meta.writeAction, "updated")
-		return writePayload(slotChanged, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(kind, meta.repo, v.Rkey), v.CID, "", ""), true
+		return writePayload(slotChanged, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(meta.webURL, kind, meta.repo, v.Rkey), v.CID, "", ""), true
 	case app.UpdatedRecordResult:
 		kind := coalesceStr(meta.writeKind, "record")
 		action := coalesceStr(meta.writeAction, "updated")
-		return writePayload(slotChanged, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(kind, meta.repo, v.Rkey), v.CID, "", ""), true
+		return writePayload(slotChanged, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(meta.webURL, kind, meta.repo, v.Rkey), v.CID, "", ""), true
 	case *app.DeletedRecordResult:
 		kind := coalesceStr(meta.writeKind, "record")
 		action := coalesceStr(meta.writeAction, "deleted")
@@ -489,16 +491,16 @@ func extractRecordWritePayload(data any, meta templateMeta) (templatePayload, bo
 		action := coalesceStr(meta.writeAction, "deleted")
 		return writePayload(slotDeleted, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, "", "", "", ""), true
 	case *app.PRUpdateResult:
-		return writePayload(slotChanged, "updated", "pull request", v.Rkey, meta.writeName, meta.repo, v.URI, ticketWebURL(meta.repo, true, v.Rkey), v.CID, "", ""), true
+		return writePayload(slotChanged, "updated", "pull request", v.Rkey, meta.writeName, meta.repo, v.URI, ticketWebURL(meta.webURL, meta.repo, true, v.Rkey), v.CID, "", ""), true
 	case *app.StateResult:
 		kind := coalesceStr(meta.writeKind, "ticket")
 		action := coalesceStr(meta.writeAction, v.State)
-		return writePayload(slotChanged, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(kind, meta.repo, v.Rkey), v.CID, v.State, ""), true
+		return writePayload(slotChanged, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, writeTicketWebURL(meta.webURL, kind, meta.repo, v.Rkey), v.CID, v.State, ""), true
 	case *app.MergePullResult:
-		return writePayload(slotChanged, "merged", "pull request", v.Rkey, "", meta.repo, "", ticketWebURL(meta.repo, true, v.Rkey), "", "merged", ""), true
+		return writePayload(slotChanged, "merged", "pull request", v.Rkey, "", meta.repo, "", ticketWebURL(meta.webURL, meta.repo, true, v.Rkey), "", "merged", ""), true
 	case *app.PRCreateResult:
 		rkey := shortRecordKey(v.URI)
-		return writePayload(slotCreated, "created", "pull request", rkey, v.Title, meta.repo, v.URI, ticketWebURL(meta.repo, true, rkey), v.CID, "", v.Head), true
+		return writePayload(slotCreated, "created", "pull request", rkey, v.Title, meta.repo, v.URI, ticketWebURL(meta.webURL, meta.repo, true, rkey), v.CID, "", v.Head), true
 	case *app.SSHKeyAddResult:
 		return writePayload(slotCreated, "added", "ssh key", shortRecordKey(v.URI), v.Name, "", v.URI, "", "", "", ""), true
 	default:
@@ -506,11 +508,11 @@ func extractRecordWritePayload(data any, meta templateMeta) (templatePayload, bo
 	}
 }
 
-func writeTicketWebURL(kind, repo, rkey string) string {
+func writeTicketWebURL(webBase, kind, repo, rkey string) string {
 	if kind != "issue" && kind != "pull request" {
 		return ""
 	}
-	return ticketWebURL(repo, kind == "pull request", rkey)
+	return ticketWebURL(webBase, repo, kind == "pull request", rkey)
 }
 
 //nolint:forbidigo // dispatches repository write mutation domain types
@@ -518,27 +520,27 @@ func extractRepoWritePayload(data any, meta templateMeta) (templatePayload, bool
 	switch v := data.(type) {
 	case *app.RepoCreateResult:
 		full := v.Handle + "/" + v.Name
-		return writePayload(slotCreated, "created", "repository", "", full, full, v.URI, repoWebURL(v.Handle, v.Name), "", "", v.DefaultBranch), true
+		return writePayload(slotCreated, "created", "repository", "", full, full, v.URI, repoWebURL(meta.webURL, v.Handle, v.Name), "", "", v.DefaultBranch), true
 	case *app.RepoForkResult:
 		full := v.Handle + "/" + v.Name
-		return writePayload(slotCreated, "forked", "repository", "", full, full, v.URI, repoWebURL(v.Handle, v.Name), "", "", ""), true
+		return writePayload(slotCreated, "forked", "repository", "", full, full, v.URI, repoWebURL(meta.webURL, v.Handle, v.Name), "", "", ""), true
 	case *app.RepoEditResult:
-		return writePayload(slotChanged, "edited", "repository", "", meta.repo, meta.repo, v.URI, repoWebURLFromString(meta.repo), "", "", ""), true
+		return writePayload(slotChanged, "edited", "repository", "", meta.repo, meta.repo, v.URI, repoWebURLFromString(meta.webURL, meta.repo), "", "", ""), true
 	case *app.RepoDeleteResult:
 		return writePayload(slotDeleted, "deleted", "repository", "", meta.repo, meta.repo, v.URI, "", "", "", ""), true
 	case *app.RepoDefaultBranchResult:
-		return writePayload(slotChanged, "updated", "repository", "", meta.repo, meta.repo, v.URI, repoWebURLFromString(meta.repo), "", "", v.Branch), true
+		return writePayload(slotChanged, "updated", "repository", "", meta.repo, meta.repo, v.URI, repoWebURLFromString(meta.webURL, meta.repo), "", "", v.Branch), true
 	default:
 		return templatePayload{}, false
 	}
 }
 
-func repoWebURLFromString(repo string) string {
+func repoWebURLFromString(webBase, repo string) string {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok {
 		return ""
 	}
-	return repoWebURL(owner, name)
+	return repoWebURL(webBase, owner, name)
 }
 
 func ticketStateAction(use, state string) string {
@@ -577,6 +579,9 @@ func coalesceStr(values ...string) string {
 //nolint:forbidigo // generic output boundary forwards domain values to template engine
 func maybeRenderTemplate(cmd *cobra.Command, mode resolvedOutputMode, data any) (bool, error) {
 	meta := templateMetaFromCommand(cmd)
+	if meta.webURL == "" {
+		meta.webURL = effectiveWebURL(templateRuntimeFromContext(cmd.Context()).webURL)
+	}
 	payload, hasSlot := extractTemplatePayload(data, meta)
 
 	switch mode.kind {
