@@ -62,6 +62,9 @@ repository, tg uses the origin remote in the current directory.`,
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.CollaboratorChangeResult{}); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			target, err := resolveTargetOrFlag(ctx, cmd, *repoFlag, args[1:], service)
 			if err != nil {
@@ -90,6 +93,9 @@ repository, tg uses the origin remote in the current directory.`,
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeHandleArgAt(service, 0),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.CollaboratorChangeResult{}); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			target, err := resolveTargetOrFlag(ctx, cmd, *repoFlag, args[1:], service)
 			if err != nil {

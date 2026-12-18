@@ -34,6 +34,11 @@ func newAPICommand(service *app.Service) *cobra.Command {
 			"GET requests follow --read-auth / --anonymous. POST requests are sent without viewer or service auth; procedures requiring authentication (such as private enrichment or Pocket writes) need a dedicated command or authenticated client.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.EqualFold(strings.TrimSpace(method), "post") {
+				if err := preflightDynamicTemplate(cmd, &app.APIResult{}); err != nil {
+					return err
+				}
+			}
 			result, err := service.CallAPI(cmd.Context(), app.APIOptions{
 				NSID:   args[0],
 				Method: method,
@@ -42,15 +47,19 @@ func newAPICommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			jsonOut, _ := cmd.Flags().GetBool("json")
-			mdOut, _ := cmd.Flags().GetBool("markdown")
-			if !jsonOut && !mdOut {
+			mode, err := resolveOutputMode(cmd)
+			if err != nil {
+				return err
+			}
+			if mode.kind == outputHuman {
 				return renderAPIResult(cmd.OutOrStdout(), result)
 			}
-			if jsonOut && len(result.Data) > 0 && !canPrettyIndentJSON(result.Data, maxPrettyJSONDepth, maxPrettyJSONOutputBytes) {
+			if mode.kind == outputJSON && len(result.Data) > 0 && !canPrettyIndentJSON(result.Data, maxPrettyJSONDepth, maxPrettyJSONOutputBytes) {
 				return renderCompactAPIEnvelope(cmd.OutOrStdout(), result)
 			}
-			return output(cmd, result, nil)
+			return output(cmd, result, func(res *app.APIResult) {
+				_ = renderAPIResult(cmd.OutOrStdout(), res)
+			})
 		},
 	}
 

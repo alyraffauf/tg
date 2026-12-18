@@ -487,7 +487,7 @@ func extractRecordWritePayload(data any, meta templateMeta) (templatePayload, bo
 		action := coalesceStr(meta.writeAction, "deleted")
 		return writePayload(slotDeleted, action, kind, v.Rkey, meta.writeName, meta.repo, "", "", "", "", ""), true
 	case *app.TicketDeleteResult:
-		kind := coalesceStr(meta.writeKind, "issue")
+		kind := coalesceStr(meta.writeKind, "ticket")
 		action := coalesceStr(meta.writeAction, "deleted")
 		return writePayload(slotDeleted, action, kind, v.Rkey, meta.writeName, meta.repo, v.URI, "", "", "", ""), true
 	case *app.PRUpdateResult:

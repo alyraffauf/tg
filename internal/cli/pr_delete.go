@@ -32,6 +32,9 @@ permanent deletion. Merged pull requests also require --force. When using
 --via knot, pass a repository DID (did:plc:...) with --repo or an at:// URI.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotDeleted); err != nil {
+				return err
+			}
 			if !confirm {
 				return errors.New("pass --yes to confirm deletion")
 			}
@@ -52,6 +55,7 @@ permanent deletion. Merged pull requests also require --force. When using
 			if err != nil {
 				return err
 			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "deleted"})
 			return output(cmd, result, func(result *app.TicketDeleteResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted pull request %s\n", result.Rkey)
 			})

@@ -516,25 +516,28 @@ func runTestSubcommand(t *testing.T, sub *cobra.Command, cfg templateConfig, arg
 }
 
 type fakeWriteServices struct {
-	issueCreates int
-	issueEdits   int
-	issueDeletes int
-	issueComms   int
-	prCreates    int
-	prEdits      int
-	prUpdates    int
-	prComms      int
-	repoCreates  int
-	repoEdits    int
-	repoForks    int
-	strCreates   int
+	issueCreates     int
+	issueEdits       int
+	issueDeletes     int
+	issueComms       int
+	prCreates        int
+	prEdits          int
+	prUpdates        int
+	prDeletes        int
+	prComms          int
+	repoCreates      int
+	repoEdits        int
+	repoForks        int
+	repoDefaultSets  int
+	repoDefaultUnset int
+	strCreates       int
 }
 
 func (f *fakeWriteServices) TargetFromCWD(context.Context) (app.Target, error) {
 	return app.Target{Handle: "aly.gg", Repo: "tg"}, nil
 }
 
-func (f *fakeWriteServices) CreateIssue(_ context.Context, _ app.Target, _, _ string, _ ...string) (*app.CreatedRecordResult, error) {
+func (f *fakeWriteServices) CreateIssueWithInput(_ context.Context, _ app.CreateIssueInput) (*app.CreatedRecordResult, error) {
 	f.issueCreates++
 	return &app.CreatedRecordResult{
 		Rkey: "42",
@@ -609,6 +612,14 @@ func (f *fakeWriteServices) UpdatePullRound(_ context.Context, in app.UpdatePull
 	}, nil
 }
 
+func (f *fakeWriteServices) DeletePull(_ context.Context, in app.DeletePullInput) (*app.TicketDeleteResult, error) {
+	f.prDeletes++
+	return &app.TicketDeleteResult{
+		Rkey: in.Rkey,
+		URI:  "at://did:plc:aly/org.tangled.track.ticket/" + in.Rkey,
+	}, nil
+}
+
 func (f *fakeWriteServices) CreateRepo(_ context.Context, in app.CreateRepoInput) (*app.RepoCreateResult, error) {
 	f.repoCreates++
 	return &app.RepoCreateResult{
@@ -646,6 +657,20 @@ func (f *fakeWriteServices) CreateString(_ context.Context, _ app.CreateStringIn
 		URI:  "at://did:plc:alice/sh.tangled.string/s1",
 		CID:  "bafystr1",
 	}, nil
+}
+
+func (f *fakeWriteServices) InspectDefaultRemote(context.Context) (*app.RepoDefaultRemoteResult, error) {
+	return &app.RepoDefaultRemoteResult{Action: app.DefaultRemoteActionInspect}, nil
+}
+
+func (f *fakeWriteServices) SetDefaultRemote(_ context.Context, remote string) (*app.RepoDefaultRemoteResult, error) {
+	f.repoDefaultSets++
+	return &app.RepoDefaultRemoteResult{Action: app.DefaultRemoteActionSet, Remote: remote}, nil
+}
+
+func (f *fakeWriteServices) UnsetDefaultRemote(context.Context) (*app.RepoDefaultRemoteResult, error) {
+	f.repoDefaultUnset++
+	return &app.RepoDefaultRemoteResult{Action: app.DefaultRemoteActionUnset}, nil
 }
 
 func TestWriteTemplateMetadataForTicketCommands(t *testing.T) {
@@ -731,6 +756,16 @@ func TestWriteTemplateMetadataForTicketCommands(t *testing.T) {
 	if want := "deleted|issue|42|aly.gg/tg|at://did:plc:aly/org.tangled.track.ticket/42\n"; out != want {
 		t.Fatalf("issue delete output = %q, want %q", out, want)
 	}
+
+	out, err = runTestSubcommand(t, newPRDeleteCommand(svc), defaultCfg,
+		"99", "--yes", "-R", "aly.gg/tg",
+		"-T", `action ++ "|" ++ kind ++ "|" ++ id ++ "|" ++ repo ++ "|" ++ uri`)
+	if err != nil {
+		t.Fatalf("pr delete error = %v", err)
+	}
+	if want := "deleted|pull request|99|aly.gg/tg|at://did:plc:aly/org.tangled.track.ticket/99\n"; out != want {
+		t.Fatalf("pr delete output = %q, want %q", out, want)
+	}
 }
 
 func TestWriteTemplateMetadataForRepoAndStringCommands(t *testing.T) {
@@ -795,6 +830,7 @@ func TestWriteTemplatePreflightBlocksMutationsOnTypeError(t *testing.T) {
 			"broken": {Slots: map[string]string{
 				"created": "nonexistent_field",
 				"changed": "nonexistent_field",
+				"deleted": "nonexistent_field",
 			}},
 		},
 	}
@@ -897,6 +933,20 @@ func TestWriteTemplatePreflightBlocksMutationsOnTypeError(t *testing.T) {
 			count: func() int { return svc.prUpdates },
 		},
 		{
+			name:  "pr delete inline typo",
+			cmd:   func() *cobra.Command { return newPRDeleteCommand(svc) },
+			cfg:   defaultCfg,
+			args:  []string{"99", "--yes", "-R", "aly.gg/tg", "-T", "nonexistent_field"},
+			count: func() int { return svc.prDeletes },
+		},
+		{
+			name:  "pr delete broken named slot",
+			cmd:   func() *cobra.Command { return newPRDeleteCommand(svc) },
+			cfg:   brokenNamedCfg,
+			args:  []string{"99", "--yes", "-R", "aly.gg/tg", "-T", "broken"},
+			count: func() int { return svc.prDeletes },
+		},
+		{
 			name:  "repo edit inline typo",
 			cmd:   func() *cobra.Command { return newRepoEditCommand(svc) },
 			cfg:   defaultCfg,
@@ -946,6 +996,35 @@ func TestWriteTemplatePreflightBlocksMutationsOnTypeError(t *testing.T) {
 		goodCmd, _ := newTestOutputCommand(t, defaultCfg, "-T", "pipeline")
 		if err := preflightDynamicTemplate(goodCmd, &app.PipelineCancelResult{}); err != nil {
 			t.Fatalf("preflightDynamicTemplate(good) = %v", err)
+		}
+		goodSetupGit, _ := newTestOutputCommand(t, defaultCfg, "-T", "knot")
+		if err := preflightDynamicTemplate(goodSetupGit, &app.AuthSetupGitResult{}); err != nil {
+			t.Fatalf("preflightDynamicTemplate(AuthSetupGitResult) = %v", err)
+		}
+		_, err := runTestSubcommand(t, newAuthSetupGitCommand(nil, "", false), defaultCfg, "-T", "typo_field")
+		if err == nil || !strings.Contains(err.Error(), "typo_field") {
+			t.Fatalf("auth setup-git invalid -T error = %v, want preflight unknown field error", err)
+		}
+		_, err = runTestSubcommand(t, newAPICommand(nil), defaultCfg, "-X", "post", "org.tangled.example.doSomething", "-T", "typo_field")
+		if err == nil || !strings.Contains(err.Error(), "typo_field") {
+			t.Fatalf("api -X post invalid -T error = %v, want preflight unknown field error", err)
+		}
+		_, err = runTestSubcommand(t, newRepoSetDefaultCommandWith(svc), defaultCfg, "upstream", "-T", "typo_field")
+		if err == nil || !strings.Contains(err.Error(), "typo_field") || svc.repoDefaultSets != 0 {
+			t.Fatalf("repo set-default set invalid -T err=%v calls=%d", err, svc.repoDefaultSets)
+		}
+		_, err = runTestSubcommand(t, newRepoSetDefaultCommandWith(svc), defaultCfg, "--unset", "-T", "typo_field")
+		if err == nil || !strings.Contains(err.Error(), "typo_field") || svc.repoDefaultUnset != 0 {
+			t.Fatalf("repo set-default unset invalid -T err=%v calls=%d", err, svc.repoDefaultUnset)
+		}
+		var repoFlag string
+		_, err = runTestSubcommand(t, newRepoCollaboratorsAddCommand(nil, &repoFlag), defaultCfg, "alice.test", "aly.gg/tg", "-T", "typo_field")
+		if err == nil || !strings.Contains(err.Error(), "typo_field") {
+			t.Fatalf("repo collaborators add invalid -T err=%v", err)
+		}
+		_, err = runTestSubcommand(t, newRepoCollaboratorsRemoveCommand(nil, &repoFlag), defaultCfg, "alice.test", "aly.gg/tg", "-T", "typo_field")
+		if err == nil || !strings.Contains(err.Error(), "typo_field") {
+			t.Fatalf("repo collaborators remove invalid -T err=%v", err)
 		}
 	})
 }
