@@ -28,6 +28,9 @@ gets key "needs-review"). Pass --key to choose a custom key. Deleted keys
 cannot be reclaimed.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.LabelMutationResult{}); err != nil {
+				return err
+			}
 			target, err := resolveTargetFlag(cmd.Context(), repository, service)
 			if err != nil {
 				return err

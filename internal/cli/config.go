@@ -169,8 +169,7 @@ func loadConfig(flags flagSettings) (settings, error) {
 		accountExplicit = true
 	}
 
-	deferColorErrors := flags.JSONOutput || flags.MarkdownOutput || (flags.TemplateSet && (flags.Template == "json" || flags.Template == "markdown"))
-	resolved, err := resolveSettings(merged, accountExplicit, deferColorErrors)
+	resolved, err := resolveSettings(merged, accountExplicit, shouldDeferColorErrors(flags))
 	if err != nil {
 		return settings{}, err
 	}
@@ -178,6 +177,13 @@ func loadConfig(flags flagSettings) (settings, error) {
 		resolved.Templates.Default = flags.Template
 	}
 	return resolved, nil
+}
+
+func shouldDeferColorErrors(flags flagSettings) bool {
+	if flags.JSONOutput || flags.MarkdownOutput {
+		return true
+	}
+	return flags.TemplateSet && (flags.Template == "json" || flags.Template == "markdown")
 }
 
 var writeEnvKeyMappings = []struct {

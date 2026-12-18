@@ -28,6 +28,9 @@ func newPRCommentPinCommand(service pullCommentPinService) *cobra.Command {
 Pass the comment's record key or its at:// URI. Supply --revision with a full 40- or 64-character commit SHA or a revision in the local checkout, or pass --unpin to remove the pin.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightWriteTemplate(cmd, slotChanged); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			trimmedRevision := strings.TrimSpace(revision)
 			if !unpin && trimmedRevision == "" {
@@ -53,6 +56,11 @@ Pass the comment's record key or its at:// URI. Supply --revision with a full 40
 			if err != nil {
 				return err
 			}
+			action := "pinned"
+			if unpin {
+				action = "unpinned"
+			}
+			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "comment", writeAction: action})
 			return output(cmd, result, func(result *app.UpdatedRecordResult) {
 				if unpin {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Unpinned comment %s\n", result.Rkey)

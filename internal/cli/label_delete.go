@@ -28,6 +28,9 @@ this label keep its key reference, but the deleted label is no longer viewable
 or editable. Deleted label keys are permanently retired and cannot be reused.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := preflightDynamicTemplate(cmd, &app.LabelDeleteResult{}); err != nil {
+				return err
+			}
 			target, err := resolveTargetFlag(cmd.Context(), repository, service)
 			if err != nil {
 				return err

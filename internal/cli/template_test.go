@@ -1378,3 +1378,112 @@ urgent = { fg = "bright red", reverse = true, strikethrough = true }
 		t.Fatalf("color=never hyperlinks=never output = %q, want %q", outNever.String(), "HOT tg\n")
 	}
 }
+
+type fakeLabelDefinitionService struct {
+	createCalls int
+	editCalls   int
+	deleteCalls int
+}
+
+func (f *fakeLabelDefinitionService) TargetFromCWD(context.Context) (app.Target, error) {
+	return app.Target{Handle: "aly.gg", Repo: "tg"}, nil
+}
+
+func (f *fakeLabelDefinitionService) CreateLabel(context.Context, app.CreateLabelInput) (*app.LabelMutationResult, error) {
+	f.createCalls++
+	return &app.LabelMutationResult{Key: "needs-review", Name: "Needs Review", URI: "at://did:plc:aly/org.tangled.label.definition/needs-review", CID: "bafycid"}, nil
+}
+
+func (f *fakeLabelDefinitionService) EditLabel(context.Context, app.EditLabelInput) (*app.LabelMutationResult, error) {
+	f.editCalls++
+	return &app.LabelMutationResult{Key: "needs-review", Name: "Review", URI: "at://did:plc:aly/org.tangled.label.definition/needs-review", CID: "bafycid2"}, nil
+}
+
+func (f *fakeLabelDefinitionService) DeleteLabel(context.Context, app.DeleteLabelInput) (*app.LabelDeleteResult, error) {
+	f.deleteCalls++
+	return &app.LabelDeleteResult{Key: "needs-review", Name: "Review", URI: "at://did:plc:aly/org.tangled.label.definition/needs-review"}, nil
+}
+
+func executeTemplateTestCmd(cmd *cobra.Command, args []string) (string, error) {
+	cmd.Flags().Bool("json", false, "")
+	cmd.Flags().Bool("markdown", false, "")
+	cmd.Flags().StringP("template", "T", "", "")
+	cmd.SetContext(withTemplateRuntime(context.Background(), templateRuntime{config: templateConfig{Default: "default"}}))
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func TestLabelDefinitionsPreflightBeforeWrite(t *testing.T) {
+	t.Run("label create preflight and valid template", func(t *testing.T) {
+		svc := &fakeLabelDefinitionService{}
+		if _, err := executeTemplateTestCmd(newLabelCreateCommand(svc), []string{"-R", "aly.gg/tg", "-T", "no_such_field", "Needs Review"}); err == nil || !strings.Contains(err.Error(), "no_such_field") {
+			t.Fatalf("label create bad -T error = %v, want no_such_field", err)
+		}
+		if svc.createCalls != 0 {
+			t.Fatalf("CreateLabel calls after bad -T = %d, want 0", svc.createCalls)
+		}
+		out, err := executeTemplateTestCmd(newLabelCreateCommand(svc), []string{"-R", "aly.gg/tg", "-T", `key ++ ":" ++ name`, "Needs Review"})
+		if err != nil || svc.createCalls != 1 || out != "needs-review:Needs Review\n" {
+			t.Fatalf("label create valid -T = (out=%q, calls=%d, err=%v)", out, svc.createCalls, err)
+		}
+	})
+
+	t.Run("label edit preflight and valid template", func(t *testing.T) {
+		svc := &fakeLabelDefinitionService{}
+		if _, err := executeTemplateTestCmd(newLabelEditCommand(svc), []string{"-R", "aly.gg/tg", "-T", "no_such_field", "--name", "Review", "needs-review"}); err == nil || !strings.Contains(err.Error(), "no_such_field") {
+			t.Fatalf("label edit bad -T error = %v, want no_such_field", err)
+		}
+		if svc.editCalls != 0 {
+			t.Fatalf("EditLabel calls after bad -T = %d, want 0", svc.editCalls)
+		}
+		out, err := executeTemplateTestCmd(newLabelEditCommand(svc), []string{"-R", "aly.gg/tg", "-T", `key ++ ":" ++ name`, "--name", "Review", "needs-review"})
+		if err != nil || svc.editCalls != 1 || out != "needs-review:Review\n" {
+			t.Fatalf("label edit valid -T = (out=%q, calls=%d, err=%v)", out, svc.editCalls, err)
+		}
+	})
+
+	t.Run("label delete preflight and valid template", func(t *testing.T) {
+		svc := &fakeLabelDefinitionService{}
+		if _, err := executeTemplateTestCmd(newLabelDeleteCommand(svc), []string{"-R", "aly.gg/tg", "-T", "no_such_field", "needs-review"}); err == nil || !strings.Contains(err.Error(), "no_such_field") {
+			t.Fatalf("label delete bad -T error = %v, want no_such_field", err)
+		}
+		if svc.deleteCalls != 0 {
+			t.Fatalf("DeleteLabel calls after bad -T = %d, want 0", svc.deleteCalls)
+		}
+		out, err := executeTemplateTestCmd(newLabelDeleteCommand(svc), []string{"-R", "aly.gg/tg", "-T", `key ++ ":" ++ name`, "needs-review"})
+		if err != nil || svc.deleteCalls != 1 || out != "needs-review:Review\n" {
+			t.Fatalf("label delete valid -T = (out=%q, calls=%d, err=%v)", out, svc.deleteCalls, err)
+		}
+	})
+}
+
+type fakePRCommentPinService struct {
+	calls int
+}
+
+func (f *fakePRCommentPinService) TargetFromCWD(context.Context) (app.Target, error) {
+	return app.Target{Handle: "aly.gg", Repo: "tg"}, nil
+}
+
+func (f *fakePRCommentPinService) PinPullComment(context.Context, app.PinPullCommentInput) (*app.UpdatedRecordResult, error) {
+	f.calls++
+	return &app.UpdatedRecordResult{Rkey: "c1", URI: "at://did:plc:aly/sh.tangled.repo.pull.comment/c1", CID: "bafycid"}, nil
+}
+
+func TestPRCommentPinPreflightAndWriteMetadata(t *testing.T) {
+	svc := &fakePRCommentPinService{}
+	if _, err := executeTemplateTestCmd(newPRCommentPinCommand(svc), []string{"-R", "aly.gg/tg", "-T", "bogus_field", "--unpin", "c1"}); err == nil || !strings.Contains(err.Error(), "bogus_field") {
+		t.Fatalf("pr comment-pin bad -T error = %v, want bogus_field", err)
+	}
+	if svc.calls != 0 {
+		t.Fatalf("PinPullComment calls after bad -T = %d, want 0", svc.calls)
+	}
+	out, err := executeTemplateTestCmd(newPRCommentPinCommand(svc), []string{"-R", "aly.gg/tg", "-T", `kind ++ "|" ++ action ++ "|" ++ repo ++ "|" ++ id.key()`, "--unpin", "c1"})
+	if err != nil || svc.calls != 1 || out != "comment|unpinned|aly.gg/tg|c1\n" {
+		t.Fatalf("pr comment-pin valid -T = (out=%q, calls=%d, err=%v)", out, svc.calls, err)
+	}
+}
