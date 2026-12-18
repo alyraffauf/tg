@@ -256,6 +256,47 @@ func TestKeyringStore_RefreshDoesNotChangeActiveAccount(t *testing.T) {
 	}
 }
 
+type switchDuringRefresh struct {
+	*fakeKeyring
+
+	selectAccount func()
+}
+
+func (f switchDuringRefresh) Set(service, user, password string) error {
+	f.selectAccount()
+	return f.fakeKeyring.Set(service, user, password)
+}
+
+func TestKeyringStore_SwitchDuringRefresh(t *testing.T) {
+	keys := newFakeKeyring()
+	cli := testKeyringStore(keys)
+	first := mustDID(t, "did:plc:firstfirstfirstfirstfirst")
+	second := mustDID(t, "did:plc:secondsecondsecondsecond")
+	if err := cli.SaveSession(t.Context(), sampleSession(first)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cli.SaveSession(t.Context(), sampleSession(second)); err != nil {
+		t.Fatal(err)
+	}
+	// Switch after the refresh has read the index but before it saves the token.
+	server := testKeyringStore(switchDuringRefresh{keys, sync.OnceFunc(func() {
+		if _, err := cli.SelectAccount(second.String()); err != nil {
+			t.Fatal(err)
+		}
+	})})
+	refreshed := sampleSession(first)
+	refreshed.AccessToken = "rotated"
+	if err := server.SaveSession(t.Context(), refreshed); err != nil {
+		t.Fatal(err)
+	}
+	if _, active, err := cli.Accounts(); err != nil || active != second.String() {
+		t.Fatalf("active after switch during refresh = %q, %v", active, err)
+	}
+	if session, err := cli.GetSession(t.Context(), first, ""); err != nil || session.AccessToken != refreshed.AccessToken {
+		t.Fatalf("first account's session was not refreshed: %v", err)
+	}
+}
+
 func TestKeyringStore_MethodReplacementIsPerAccount(t *testing.T) {
 	backend := newFakeKeyring()
 	store := testKeyringStore(backend)

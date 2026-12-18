@@ -436,6 +436,8 @@ func (c *Client) gitOptionalRawForRepo(ctx context.Context, repo *LocalRepo, arg
 	cmd := exec.CommandContext(ctx, "git", fullArgs...) //nolint:gosec // executes git subprocess with controlled arguments
 	if repo != nil && repo.Root != "" {
 		cmd.Dir = repo.Root
+	} else {
+		cmd.Dir = c.Dir
 	}
 	var captured bytes.Buffer
 	cmd.Stdout = &captured

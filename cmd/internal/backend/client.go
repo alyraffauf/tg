@@ -72,11 +72,12 @@ const DefaultRequestTimeout = 30 * time.Second
 
 // Options configures production dependencies created by NewWithOptions.
 type Options struct {
-	Stdout         io.Writer
-	Stderr         io.Writer
-	RequestTimeout time.Duration
-	Loggers        *Loggers
-	Quiet          bool
+	WorkingDirectory string
+	Stdout           io.Writer
+	Stderr           io.Writer
+	RequestTimeout   time.Duration
+	Loggers          *Loggers
+	Quiet            bool
 }
 
 // Init creates production dependencies with configurable command
@@ -119,6 +120,7 @@ func (s *Client) Init(appviewHost string, opts Options) {
 	}
 	auth := atproto.NewAuthManagerWithLogger(httpClient, atprotoLogger, httpLogger)
 	gitClient := gitutil.NewClient(stdout, stderr)
+	gitClient.Dir = opts.WorkingDirectory
 	gitClient.Logger = gitLogger
 	gitClient.Quiet = opts.Quiet
 	*s = Client{

@@ -65,6 +65,18 @@ type CreateRepoInput struct {
 	RemoteName         string
 }
 
+func ParseRepoCreateSSHPort(sshPort, knotHost, cloneProtocol string, clone bool, pushPath string) (int, error) {
+	usesDirectSSH := knotHost != "" && (pushPath != "" || clone && cloneProtocol == "ssh")
+	if !usesDirectSSH {
+		return 0, nil
+	}
+	parsedSSHPort, err := strconv.Atoi(sshPort)
+	if err != nil {
+		return 0, fmt.Errorf("invalid SSH port %q: %w", sshPort, err)
+	}
+	return parsedSSHPort, nil
+}
+
 // CreateRepo provisions a repository and performs requested local Git setup.
 func (s *Service) CreateRepo(ctx context.Context, in CreateRepoInput) (*backend.RepoCreateResult, error) {
 	directKnot, err := normalizeCreateRepoInput(&in)
@@ -1486,15 +1498,18 @@ func topicsFromRecord(value any) []string {
 	return topics
 }
 
-// ListRepos lists every repository owned by handle.
+// ListRepos lists repositories owned by an account handle or DID.
 func (s *Service) ListRepos(ctx context.Context, handle string) (*backend.RepoListResult, error) {
-	ident, err := s.Resolver.ResolveHandle(ctx, handle)
+	owner, err := s.TargetOwnerDID(ctx, backend.Target{Handle: handle})
 	if err != nil {
 		return nil, fmt.Errorf("resolve handle %q: %w", handle, err)
 	}
-	repos, err := s.Appview.ListRepos(ctx, ident.DID.String())
+	repos, err := s.Appview.ListRepos(ctx, owner)
 	if err != nil {
 		return nil, fmt.Errorf("list repos for %q: %w", handle, err)
+	}
+	if len(repos.Items) > 0 && handle == owner {
+		handle = s.OwnerHandle(ctx, owner)
 	}
 	warnings := backend.RecordWarnings(repos.Warnings)
 	for index := range repos.Items {

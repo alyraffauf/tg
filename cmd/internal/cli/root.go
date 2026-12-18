@@ -116,14 +116,20 @@ func newRootWithDefaults(service *app.Service, defaults rootDefaults) *cobra.Com
 		commands.NewAPICommand(service),
 		commands.NewBrowseCommand(service),
 		commands.NewSkillCommand(service),
+		newMCPCommand(),
 		termui.NewCompletionCommand(service),
 		newManCommand(service),
 	)
 	return rootCmd
 }
 
-func Execute() error {
-	return ExecuteWith(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+// Main is the process entry point shared by tg and tgmcp.
+func Main(args []string) {
+	// Suppress retried DPoP-nonce challenges before configuring CLI logging.
+	slog.SetDefault(backend.NewDefaultErrorLogger(os.Stderr))
+	if err := ExecuteWith(args, os.Stdin, os.Stdout, os.Stderr); err != nil {
+		os.Exit(termui.ExitCode(err))
+	}
 }
 
 // ExecuteWith runs the CLI with explicit arguments and I/O streams.
@@ -222,14 +228,10 @@ func buildRootForFlags(flags termui.FlagSettings, output, errorOutput io.Writer)
 	if flags.StructuredOutput || (cfg.Templates.Default != "" && cfg.Templates.Default != "default") {
 		progressOutput = errorOutput
 	}
-	service := app.NewWithOptions(cfg.Appview, backend.Options{
-		Stdout:         progressOutput,
-		Stderr:         errorOutput,
-		RequestTimeout: cfg.RequestTimeout,
-		Loggers:        loggers,
-		Quiet:          cfg.Quiet,
+	service, err := resolvedCfg.NewService(context.Background(), backend.Options{
+		Stdout: progressOutput, Stderr: errorOutput, Loggers: loggers,
 	})
-	if err = configureService(service, &resolvedCfg); err != nil {
+	if err != nil {
 		cleanup()
 		return nil, noop, err
 	}
@@ -246,34 +248,6 @@ func buildRootForFlags(flags termui.FlagSettings, output, errorOutput io.Writer)
 	})
 	root.SetContext(termui.WithUISettings(context.Background(), cfg.UISettings))
 	return root, cleanup, nil
-}
-
-func configureService(service *app.Service, resolvedCfg *termui.ResolvedConfig) error {
-	cfg := resolvedCfg.Settings
-	if cfg.AccountExplicit {
-		service.SetAccount(cfg.Account)
-	} else if pinned := service.ApplyPinnedAccount(context.Background()); pinned != "" {
-		resolvedCfg.ApplyPinnedAccount(pinned)
-	} else if cfg.Account != "" {
-		service.SetAccount(cfg.Account)
-	}
-	service.SetActAs(cfg.ActAs)
-	if err := service.SetReadAuth(cfg.ReadAuth); err != nil {
-		return err
-	}
-	if err := service.SetFosterKnot(cfg.FosterKnot); err != nil {
-		return err
-	}
-	if err := service.SetJetstream(cfg.Jetstream); err != nil {
-		return err
-	}
-	if err := service.SetReadVia(cfg.Via); err != nil {
-		return err
-	}
-	if err := service.SetWebURL(cfg.WebURL); err != nil {
-		return err
-	}
-	return service.SetWritePolicy(cfg.Write)
 }
 
 func parseFlagSettings(arguments []string) (termui.FlagSettings, error) {
@@ -309,7 +283,7 @@ func parseFlagSettings(arguments []string) (termui.FlagSettings, error) {
 	if prettyOutput, _ := command.Flags().GetBool("pretty"); prettyOutput {
 		parsed.StructuredOutput = true
 	}
-	if !completing && command.CommandPath() == "tg config path" {
+	if !completing && (command.CommandPath() == "tg config path" || command.CommandPath() == "tg mcp") {
 		parsed.SkipConfigLoad = true
 	}
 	return parsed, nil

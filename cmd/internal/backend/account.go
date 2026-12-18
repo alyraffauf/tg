@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -592,6 +593,24 @@ func (s *Client) AccessToken(ctx context.Context) (string, error) {
 		return "", errors.New("current session has no access token")
 	}
 	return token, nil
+}
+
+func (s *Client) AddSSHKeyFile(ctx context.Context, keyPath, title string) (*SSHKeyAddResult, error) {
+	keyBytes, err := fs.ReadFile(os.DirFS(filepath.Dir(keyPath)), filepath.Base(keyPath))
+	if err != nil {
+		return nil, fmt.Errorf("read key file %q: %w", keyPath, err)
+	}
+	key := strings.TrimSpace(string(keyBytes))
+	if key == "" {
+		return nil, fmt.Errorf("key file %q is empty", keyPath)
+	}
+
+	keyTitle := title
+	if keyTitle == "" {
+		keyTitle = filepath.Base(keyPath)
+	}
+
+	return s.AddSSHKey(ctx, keyTitle, key)
 }
 
 // AddSSHKey writes a new org.tangled.key.sshKey record.

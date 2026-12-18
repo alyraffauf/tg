@@ -219,27 +219,24 @@ func (s *KeyringStore) saveIndexLocked(index accountIndex) error {
 	return s.saveSecret(accountIndexKey, index)
 }
 
-func (s *KeyringStore) upsertAccountLocked(index *accountIndex, account Account) {
+// A token refresh only changes the session secret. Rewriting an unchanged
+// index could undo a concurrent tg auth switch in another process.
+func (s *KeyringStore) saveAccountLocked(index accountIndex, did, method string) error {
 	for i := range index.Accounts {
-		if index.Accounts[i].DID != account.DID {
+		if index.Accounts[i].DID != did {
 			continue
 		}
-		if account.Handle == "" {
-			account.Handle = index.Accounts[i].Handle
+		if index.Accounts[i].Method == method {
+			return nil
 		}
-		if account.CallbackURL == "" {
-			account.CallbackURL = index.Accounts[i].CallbackURL
-		}
-		if account.ClientID == "" {
-			account.ClientID = index.Accounts[i].ClientID
-		}
-		index.Accounts[i] = account
-		return
+		index.Accounts[i].Method = method
+		return s.saveIndexLocked(index)
 	}
-	index.Accounts = append(index.Accounts, account)
+	index.Accounts = append(index.Accounts, Account{DID: did, Method: method})
 	if index.ActiveDID == "" {
-		index.ActiveDID = account.DID
+		index.ActiveDID = did
 	}
+	return s.saveIndexLocked(index)
 }
 
 func (s *KeyringStore) removeAccountLocked(index *accountIndex, did, method string) {
@@ -288,13 +285,23 @@ func (s *KeyringStore) Accounts() ([]Account, string, error) {
 }
 
 func (s *KeyringStore) Account(selector string) (Account, error) {
+	account, _, err := s.accountWithController(selector)
+	return account, err
+}
+
+// Read the selected identity and its controller from the same index snapshot.
+func (s *KeyringStore) accountWithController(selector string) (Account, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	index, err := s.loadIndexLocked()
 	if err != nil {
-		return Account{}, err
+		return Account{}, "", err
 	}
-	return findAccount(index, selector)
+	account, err := findAccount(index, selector)
+	if err != nil || account.DID != index.ActiveDID {
+		return account, "", err
+	}
+	return account, index.ControllerDID, nil
 }
 
 func (s *KeyringStore) verifyAccountSessionLocked(account Account) error {
@@ -476,8 +483,7 @@ func (s *KeyringStore) SaveSession(_ context.Context, session oauth.ClientSessio
 	if err := s.saveSecret(sessionKey(did), session); err != nil {
 		return err
 	}
-	s.upsertAccountLocked(&index, Account{DID: did, Method: AuthMethodOAuth})
-	if err := s.saveIndexLocked(index); err != nil {
+	if err := s.saveAccountLocked(index, did, AuthMethodOAuth); err != nil {
 		return err
 	}
 	return s.deleteSecret(passwordKey(did))
@@ -530,8 +536,7 @@ func (s *KeyringStore) SavePasswordSession(_ context.Context, session atclient.P
 	if err := s.saveSecret(passwordKey(did), session); err != nil {
 		return err
 	}
-	s.upsertAccountLocked(&index, Account{DID: did, Method: AuthMethodPassword})
-	if err := s.saveIndexLocked(index); err != nil {
+	if err := s.saveAccountLocked(index, did, AuthMethodPassword); err != nil {
 		return err
 	}
 	return s.deleteSecret(sessionKey(did))
@@ -603,4 +608,32 @@ func (s *KeyringStore) DeletePendingAuthRequest() error {
 		return nil
 	}
 	return s.deleteSecret(requestKey(state))
+}
+
+func (s *KeyringStore) refreshPassword(previous, next atclient.PasswordSessionData) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := passwordKey(previous.AccountDID.String())
+	var stored atclient.PasswordSessionData
+	if err := s.getSecret(key, &stored); err != nil {
+		return err
+	}
+	if stored != previous {
+		return nil
+	}
+	return s.saveSecret(key, next)
+}
+
+func (s *KeyringStore) refreshOAuth(next oauth.ClientSessionData) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := sessionKey(next.AccountDID.String())
+	var stored oauth.ClientSessionData
+	if err := s.getSecret(key, &stored); err != nil {
+		return err
+	}
+	if stored.SessionID != next.SessionID {
+		return nil
+	}
+	return s.saveSecret(key, next)
 }

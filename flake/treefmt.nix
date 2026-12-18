@@ -3,7 +3,6 @@ _: {
     generatedLexicons = ["internal/tangledlex/*_gen.go"];
   in {
     treefmt.config = {
-      settings.formatter.prettier.excludes = ["mcp/uv.lock"];
       settings.formatter.goimports.options = [
         "-local"
         "github.com/alyraffauf/tg"
@@ -40,7 +39,6 @@ _: {
           priority = 1;
         };
         prettier.enable = true;
-        ruff-format.enable = true;
         shellcheck.enable = true;
         shfmt.enable = true;
         statix.enable = true;

@@ -61,7 +61,7 @@ When a repository record contains a repository DID, `tg` writes that DID into ne
 
 ## MCP server
 
-The [tgmcp package](mcp/README.md) exposes Tangled tools to MCP clients. Run it from this checkout with `nix run .#tgmcp`, which uses `tg` from the same checkout.
+Run `tg mcp` to serve Tangled tools over stdio. The standalone `tgmcp` binary runs the same Go server. See the [client configuration and install instructions](mcp/README.md).
 
 ## Documentation
 

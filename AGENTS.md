@@ -4,17 +4,16 @@
 
 ## Verify changes (in order)
 
-1. `nix fmt` — treefmt wrapper (gofumpt, goimports, go-mod, prettier, alejandra, ruff-format, shfmt/shellcheck, statix, deadnix). Without Nix, run those formatters directly.
-2. Mandatory lints — `nix build .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-lint .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-deadcode .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).deslop-please` (runs `golangci-lint run ./...`, `go vet ./...`, and `deadcode -test ./...`, plus `deslop-please` for the Go module, MCP project and website). Fix all findings, including tests and generated code, without suppressions.
+1. `nix fmt` — treefmt wrapper (gofumpt, goimports, go-mod, prettier, alejandra, shfmt/shellcheck, statix, deadnix). Without Nix, run those formatters directly.
+2. Mandatory lints — `nix build .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-lint .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-deadcode .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).deslop-please` (runs `golangci-lint run ./...`, `go vet ./...`, and `deadcode -test ./...`, plus `deslop-please` for the Go module and website). Fix all findings, including tests and generated code, without suppressions.
 3. `nix build` — the real gate: compiles, runs `go test ./...`, and generates man pages + shell completions. **`go build` passing is not enough.**
 4. Quick iteration only: `go build ./cmd/tg`, `go test ./...`.
 
 ## MCP server
 
-- `mcp/` is the tgmcp Python package, using FastMCP and Pydantic to wrap tg's JSON commands.
-- Run Python commands from `mcp/` with uv. Its dependencies and tests are separate from Go.
-- `nix build .#tgmcp` builds the MCP server with tg from the same checkout.
-- Keep `mcp/src/tgmcp/models.py` in sync with JSON types in `cmd/internal/backend/domain_types.go`.
+- `tg mcp` and `cmd/tgmcp` share the Go stdio server in `cmd/internal/tgmcp/`. Tool handlers call `app.Service` and backend methods directly. Each request has its own service, account selection and Git working directory.
+- Define tools alongside related handlers in that package. Output schemas derive from `cmd/internal/backend/domain_types.go`. Keep the argument and result fixtures in `cmd/internal/tgmcp/testdata/` current.
+- `go test ./...` includes the MCP tests. `nix build .#tgmcp` builds the standalone server.
 
 ## Nix gotchas
 

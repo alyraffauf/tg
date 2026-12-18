@@ -374,3 +374,31 @@ func (s *insecureFileStore) cancelLogin() {
 	s.pending = nil
 	s.protectedAccount = nil
 }
+
+func (s *insecureFileStore) refreshPassword(previous, next atclient.PasswordSessionData) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, err := s.loadLocked()
+	if err != nil {
+		return err
+	}
+	if record.Session == nil || *record.Session != previous {
+		return nil
+	}
+	record.Session = &next
+	return s.saveLocked(*record)
+}
+
+func (s *insecureFileStore) refreshOAuth(next oauth.ClientSessionData) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, err := s.loadLocked()
+	if err != nil {
+		return err
+	}
+	if record.OAuth == nil || record.OAuth.AccountDID != next.AccountDID || record.OAuth.SessionID != next.SessionID {
+		return nil
+	}
+	record.OAuth = &next
+	return s.saveLocked(*record)
+}

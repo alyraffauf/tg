@@ -1,0 +1,317 @@
+{"tool":"actor_activity","input":{"actor":"alice.test","months":3}}
+{"tool":"actor_profile","input":{"actor":"alice.test"}}
+{"tool":"add_collaborator","input":{"repo":"alice.example/repo","account":"bob.example"}}
+{"tool":"add_ssh_key","input":{"key_file":"/tmp"}}
+{"tool":"approve_pipeline","input":{"repo":"alice.example/repo","pipeline_id":"opaque-id"}}
+{"tool":"appview_xrpc","input":{"nsid":"org.tangled.repo.getReposByRepoDids","fields":["dids=did:plc:aaa","dids=did:plc:bbb"]}}
+{"tool":"appview_xrpc","input":{"nsid":"org.tangled.query.enrichResponse","method":"post","fields":["xrpc=org.tangled.bobbin.getCoverage","enrich=[{\"type\":\"org.tangled.query.enrichResponse#count\",\"source\":\"org.tangled.feed.star:subject\"}]"]}}
+{"tool":"appview_xrpc","input":{"nsid":"org.tangled.temp.git.formatPatch"}}
+{"tool":"appview_xrpc","input":{"nsid":"../_ready"},"invalid":true}
+{"tool":"appview_xrpc","input":{"nsid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbb"},"invalid":true}
+{"tool":"appview_xrpc","input":{"nsid":"org.tangled.bobbin.getCoverage","method":"delete"},"invalid":true}
+{"tool":"appview_xrpc","input":{"nsid":"org.tangled.bobbin.getCoverage","fields":["missing-equals"]},"invalid":true}
+{"tool":"assign_issue","input":{"rkey":"https://tangled.org/aly.gg/tg/issues/122","add":["me"]}}
+{"tool":"assign_issue","input":{"rkey":"153","add":["me"]},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"assign_issue","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/122","add":["me"]}}
+{"tool":"assign_issue","input":{"repo":"alice.example/repo","rkey":"42","add":["me","bob.example"],"remove":["carol.example"],"expected_cid":"bafyold"}}
+{"tool":"assign_issue","input":{"repo":"alice.example/repo","rkey":"42","clear":true,"add":["alice.example"]}}
+{"tool":"assign_issue","input":{"repo":"alice.example/repo","rkey":"42","clear":true,"remove":["me"]},"invalid":true,"error":"Cannot combine clear with remove"}
+{"tool":"assign_issue","input":{"repo":"alice.example/repo","rkey":"42"},"invalid":true,"error":"Provide add, remove, or clear to update assignees"}
+{"tool":"assign_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/153/latest","add":["me"]}}
+{"tool":"assign_pull_request","input":{"rkey":"153","add":["me"]},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"assign_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/153","add":["me"]}}
+{"tool":"assign_pull_request","input":{"repo":"alice.example/repo","rkey":"42","add":["me","bob.example"],"remove":["carol.example"],"expected_cid":"bafyold"}}
+{"tool":"assign_pull_request","input":{"repo":"alice.example/repo","rkey":"42","clear":true,"add":["alice.example"]}}
+{"tool":"assign_pull_request","input":{"repo":"alice.example/repo","rkey":"42","clear":true,"remove":["me"]},"invalid":true,"error":"Cannot combine clear with remove"}
+{"tool":"assign_pull_request","input":{"repo":"alice.example/repo","rkey":"42"},"invalid":true,"error":"Provide add, remove, or clear to update assignees"}
+{"tool":"auth_dir","input":{}}
+{"tool":"auth_status","input":{}}
+{"tool":"cancel_pipeline","input":{"repo":"alice.example/repo","pipeline_id":"pipeline","workflows":["build,docs","test"]}}
+{"tool":"checkout_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest","working_directory":"/checkout"}}
+{"tool":"checkout_pull_request","input":{"rkey":"123","working_directory":"/checkout"},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"checkout_pull_request","input":{"repo":"alice.example/repo","rkey":"key","working_directory":"relative"},"invalid":true}
+{"tool":"clone_repo","input":{"repo":"alice.example/repo","destination":"/tmp"}}
+{"tool":"close_issue","input":{"rkey":"https://tangled.org/aly.gg/tg/issues/122"}}
+{"tool":"close_issue","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/122"}}
+{"tool":"close_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest"}}
+{"tool":"close_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/123"}}
+{"tool":"comment_on_issue","input":{"rkey":"https://tangled.org/aly.gg/tg/issues/122","body":"Hello"}}
+{"tool":"comment_on_issue","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/122","body":"Hello"}}
+{"tool":"comment_on_issue","input":{"repo":"alice.example/repo","rkey":"7","body":"Reply","reply_to":"c1"}}
+{"tool":"comment_on_issue","input":{"repo":"alice.example/repo","rkey":"key","body":"   "},"invalid":true,"error":"Provide a non-empty body or at least one attachment"}
+{"tool":"comment_on_issue","input":{"repo":"alice.example/repo","rkey":"key","reply_to":"c1","attachments":["/tmp/repro.mp4"]}}
+{"tool":"comment_on_issue","input":{"repo":"alice.example/repo","rkey":"key","body":"See ![clip](/tmp/repro.mp4)","attachments":["/tmp/shot.png","/tmp/repro.mp4"]}}
+{"tool":"comment_on_pull_request","input":{"repo":"alice.example/repo","rkey":"7","body":"Pinned comment","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"tool":"comment_on_pull_request","input":{"repo":"alice.example/repo","rkey":"key","commit":"0123456789abcdef0123456789abcdef01234567","attachments":["/tmp/shot.png","/tmp/repro.mp4"]}}
+{"tool":"comment_on_pull_request","input":{"repo":"alice.example/repo","rkey":"key","body":"See repro","reply_to":"c1","commit":"0123456789abcdef0123456789abcdef01234567","attachments":["/tmp/repro.mp4"]}}
+{"tool":"comment_on_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest","body":"LGTM"}}
+{"tool":"comment_on_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/123","body":"LGTM"}}
+{"tool":"comment_on_pull_request","input":{"repo":"alice.example/repo","rkey":"key","body":"   "},"invalid":true,"error":"Provide a non-empty body or at least one attachment"}
+{"tool":"comment_on_pull_request","input":{"repo":"alice.example/repo","rkey":"key","reply_to":"c1","attachments":["/tmp/repro.mp4"]}}
+{"tool":"comment_on_pull_request","input":{"repo":"alice.example/repo","rkey":"key","body":"See ![clip](/tmp/repro.mp4)","attachments":["/tmp/shot.png","/tmp/repro.mp4"]}}
+{"tool":"complete_issue","input":{"rkey":"https://tangled.org/aly.gg/tg/issues/122"}}
+{"tool":"complete_issue","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/122"}}
+{"tool":"complete_issue","input":{"repo":"alice.example/repo","rkey":"key","expected_cid":"expected"}}
+{"tool":"config_path","input":{}}
+{"tool":"create_issue","input":{"repo":"alice.example/repo","title":"Rolled back"}}
+{"tool":"create_issue","input":{"repo":"alice.example/repo","title":"Bug","body":"See media","attachments":["/tmp/shot,1.png","/tmp/demo.mp4"]}}
+{"tool":"create_issue","input":{"repo":"alice.example/repo","title":"Triage bug","body":"Details","assignees":["me","bob.example"]}}
+{"tool":"create_issue","input":{"repo":"alice.example/repo","title":"--literal $(touch nope)","body":"first\nsecond"}}
+{"tool":"create_issue","input":{"repo":"alice.example/repo","title":"Bug report","labels":["bug, urgent","area-cli"]}}
+{"tool":"create_issue","input":{"repo":"alice.example/repo","title":"Issue","attachments":["/tmp/shot.png"],"labels":["bug","area-cli"]}}
+{"tool":"create_issue","input":{"repo":"alice.example/repo","title":"  "},"invalid":true}
+{"tool":"create_issue","input":{"repo":"alice.example/repo","title":"new"}}
+{"tool":"create_issue","input":{"repo":"alice.example/repo","title":"Saved"}}
+{"tool":"create_label","input":{"repo":"alice.example/repo","name":"Needs Review","key":"needs-review","color":"a855f7"}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","title":"PR","labels":["needs, review","area-cli"]}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","fill":true,"labels":["needs, review","area-cli"]}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","fill":true}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","fill":true,"title":"Override title"}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","fill":true,"body":""}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout"},"invalid":true,"error":"Provide title, or set fill=True to populate from the last commit."}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","title":"Fix","attachments":["/tmp/before.png","/tmp/clip.mp4"]}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","fill":true,"attachments":["/tmp/before.png","/tmp/clip.mp4"]}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","title":"Fix bug","assignees":["me","did:plc:bob"]}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","fill":true,"assignees":["me"]}}
+{"tool":"create_pull_request","input":{"repo":"alice.example/repo","working_directory":"/checkout","fill":true,"attachments":["/tmp/shot.png","/tmp/clip.mp4"],"labels":["area-cli","bug"]}}
+{"tool":"create_reaction","input":{"repo":"alice.example/repo","ticket":"42","reaction":"rocket"}}
+{"tool":"create_reaction","input":{"comment":"at://did:plc:repo/org.tangled.feed.comment/c1","reaction":"👍"}}
+{"tool":"create_reaction","input":{"repo":"alice.example/repo","reaction":"rocket"},"invalid":true,"error":"Pass exactly one of ticket or comment."}
+{"tool":"create_reaction","input":{"repo":"alice.example/repo","ticket":"42","comment":"c1","reaction":"rocket"},"invalid":true,"error":"Pass exactly one of ticket or comment."}
+{"tool":"create_reaction","input":{"ticket":"42","reaction":"rocket"},"invalid":true,"error":"Pass repo when ticket or comment is a bare record key."}
+{"tool":"create_reaction","input":{"repo":"alice.example/repo","ticket":"   ","reaction":"rocket"},"invalid":true,"error":"ticket or comment must not be blank."}
+{"tool":"create_reaction","input":{"repo":"alice.example/repo","ticket":"42","reaction":"   "},"invalid":true,"error":"reaction must not be blank."}
+{"tool":"create_repo","input":{"name":"secret","knot":"knot.priv.example","private":true}}
+{"tool":"create_repo","input":{"name":"demo","spindle":"spindle.example","default_branch":"main"}}
+{"tool":"create_repo","input":{"name":"meta","website":"https://example.com/meta","topics":["go","atproto","a,b"]}}
+{"tool":"create_string","input":{"filename":"hello.txt","contents":"héllo\n世界"}}
+{"tool":"delete_artifact","input":{"repo":"alice.example/repo","tag":"v1.0.0","artifact":"custom.tar.gz"}}
+{"tool":"delete_artifact","input":{"artifact":"3k2"},"invalid":true,"error":"repo is required unless deleting by an at:// URI without tag"}
+{"tool":"delete_comment","input":{"repo":"alice.example/repo","rkey":"c1","expected_cid":"bafynew"}}
+{"tool":"delete_issue","input":{"rkey":"https://tangled.org/aly.gg/tg/issues/122"}}
+{"tool":"delete_issue","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/122"}}
+{"tool":"delete_issue","input":{"rkey":"122"},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"delete_issue","input":{"repo":"alice.example/repo","rkey":"42","expected_cid":"bafycid"}}
+{"tool":"delete_issue","input":{"repo":"alice.example/repo","rkey":"42"}}
+{"tool":"delete_issue","input":{"repo":"alice.example/repo","rkey":"42","expected_cid":"   "},"invalid":true}
+{"tool":"delete_label","input":{"repo":"alice.example/repo","label":"review","expected_cid":"bafy2"}}
+{"tool":"delete_pull_request","input":{"repo":"alice.example/repo","rkey":"key"}}
+{"tool":"delete_pull_request","input":{"repo":"alice.example/repo","rkey":"key","expected_cid":"bafycid","force":true}}
+{"tool":"delete_pull_request","input":{"repo":"alice.example/repo","rkey":"key","expected_cid":""},"invalid":true}
+{"tool":"delete_pull_request","input":{"repo":"alice.example/repo","rkey":"key","expected_cid":"   "},"invalid":true}
+{"tool":"delete_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest","expected_cid":"bafycid","force":true}}
+{"tool":"delete_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/123","expected_cid":"bafycid","force":true}}
+{"tool":"delete_pull_request","input":{"rkey":"123"},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"delete_reaction","input":{"reaction":"at://did:plc:repo/org.tangled.feed.reaction/rx1"}}
+{"tool":"delete_reaction","input":{"repo":"alice.example/repo","comment":"c1","reaction":"thumbs_up"}}
+{"tool":"delete_reaction","input":{"repo":"alice.example/repo","ticket":"42","comment":"c1","reaction":"rocket"},"invalid":true,"error":"Pass at most one of ticket or comment."}
+{"tool":"delete_reaction","input":{"reaction":"rx1"},"invalid":true,"error":"Pass repo unless deleting by AT-URI or Tangled URL."}
+{"tool":"delete_reaction","input":{"ticket":"42","reaction":"rocket"},"invalid":true,"error":"Pass repo unless deleting by AT-URI or Tangled URL."}
+{"tool":"delete_reaction","input":{"repo":"alice.example/repo","ticket":"   ","reaction":"rx1"},"invalid":true,"error":"ticket must not be blank."}
+{"tool":"delete_reaction","input":{"repo":"alice.example/repo","comment":"   ","reaction":"rx1"},"invalid":true,"error":"comment must not be blank."}
+{"tool":"delete_repo","input":{"repo":"alice.example/repo"}}
+{"tool":"delete_secret","input":{"repo":"alice.example/repo","key":"DEPLOY_TOKEN"}}
+{"tool":"delete_secret","input":{"repo":"alice.example/repo","key":"bad-key"},"invalid":true}
+{"tool":"delete_ssh_key","input":{"rkey":"key"}}
+{"tool":"delete_string","input":{"rkey":"str1"}}
+{"tool":"diff_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest"}}
+{"tool":"diff_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/123"}}
+{"tool":"edit_comment","input":{"repo":"alice.example/repo","rkey":"c1","body":"Updated body","attachments":["/tmp/shot.png","/tmp/clip.mp4"],"revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","expected_cid":"bafyold"}}
+{"tool":"edit_comment","input":{"repo":"alice.example/repo","rkey":"c1","unpin":true}}
+{"tool":"edit_comment","input":{"repo":"alice.example/repo","rkey":"c1"},"invalid":true,"error":"Provide body, attachments, revision, or unpin=True to edit a comment"}
+{"tool":"edit_comment","input":{"repo":"alice.example/repo","rkey":"c1","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","unpin":true},"invalid":true,"error":"revision and unpin cannot be used together"}
+{"tool":"edit_issue","input":{"rkey":"https://tangled.org/aly.gg/tg/issues/122","title":"Updated"}}
+{"tool":"edit_issue","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/122","title":"Updated"}}
+{"tool":"edit_issue","input":{"rkey":"https://tangled.org/aly.gg/tg/issues/122","clear_labels":true,"add_labels":["area-cli"]}}
+{"tool":"edit_issue","input":{"rkey":"130","clear_labels":true},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"edit_issue","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/122","clear_labels":true,"add_labels":["area-cli"]}}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","title":"new"}}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","body":""}}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","title":null,"body":"new"}}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","add_labels":["bug","one,two"],"remove_labels":["wontfix"]}}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","title":"New","add_labels":["bug"]}}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","clear_labels":true}}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","clear_labels":true,"add_labels":["area-cli","bug, urgent"]}}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","add_labels":["bug"],"remove_labels":["other","bug"]},"invalid":true,"error":"A label cannot be added and removed in the same edit: bug"}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","clear_labels":true,"remove_labels":["bug"]},"invalid":true,"error":"clear_labels cannot be combined with remove_labels in the same edit"}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","add_labels":[],"remove_labels":[]},"invalid":true,"error":"Provide title, body, attachments, or labels to edit an issue"}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","add_labels":[]},"invalid":true,"error":"Provide title, body, attachments, or labels to edit an issue"}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key"},"invalid":true,"error":"Provide title, body, attachments, or labels to edit an issue"}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","attachments":["/tmp/shot.png","/tmp/demo.mp4"]}}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","attachments":["/tmp/shot.png"],"clear_labels":true,"add_labels":["docs"]}}
+{"tool":"edit_issue","input":{"rkey":"key"},"invalid":true,"error":"Provide title, body, attachments, or labels to edit an issue"}
+{"tool":"edit_issue","input":{"repo":"alice.example/repo","rkey":"key","title":"New","expected_cid":"version"}}
+{"tool":"edit_label","input":{"repo":"alice.example/repo","label":"Needs Review","name":"review","clear_color":true,"expected_cid":"bafy1"}}
+{"tool":"edit_label","input":{"repo":"alice.example/repo","label":"review"},"invalid":true,"error":"Provide name, color, or clear_color to edit a label"}
+{"tool":"edit_label","input":{"repo":"alice.example/repo","label":"review","color":"22c55e","clear_color":true},"invalid":true,"error":"Cannot combine color and clear_color"}
+{"tool":"edit_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest","title":"Updated"}}
+{"tool":"edit_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/123","title":"Updated"}}
+{"tool":"edit_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/130/latest","clear_labels":true,"add_labels":["area-cli"]}}
+{"tool":"edit_pull_request","input":{"rkey":"130","clear_labels":true},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"edit_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/130","clear_labels":true,"add_labels":["area-cli"]}}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","title":"new"}}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","body":""}}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","title":null,"body":"new"}}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","add_labels":["bug","one,two"],"remove_labels":["wontfix"]}}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","title":"New","add_labels":["bug"]}}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","clear_labels":true}}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","clear_labels":true,"add_labels":["area-cli","bug, urgent"]}}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","add_labels":["bug"],"remove_labels":["other","bug"]},"invalid":true,"error":"A label cannot be added and removed in the same edit: bug"}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","clear_labels":true,"remove_labels":["bug"]},"invalid":true,"error":"clear_labels cannot be combined with remove_labels in the same edit"}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","add_labels":[],"remove_labels":[]},"invalid":true,"error":"Provide title, body, attachments, or labels to edit a pull request"}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","add_labels":[]},"invalid":true,"error":"Provide title, body, attachments, or labels to edit a pull request"}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key"},"invalid":true,"error":"Provide title, body, attachments, or labels to edit a pull request"}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","attachments":["/tmp/shot.png","/tmp/demo.mp4"]}}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","attachments":["/tmp/shot.png"],"clear_labels":true,"add_labels":["docs"]}}
+{"tool":"edit_pull_request","input":{"rkey":"key","title":null,"body":null},"invalid":true,"error":"Provide title, body, attachments, or labels to edit a pull request"}
+{"tool":"edit_pull_request","input":{"repo":"alice.example/repo","rkey":"key","title":"New","expected_cid":"version"}}
+{"tool":"edit_repo","input":{"repo":"alice.example/secret","visibility":"public"}}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":["go","one,two","say \"hi\""]}}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":[]}}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","add_topics":["go","one,two"],"remove_topics":["old"]}}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo"},"invalid":true,"error":"Provide a repository field or topic to update"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":["go"],"add_topics":["cli"]},"invalid":true,"error":"Cannot combine topics with add_topics, remove_topics, add_labels, or remove_labels"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":["go"],"remove_topics":["cli"]},"invalid":true,"error":"Cannot combine topics with add_topics, remove_topics, add_labels, or remove_labels"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":["go"],"add_labels":["cli"]},"invalid":true,"error":"Cannot combine topics with add_topics, remove_topics, add_labels, or remove_labels"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":["go"],"remove_labels":["cli"]},"invalid":true,"error":"Cannot combine topics with add_topics, remove_topics, add_labels, or remove_labels"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":[],"add_topics":["cli"]},"invalid":true,"error":"Cannot combine topics with add_topics, remove_topics, add_labels, or remove_labels"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":[],"remove_labels":["cli"]},"invalid":true,"error":"Cannot combine topics with add_topics, remove_topics, add_labels, or remove_labels"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":["   "]},"invalid":true}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","topics":["go\u0000bad"]},"invalid":true,"error":"Error calling tool 'edit_repo': embedded null byte"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","add_topics":["go\u0000bad"]},"invalid":true,"error":"Error calling tool 'edit_repo': embedded null byte"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","remove_topics":["go\u0000bad"]},"invalid":true,"error":"Error calling tool 'edit_repo': embedded null byte"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","add_labels":["go\u0000bad"]},"invalid":true,"error":"Topic values cannot contain NUL characters"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","remove_labels":["go\u0000bad"]},"invalid":true,"error":"Topic values cannot contain NUL characters"}
+{"tool":"edit_repo","input":{"repo":"alice.example/repo","add_labels":["one,two","say \"hi\""]}}
+{"tool":"fork_repo","input":{"repo":"alice.example/secret","name":"secret-fork","private":true}}
+{"tool":"get_config","input":{"key":"protocol"}}
+{"tool":"get_record","input":{"uri":"at://did:plc:repo/org.tangled.track.ticket/1"}}
+{"tool":"inspect_identity","input":{"identifier":"did:plc:repo"}}
+{"tool":"inspect_repo_default_remote","input":{"working_directory":"/checkout"}}
+{"tool":"knot_info","input":{"knot":"knot1.example"}}
+{"tool":"knot_members","input":{"knot":"knot1.example","limit":25,"cursor":"c1"}}
+{"tool":"latest_commit","input":{"target":"alice.test"}}
+{"tool":"list_accounts","input":{}}
+{"tool":"list_artifacts","input":{"repo":"alice.example/repo","tag":"v1.0.0","limit":10,"order":"asc"}}
+{"tool":"list_collaborators","input":{"repo":"did:plc:repo123"}}
+{"tool":"list_config","input":{"key":"appview","include_defaults":true}}
+{"tool":"list_issues","input":{"repo":"alice.example/repo","author":"alice.example","state":"open","labels":["bug","help wanted"],"limit":5,"order":"asc"}}
+{"tool":"list_issues","input":{"repo":"alice.example/repo","limit":9223372036854775808},"invalid":true}
+{"tool":"list_issues","input":{"repo":"alice.example/repo","query":"jetstream","since":"2026-01-01","until":"2026-12-31","sort":"relevance"}}
+{"tool":"list_labels","input":{"repo":"alice.example/repo","limit":10,"order":"desc"}}
+{"tool":"list_pending_attestations","input":{}}
+{"tool":"list_pipelines","input":{"repo":"alice.example/repo","commits":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"revisions":["main","v0.12.0"],"triggers":["pr","manual"],"limit":5}}
+{"tool":"list_pipelines","input":{"repo":"alice.example/repo","revisions":["@-","main"],"working_directory":"/checkout"}}
+{"tool":"list_pipelines","input":{"repo":"alice.example/repo","revisions":["  "]},"invalid":true}
+{"tool":"list_pull_requests","input":{"repo":"alice.example/repo","author":"alice.example","state":"open","labels":["bug","help wanted"],"limit":5,"order":"asc"}}
+{"tool":"list_records","input":{"did":"did:plc:repo","collection":"org.tangled.track.ticket","limit":20}}
+{"tool":"list_repos","input":{}}
+{"tool":"list_secrets","input":{"repo":"alice.example/repo"}}
+{"tool":"list_ssh_keys","input":{}}
+{"tool":"list_strings","input":{}}
+{"tool":"mark_pull_request_merged","input":{"repo":"alice.example/repo","rkey":"key","expected_cid":"expected"}}
+{"tool":"mark_pull_request_merged","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest"}}
+{"tool":"mark_pull_request_merged","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/123"}}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key"}}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key","style":"merge"}}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key","style":"squash","message":"Squash title\n\nDetails","author":"Alice <alice@example.com>"}}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key","style":"rebase"}}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key","style":"squash","message":"-"}}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key","style":"fast-forward"},"invalid":true}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key","style":"rebase","message":"Custom"},"invalid":true,"error":"message and author are not supported with style='rebase'"}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key","style":"rebase","author":"Alice <alice@example.com>"},"invalid":true,"error":"message and author are not supported with style='rebase'"}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key","style":"squash","author":"not-an-author"},"invalid":true,"error":"author must use \"Name <email>\" format"}
+{"tool":"merge_pull_request","input":{"repo":"alice.example/repo","rkey":"key","style":"merge","message":"bad\u0000msg"},"invalid":true,"error":"commit message must not contain NUL bytes"}
+{"tool":"merge_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest"}}
+{"tool":"merge_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/123"}}
+{"tool":"pin_pull_request_comment","input":{"repo":"alice.example/repo","rkey":"c2","commit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","expected_cid":"bafyold"}}
+{"tool":"pin_pull_request_comment","input":{"repo":"alice.example/repo","rkey":"c2","unpin":true}}
+{"tool":"pin_pull_request_comment","input":{"repo":"alice.example/repo","rkey":"c2"},"invalid":true,"error":"Provide commit or unpin=true"}
+{"tool":"pin_pull_request_comment","input":{"repo":"alice.example/repo","rkey":"c2","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","unpin":true},"invalid":true,"error":"Provide either commit or unpin=true, not both"}
+{"tool":"pipeline_logs","input":{"repo":"alice.example/repo"}}
+{"tool":"pipeline_status","input":{"repo":"alice.example/repo"}}
+{"tool":"pipeline_status","input":{"repo":"alice.example/repo","branch":"feat/ci"}}
+{"tool":"pipeline_status","input":{"repo":"alice.example/repo","branch":"feat/jj"}}
+{"tool":"pipeline_status","input":{"repo":"alice.example/repo","branch":"   "},"invalid":true}
+{"tool":"pipeline_statuses","input":{"repo":"alice.example/repo","commits":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]}}
+{"tool":"record_history","input":{"uri":"at://did:plc:repo/org.tangled.track.ticket/1","include_values":true}}
+{"tool":"remove_collaborator","input":{"repo":"did:plc:repo123","account":"did:plc:bob"}}
+{"tool":"reopen_issue","input":{"rkey":"https://tangled.org/aly.gg/tg/issues/122"}}
+{"tool":"reopen_issue","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/122"}}
+{"tool":"reopen_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest"}}
+{"tool":"reopen_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/123"}}
+{"tool":"repo_blob","input":{"repo":"alice.example/repo","path":"README.md","ref":"main"}}
+{"tool":"repo_branches","input":{"repo":"alice.example/repo"}}
+{"tool":"repo_commits","input":{"repo":"alice.example/repo","ref":"main","limit":5}}
+{"tool":"repo_permissions","input":{"repo":"did:plc:repo123"}}
+{"tool":"repo_tree","input":{"repo":"alice.example/repo","ref":"main","path":"src"}}
+{"tool":"retry_pending_attestations","input":{}}
+{"tool":"retry_pipeline","input":{"repo":"alice.example/repo","pipeline_id":"opaque-id"}}
+{"tool":"retry_pipeline","input":{"repo":"alice.example/repo","pipeline_id":"opaque-id","failed":true}}
+{"tool":"retry_pipeline","input":{"repo":"alice.example/repo","pipeline_id":"opaque-id","workflows":["ci.yml"],"failed":true},"invalid":true,"error":"failed cannot be combined with workflows"}
+{"tool":"search_actors","input":{"prefix":"ali","limit":5}}
+{"tool":"search_repos","input":{"query":"demo"}}
+{"tool":"set_repo_default_branch","input":{"repo":"alice.example/repo","branch":"demo"}}
+{"tool":"set_repo_default_remote","input":{"working_directory":"/checkout","remote":"upstream"}}
+{"tool":"set_repo_default_remote","input":{"working_directory":"/checkout","unset":true}}
+{"tool":"set_repo_default_remote","input":{"working_directory":"/checkout","remote":"upstream","unset":true},"invalid":true,"error":"Provide either remote or unset=True, not both"}
+{"tool":"set_repo_default_remote","input":{"working_directory":"/checkout"},"invalid":true,"error":"Provide remote to persist a preferred Git remote, or unset=True to clear it"}
+{"tool":"spindle_info","input":{"host":"spindle.example"}}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"refs/tags/v1.0.0","workflows":["deploy.yml"],"inputs":[{"key":"ENVIRONMENT","value":"staging"},{"key":"TAGS","value":"alpha,beta=gamma"},{"key":"ENVIRONMENT","value":"production"}]}}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":" main "}}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"   "},"invalid":true,"error":"Invalid ref '   '"}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"bad ref"},"invalid":true,"error":"Invalid ref 'bad ref'"}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"bad ref"},"invalid":true,"error":"Invalid ref 'bad\\xa0ref'"}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"/main"},"invalid":true,"error":"Invalid ref '/main'"}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"refs/heads/"},"invalid":true,"error":"Invalid ref 'refs/heads/'"}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","inputs":[{"key":"","value":"x"}]},"invalid":true}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","inputs":[{"key":"A=B","value":"x"}]},"invalid":true}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","inputs":[{"key":"BAD KEY","value":"x"}]},"invalid":true}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","inputs":[{"key":"A B","value":"x"}]},"invalid":true}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","inputs":[{"key":"KEY","value":"bad\u0000val"}]},"invalid":true}
+{"tool":"trigger_pipeline","input":{"repo":"alice.example/repo","revision":"main"},"invalid":true,"error":"Provide an absolute working_directory containing a checkout to resolve the revision, or pass a full 40- or 64-character commit SHA"}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key","base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","source_repo":"bob.example/fork","source_branch":"fix-crash","after":0}}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key","source_branch":"fix-crash","after":1}}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key","head":"HEAD"},"invalid":true,"error":"Provide an absolute working_directory containing a checkout to resolve head, or pass a full 40- or 64-character commit SHA"}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key","base":"HEAD~1"},"invalid":true,"error":"Provide an absolute working_directory containing a checkout to resolve base, or pass a full 40- or 64-character commit SHA"}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key","after":-1},"invalid":true}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key","after":false},"invalid":true}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key","after":true},"invalid":true}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key","after":"0"},"invalid":true}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key"}}
+{"tool":"update_pull_request","input":{"repo":"upstream.example/repo","working_directory":"/checkout","source_repo":"alice.example/repo","base":"upstream/main"}}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo"},"invalid":true,"error":"Provide rkey, or provide an absolute working_directory containing a checkout to infer the current branch's open pull request"}
+{"tool":"update_pull_request","input":{"repo":"alice.example/repo","rkey":"key","working_directory":"/checkout","base":"main"}}
+{"tool":"update_pull_request","input":{"working_directory":"/checkout"}}
+{"tool":"update_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest","working_directory":"/checkout"}}
+{"tool":"update_pull_request","input":{"rkey":"123","working_directory":"/checkout"},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"upload_artifact","input":{"repo":"alice.example/repo","tag":"v1.0.0","files":["/tmp/build.tar.gz"],"name":"custom.tar.gz"}}
+{"tool":"upload_artifact","input":{"repo":"alice.example/repo","tag":"v1.0.0","files":["/tmp/a.tar.gz","/tmp/b.tar.gz"],"name":"custom.tar.gz"},"invalid":true,"error":"name can only be used when uploading a single file"}
+{"tool":"view_comment","input":{"repo":"alice.example/repo","rkey":"c1"}}
+{"tool":"view_issue","input":{"rkey":"https://tangled.org/aly.gg/tg/issues/122"}}
+{"tool":"view_issue","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/122"}}
+{"tool":"view_issue","input":{"rkey":"122"},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"view_issue","input":{"repo":"alice.example/repo","rkey":"key"}}
+{"tool":"view_issue","input":{"rkey":"HTTPS://tangled.org/aly.gg/tg/issues/122"}}
+{"tool":"view_issue","input":{"rkey":"  https://tangled.org/aly.gg/tg/issues/122  "}}
+{"tool":"view_pipeline","input":{"repo":"alice.example/repo","pipeline_id":"demo"}}
+{"tool":"view_pull_request","input":{"repo":"upstream.example/repo","working_directory":"/checkout","source_repo":"alice.example/repo","comments":true,"checks":true}}
+{"tool":"view_pull_request","input":{"repo":"alice.example/repo"},"invalid":true,"error":"Provide rkey, or provide an absolute working_directory containing a checkout to infer the current branch's open pull request"}
+{"tool":"view_pull_request","input":{"repo":"alice.example/repo","rkey":"7","comments":true}}
+{"tool":"view_pull_request","input":{"repo":"upstream.example/repo","rkey":"42","source_repo":"alice.example/repo"},"invalid":true,"error":"source_repo is only used when omitting rkey to infer a fork pull request"}
+{"tool":"view_pull_request","input":{"working_directory":"/checkout"}}
+{"tool":"view_pull_request","input":{"rkey":"https://tangled.org/upstream.example/repo/pulls/42","source_repo":"alice.example/repo"},"invalid":true,"error":"source_repo is only used when omitting rkey to infer a fork pull request"}
+{"tool":"view_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest"}}
+{"tool":"view_pull_request","input":{"rkey":"at://did:plc:repo/org.tangled.track.ticket/123"}}
+{"tool":"view_pull_request","input":{"rkey":"123"},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}
+{"tool":"view_pull_request","input":{"repo":"alice.example/repo","rkey":"key"}}
+{"tool":"view_pull_request","input":{"repo":"alice.example/repo","rkey":"7","comments":true,"checks":true}}
+{"tool":"view_repo","input":{"repo":"alice.example/repo"}}
+{"tool":"view_repo","input":{"repo":"not-a-target"},"invalid":true}
+{"tool":"view_string","input":{"rkey":"key"}}
+{"tool":"watch_pull_request","input":{"repo":"alice.example/repo","rkey":"99","cursor":"previous","timeout_seconds":1,"max_events":1,"max_bytes":10000}}
+{"tool":"watch_pull_request","input":{"repo":"alice.example/repo","rkey":"99","cursor":"retained","timeout_seconds":1e-05,"max_bytes":16777216}}
+{"tool":"watch_pull_request","input":{"repo":"alice.example/repo","rkey":"99","cursor":"retained","timeout_seconds":1e-09,"max_bytes":16777216}}
+{"tool":"watch_pull_request","input":{"rkey":"https://tangled.org/aly.gg/tg/pulls/123/latest"}}
+{"tool":"watch_pull_request","input":{"rkey":"123"},"invalid":true,"error":"Provide repo when rkey is a plain record key, or pass a Tangled URL or at:// URI"}

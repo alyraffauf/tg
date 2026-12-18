@@ -11,8 +11,6 @@ _: {
           golangci-lint
           gotools
           just
-          python314
-          uv
         ])
         ++ [
           pkgs.go_1_27

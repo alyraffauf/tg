@@ -1354,3 +1354,77 @@ func TestAuthManagerSetActAsAndControllerDID(t *testing.T) {
 		t.Fatalf("remaining accounts after LogoutAll = (%+v, %v), want empty", remaining, err)
 	}
 }
+
+func TestAccountSwitchBetweenOperations(t *testing.T) {
+	store := testKeyringStore(newFakeKeyring())
+	first := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+	second := mustDID(t, "did:plc:111122223333444455556666")
+	for _, did := range []syntax.DID{first, second} {
+		if err := store.SavePasswordSession(t.Context(), samplePasswordSession(did, "https://pds.example")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	operation := func(pinned, explicit string) *AuthManager {
+		m := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+		m.SetPinnedAccount(pinned)
+		m.SetAccount(explicit)
+		m.BindAccountForOperation()
+		return m
+	}
+	if _, err := store.SelectAccount(first.String()); err != nil {
+		t.Fatal(err)
+	}
+	inFlight := operation("", "")
+	if got, err := inFlight.CurrentDID(t.Context()); err != nil || got != first {
+		t.Fatalf("initial actor %q, %v", got, err)
+	}
+	if _, err := store.SelectAccount(second.String()); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name    string
+		manager *AuthManager
+		want    syntax.DID
+	}{
+		{"in flight", inFlight, first},
+		{"next operation", operation("", ""), second},
+		{"checkout", operation(first.String(), ""), first},
+		{"override", operation(first.String(), second.String()), second},
+	} {
+		_, got, err := test.manager.APIClient(t.Context())
+		if err != nil || got != test.want {
+			t.Errorf("%s used %q, want %q, %v", test.name, got, test.want, err)
+		}
+	}
+	if err := store.DeletePasswordSession(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := inFlight.APIClient(t.Context()); err == nil {
+		t.Fatal("a logged-out operation fell back to another account")
+	}
+}
+
+func TestBoundOperationKeepsController(t *testing.T) {
+	store := testKeyringStore(newFakeKeyring())
+	user := mustDID(t, "did:example:alice")
+	org := mustDID(t, "did:example:org")
+	for _, did := range []syntax.DID{user, org} {
+		if err := store.SavePasswordSession(t.Context(), samplePasswordSession(did, "https://pds.example")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := store.ActAs(org.String(), user.String()); err != nil {
+		t.Fatal(err)
+	}
+	op := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	op.BindAccountForOperation()
+	if got, err := op.CurrentDID(t.Context()); err != nil || got != org {
+		t.Fatalf("actor = %q, %v", got, err)
+	}
+	if _, _, err := store.ExitOrg(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := op.ControllerDID(); err != nil || got != user.String() {
+		t.Fatalf("controller = %q, %v, want %q", got, err, user)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -791,5 +792,62 @@ func TestKeyringExitOrgPreservesRestoreErrorEvenWhenFileAccountExists(t *testing
 	_, _, err := manager.ExitOrg()
 	if err == nil || errors.Is(err, ErrNotActingAsOrg) {
 		t.Fatalf("ExitOrg() = %v, want controller restore error (must not mask as ErrNotActingAsOrg)", err)
+	}
+}
+
+func TestBoundOperationRejectsReplacedFileAccount(t *testing.T) {
+	m := newAuthManagerWithFileStore(t, "http://127.0.0.1:8095/callback")
+	first := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+	second := mustDID(t, "did:plc:111122223333444455556666")
+	saveFileSession(t, m, first)
+	m.BindAccountForOperation()
+	if did, err := m.CurrentDID(t.Context()); err != nil || did != first {
+		t.Fatalf("initial account %q, %v", did, err)
+	}
+	saveFileSession(t, m, second)
+	if _, _, err := m.APIClient(t.Context()); !errors.Is(err, ErrNotAuthenticated) {
+		t.Fatalf("expected missing account, got %v", err)
+	}
+}
+
+func TestLateRefreshPreservesReplacementFileLogin(t *testing.T) {
+	m := newAuthManagerWithFileStore(t, "http://127.0.0.1:8095/callback")
+	first := mustDID(t, "did:example:alice")
+	second := mustDID(t, "did:example:bob")
+	saveFileSession(t, m, first)
+	client, _, err := m.APIClient(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.insecureStore.SavePasswordSession("bob.test", samplePasswordSession(second, "https://pds.example")); err != nil {
+		t.Fatal(err)
+	}
+	auth := client.Auth.(*atclient.PasswordAuth)
+	rotated := auth.Session
+	rotated.AccessToken = "rotated"
+	auth.RefreshCallback(t.Context(), rotated)
+	if got, err := m.CurrentDID(t.Context()); err != nil || got != second {
+		t.Fatalf("active account = %q, %v, want %q", got, err, second)
+	}
+}
+
+func TestLateOAuthRefreshDoesNotRestoreLoggedOutAccount(t *testing.T) {
+	store := testKeyringStore(newFakeKeyring())
+	m := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	did := mustDID(t, "did:example:alice")
+	if err := store.SaveSession(t.Context(), fullyPopulatedSession(t, did)); err != nil {
+		t.Fatal(err)
+	}
+	session, err := m.CurrentSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.DeleteSession(t.Context(), did, ""); err != nil {
+		t.Fatal(err)
+	}
+	session.Data.AccessToken = "rotated"
+	session.PersistSessionCallback(t.Context(), session.Data)
+	if _, err = store.Account(did.String()); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("account lookup after logout = %v", err)
 	}
 }

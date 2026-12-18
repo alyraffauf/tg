@@ -986,22 +986,7 @@ The key file defaults to ~/.ssh/id_ed25519.pub. Run "tg auth login" first.`,
 				keyPath = filepath.Join(home, keyPath[2:])
 			}
 
-			//nolint:gosec // reads user-specified SSH public key file path
-			keyBytes, err := os.ReadFile(keyPath)
-			if err != nil {
-				return fmt.Errorf("read key file %q: %w", keyPath, err)
-			}
-			key := strings.TrimSpace(string(keyBytes))
-			if key == "" {
-				return fmt.Errorf("key file %q is empty", keyPath)
-			}
-
-			keyTitle := title
-			if keyTitle == "" {
-				keyTitle = filepath.Base(keyPath)
-			}
-
-			result, err := service.AddSSHKey(ctx, keyTitle, key)
+			result, err := service.AddSSHKeyFile(ctx, keyPath, title)
 			if err != nil {
 				return err
 			}

@@ -19,6 +19,8 @@ const maxQuietStderrBytes = 8 << 10
 
 // Client runs git commands with configurable output sinks.
 type Client struct {
+	// Dir is the default working directory for checkout-local operations.
+	Dir    string
 	Stdout io.Writer
 	Stderr io.Writer
 	Logger *slog.Logger
@@ -29,6 +31,13 @@ type Client struct {
 // Nil sinks discard command output.
 func NewClient(stdout, stderr io.Writer) *Client {
 	return &Client{Stdout: stdout, Stderr: stderr}
+}
+
+func (c *Client) workingDir(dir string) string {
+	if dir == "" && c != nil {
+		return c.Dir
+	}
+	return dir
 }
 
 func (c *Client) logRun(ctx context.Context, dir, name string, args []string, start time.Time, err error) {
@@ -66,7 +75,7 @@ func (c *Client) writers() (io.Writer, io.Writer) {
 func (c *Client) execCommand(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) error {
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // executes git subprocess with validated arguments
-	cmd.Dir = dir
+	cmd.Dir = c.workingDir(dir)
 	cmd.Env = env
 	cmd.Stdin = stdin
 	var captured *boundedBuffer
