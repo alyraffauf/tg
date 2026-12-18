@@ -54,6 +54,7 @@ func renderMarkdownValue(writer io.Writer, data any) error {
 		renderViewMarkdownValue,
 		renderAuthMarkdownValue,
 		renderRecordMarkdownValue,
+		renderReactionMarkdownValue,
 		renderRepoMarkdownValue,
 		renderPipelineMarkdownValue,
 		renderActorMarkdownValue,
@@ -198,6 +199,18 @@ func renderMergePullMarkdown(writer io.Writer, result *app.MergePullResult) erro
 	return renderMarkdownFields(writer, "", fields)
 }
 
+//nolint:forbidigo // type-switched Markdown renderer for reaction results
+func renderReactionMarkdownValue(writer io.Writer, data any) (bool, error) {
+	switch v := data.(type) {
+	case *app.ReactionCreateResult:
+		return true, renderReactionCreateMarkdown(writer, v)
+	case *app.ReactionDeleteResult:
+		return true, renderReactionDeleteMarkdown(writer, v)
+	default:
+		return false, nil
+	}
+}
+
 //nolint:forbidigo // type-switched Markdown renderer for repository and pull request results
 func renderRepoMarkdownValue(writer io.Writer, data any) (bool, error) {
 	switch v := data.(type) {
@@ -308,6 +321,29 @@ func renderCreatedRecordMarkdown(writer io.Writer, result *app.CreatedRecordResu
 	}
 	if result.CID != "" {
 		fields = append(fields, detailField{"CID", markdownCode(result.CID)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderReactionCreateMarkdown(writer io.Writer, result *app.ReactionCreateResult) error {
+	fields := []detailField{
+		{"Reaction", result.Reaction},
+		{"Subject", markdownCode(result.Subject)},
+		{"Rkey", markdownCode(result.Rkey)},
+	}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	if result.CID != "" {
+		fields = append(fields, detailField{"CID", markdownCode(result.CID)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderReactionDeleteMarkdown(writer io.Writer, result *app.ReactionDeleteResult) error {
+	fields := []detailField{{"Deleted", markdownCode(result.Rkey)}}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
 	}
 	return renderMarkdownFields(writer, "", fields)
 }

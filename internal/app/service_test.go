@@ -739,6 +739,8 @@ type testAppview struct {
 	issues           *tangled.List
 	pulls            *tangled.List
 	comments         []tangled.CommentView
+	reactions        []tangled.ReactionView
+	reactionsErr     error
 	search           *tangled.SearchResult
 	stars            int64
 	blob             []byte
@@ -1190,6 +1192,16 @@ func (a testAppview) ListComments(context.Context, string) ([]tangled.CommentVie
 		return a.comments, nil
 	}
 	return []tangled.CommentView{}, nil
+}
+
+func (a testAppview) ListReactions(context.Context, string) ([]tangled.ReactionView, error) {
+	if a.reactionsErr != nil {
+		return nil, a.reactionsErr
+	}
+	if a.reactions != nil {
+		return a.reactions, nil
+	}
+	return []tangled.ReactionView{}, nil
 }
 
 func (k *testKnot) ListRecordVersions(context.Context, string, string) (*knot.RecordVersions, error) {

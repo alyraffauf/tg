@@ -111,6 +111,10 @@ func newRootWithDefaults(service *app.Service, defaults rootDefaults) *cobra.Com
 	pull.AddCommand(newPRWatchCommand(service), newPRListCommand(service), newPRViewCommand(service), newPRChecksCommand(service), newPRCreateCommand(service), newPRCommentCommand(service), newPRCommentPinCommand(service), newPRAssignCommand(service), newPRDiffCommand(service), newPRCheckoutCommand(service), newPRCloseCommand(service), newPRReopenCommand(service), newPREditCommand(service), newPRLabelCommand(service), newPRUpdateCommand(service), newPRMergeCommand(service), newPRMarkMergedCommand(service), newPRDeleteCommand(service))
 	rootCmd.AddCommand(pull)
 
+	reaction := newReactionCommand()
+	reaction.AddCommand(newReactionCreateCommand(service), newReactionDeleteCommand(service))
+	rootCmd.AddCommand(reaction)
+
 	repo := newRepoCommand(service)
 	repo.AddCommand(newRepoViewCommand(service), newRepoCloneCommand(service, defaults.protocol), newRepoCreateCommand(service.CreateRepo, defaults.knot, defaults.sshPort, defaults.protocol), newRepoListCommand(service), newRepoSearchCommand(service), newRepoEditCommand(service), newRepoSetDefaultCommand(service), newRepoSetDefaultBranchCommand(service), newRepoDeleteCommand(service), newRepoForkCommand(service), newRepoCollaboratorsCommand(service), newRepoPermissionsCommand(service), newRepoTreeCommand(service), newRepoBlobCommand(service), newRepoCommitsCommand(service), newRepoBranchesCommand(service), newRepoArchiveCommand(service))
 	rootCmd.AddCommand(repo)

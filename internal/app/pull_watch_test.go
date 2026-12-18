@@ -34,6 +34,10 @@ func (view *watchAppview) ListComments(_ context.Context, subject string) ([]tan
 	return view.comments[subject], view.commentErr
 }
 
+func (view *watchAppview) ListReactions(context.Context, string) ([]tangled.ReactionView, error) {
+	return []tangled.ReactionView{}, nil
+}
+
 type watchHistory struct {
 	knotClient
 

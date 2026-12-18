@@ -102,6 +102,15 @@ To permanently delete an issue (owner or collaborator only; prefer `tg issue clo
 tg issue delete <key> --expected-cid <cid> --yes --json
 ```
 
+To add or remove emoji reactions (`thumbs_up`, `thumbs_down`, `laugh`, `hooray`, `confused`, `heart`, `rocket`, `eyes`, or the emoji directly) on issues, pull requests, or comments:
+
+```bash
+tg reaction create rocket --on <key> --json
+tg reaction create 👍 --on-comment <comment-key> --json
+tg reaction delete <reaction-key-or-at-uri> --json
+tg reaction delete rocket --on <key> --json
+```
+
 ## Review, watch, and submit pull requests
 
 Find a PR and inspect its patch, comments, and CI checks:

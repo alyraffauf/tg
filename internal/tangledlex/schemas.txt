@@ -1,6 +1,7 @@
 org/tangled/actor/defs.json
 org/tangled/embed/commit.json
 org/tangled/feed/comment.json
+org/tangled/feed/reaction.json
 org/tangled/git/oid.json
 org/tangled/git/refs.json
 org/tangled/graph/attestation.json

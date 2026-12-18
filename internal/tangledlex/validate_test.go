@@ -24,6 +24,10 @@ func TestValidatePinnedRecords(t *testing.T) {
 		{"label definition", "org.tangled.label.definition", `{"$type":"org.tangled.label.definition","name":"bug","color":"#D73A4A","createdAt":"2026-10-01T00:00:00Z"}`, true},
 		{"label definition without color", "org.tangled.label.definition", `{"$type":"org.tangled.label.definition","name":"docs","createdAt":"2026-10-01T00:00:00Z"}`, true},
 		{"label definition missing name", "org.tangled.label.definition", `{"$type":"org.tangled.label.definition","createdAt":"2026-10-01T00:00:00Z"}`, false},
+		{"reaction", "org.tangled.feed.reaction", `{"$type":"org.tangled.feed.reaction","subject":{"$type":"com.atproto.repo.strongRef","uri":"at://did:plc:repository/org.tangled.track.ticket/42","cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"},"reaction":"🚀","createdAt":"2026-12-17T00:00:00Z"}`, true},
+		{"reaction unsupported emoji", "org.tangled.feed.reaction", `{"$type":"org.tangled.feed.reaction","subject":{"$type":"com.atproto.repo.strongRef","uri":"at://did:plc:repository/org.tangled.track.ticket/42","cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku"},"reaction":"🔥","createdAt":"2026-12-17T00:00:00Z"}`, false},
+		{"reaction missing subject", "org.tangled.feed.reaction", `{"$type":"org.tangled.feed.reaction","reaction":"👍","createdAt":"2026-12-17T00:00:00Z"}`, false},
+		{"reaction bad subject cid", "org.tangled.feed.reaction", `{"$type":"org.tangled.feed.reaction","subject":{"$type":"com.atproto.repo.strongRef","uri":"at://did:plc:repository/org.tangled.track.ticket/42","cid":"not-a-cid"},"reaction":"👍","createdAt":"2026-12-17T00:00:00Z"}`, false},
 		{"legacy", "sh.tangled.repo", `{"$type":"sh.tangled.repo"}`, false},
 	}
 	for _, test := range tests {

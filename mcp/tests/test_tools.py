@@ -1297,7 +1297,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 89
+    assert len(tools) == 91
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -1321,6 +1321,8 @@ async def test_discovery_schemas_and_annotations(client: Client) -> None:
     delete_issue = tools["delete_issue"].annotations
     delete_pr = tools["delete_pull_request"].annotations
     merge = tools["merge_pull_request"].annotations
+    create_rx = tools["create_reaction"].annotations
+    delete_rx = tools["delete_reaction"].annotations
     assert read is not None and write is not None
     assert (
         delete is not None
@@ -1328,6 +1330,7 @@ async def test_discovery_schemas_and_annotations(client: Client) -> None:
         and delete_pr is not None
         and merge is not None
     )
+    assert create_rx is not None and delete_rx is not None
     assert read.read_only_hint is True
     assert read.idempotent_hint is True
     assert write.read_only_hint is False
@@ -1349,6 +1352,9 @@ async def test_discovery_schemas_and_annotations(client: Client) -> None:
     assert tools["edit_label"].annotations.idempotent_hint is False
     assert tools["delete_label"].annotations is not None
     assert tools["delete_label"].annotations.destructive_hint is True
+    assert create_rx.read_only_hint is False
+    assert create_rx.idempotent_hint is True
+    assert delete_rx.destructive_hint is True
     manual_merge = tools["mark_pull_request_merged"].annotations
     assert manual_merge is not None
     assert manual_merge.read_only_hint is False
@@ -2449,6 +2455,156 @@ async def test_ticket_search_comments_checks_and_replies(
         "--",
         "7",
     ]
+
+
+async def test_create_and_delete_reaction(client: Client, fake_tg: FakeTG) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "rx1",
+                "uri": "at://did:plc:repo/org.tangled.feed.reaction/rx1",
+                "cid": "bafycid1",
+                "subject": "at://did:plc:repo/org.tangled.track.ticket/42",
+                "reaction": "🚀",
+            }
+        )
+    )
+    created = await client.call_tool(
+        "create_reaction",
+        {
+            "repo": "alice.example/repo",
+            "ticket": "42",
+            "reaction": "rocket",
+        },
+    )
+    assert created.structured_content == {
+        "rkey": "rx1",
+        "uri": "at://did:plc:repo/org.tangled.feed.reaction/rx1",
+        "cid": "bafycid1",
+        "subject": "at://did:plc:repo/org.tangled.track.ticket/42",
+        "reaction": "🚀",
+        "warnings": [],
+    }
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "reaction",
+        "create",
+        "--repo=alice.example/repo",
+        "--on=42",
+        "--",
+        "rocket",
+    ]
+
+    # Comment AT-URI works without repo.
+    await client.call_tool(
+        "create_reaction",
+        {
+            "comment": "at://did:plc:repo/org.tangled.feed.comment/c1",
+            "reaction": "👍",
+        },
+    )
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "reaction",
+        "create",
+        "--on-comment=at://did:plc:repo/org.tangled.feed.comment/c1",
+        "--",
+        "👍",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "rx1",
+                "uri": "at://did:plc:repo/org.tangled.feed.reaction/rx1",
+            }
+        )
+    )
+    deleted = await client.call_tool(
+        "delete_reaction",
+        {"reaction": "at://did:plc:repo/org.tangled.feed.reaction/rx1"},
+    )
+    assert deleted.structured_content == {
+        "rkey": "rx1",
+        "uri": "at://did:plc:repo/org.tangled.feed.reaction/rx1",
+        "warnings": [],
+    }
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "reaction",
+        "delete",
+        "--",
+        "at://did:plc:repo/org.tangled.feed.reaction/rx1",
+    ]
+
+    await client.call_tool(
+        "delete_reaction",
+        {
+            "repo": "alice.example/repo",
+            "comment": "c1",
+            "reaction": "thumbs_up",
+        },
+    )
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "reaction",
+        "delete",
+        "--repo=alice.example/repo",
+        "--on-comment=c1",
+        "--",
+        "thumbs_up",
+    ]
+
+
+@pytest.mark.parametrize(
+    "tool, args",
+    [
+        ("create_reaction", {"repo": "alice.example/repo", "reaction": "rocket"}),
+        (
+            "create_reaction",
+            {
+                "repo": "alice.example/repo",
+                "ticket": "42",
+                "comment": "c1",
+                "reaction": "rocket",
+            },
+        ),
+        ("create_reaction", {"ticket": "42", "reaction": "rocket"}),
+        (
+            "delete_reaction",
+            {
+                "repo": "alice.example/repo",
+                "ticket": "42",
+                "comment": "c1",
+                "reaction": "rocket",
+            },
+        ),
+        ("delete_reaction", {"reaction": "rx1"}),
+        ("delete_reaction", {"ticket": "42", "reaction": "rocket"}),
+        (
+            "delete_reaction",
+            {"repo": "alice.example/repo", "ticket": "   ", "reaction": "rx1"},
+        ),
+        (
+            "delete_reaction",
+            {"repo": "alice.example/repo", "comment": "   ", "reaction": "rx1"},
+        ),
+        (
+            "create_reaction",
+            {"repo": "alice.example/repo", "ticket": "   ", "reaction": "rocket"},
+        ),
+        (
+            "create_reaction",
+            {"repo": "alice.example/repo", "ticket": "42", "reaction": "   "},
+        ),
+    ],
+)
+async def test_reaction_validation_errors(
+    client: Client, fake_tg: FakeTG, tool: str, args: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool(tool, args)
+    assert fake_tg.requests == []
 
 
 async def test_pr_comment_pin_tools(client: Client, fake_tg: FakeTG) -> None:

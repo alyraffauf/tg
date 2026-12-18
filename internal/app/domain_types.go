@@ -487,6 +487,23 @@ type TicketDeleteResult struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
+// ReactionCreateResult is returned when a reaction is created on a ticket or comment.
+type ReactionCreateResult struct {
+	Rkey     string   `json:"rkey"`
+	URI      string   `json:"uri"`
+	CID      string   `json:"cid,omitempty"`
+	Subject  string   `json:"subject"`
+	Reaction string   `json:"reaction"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// ReactionDeleteResult is returned when a reaction is deleted.
+type ReactionDeleteResult struct {
+	Rkey     string   `json:"rkey"`
+	URI      string   `json:"uri"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
 type UpdatedRecordResult struct {
 	CID      string   `json:"cid,omitempty"`
 	URI      string   `json:"uri,omitempty"`
@@ -752,6 +769,10 @@ func (r *CreatedRecordResult) MutationWarnings() []string { return r.Warnings }
 func (r *TicketDeleteResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *CommentDeleteResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *ReactionCreateResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *ReactionDeleteResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *UpdatedRecordResult) MutationWarnings() []string { return r.Warnings }
 
