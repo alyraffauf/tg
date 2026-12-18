@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -607,8 +608,40 @@ func (s *Client) AccessToken(ctx context.Context) (string, error) {
 	return token, nil
 }
 
+func readSSHKeyFile(path string) ([]byte, error) {
+	const maxBytes = 1 << 20
+	dir, name := os.DirFS(filepath.Dir(path)), filepath.Base(path)
+	info, err := fs.Stat(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("expected a regular file")
+	}
+	file, err := dir.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, errors.New("key file changed before opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, errors.New("SSH key file too large (maximum 1 MiB)")
+	}
+	return data, nil
+}
+
 func (s *Client) AddSSHKeyFile(ctx context.Context, keyPath, title string) (*SSHKeyAddResult, error) {
-	keyBytes, err := fs.ReadFile(os.DirFS(filepath.Dir(keyPath)), filepath.Base(keyPath))
+	keyBytes, err := readSSHKeyFile(keyPath)
 	if err != nil {
 		return nil, fmt.Errorf("read key file %q: %w", keyPath, err)
 	}

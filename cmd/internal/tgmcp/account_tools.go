@@ -102,7 +102,7 @@ func accountTools() []tool {
 			param{"rkey", recordKey},
 		),
 		define("add_ssh_key", write, "ssh-key add", (*call).addSSHKey,
-			`Register a public SSH key from an absolute file path on the server.`,
+			`Register one OpenSSH public key from a regular file of at most 1 MiB. Use an absolute path on the server. Options are rejected and comments stay local.`,
 			param{"key_file", absolutePath},
 			param{"title", optional(nonempty)},
 		),

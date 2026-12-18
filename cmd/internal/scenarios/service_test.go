@@ -1646,6 +1646,17 @@ func TestAddSSHKeyFilePublishesOnlyOnePublicKey(t *testing.T) {
 	const public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea"
 	service, pds, _ := migrationService(t)
 	path := filepath.Join(t.TempDir(), "laptop.pub")
+	if _, err := service.AddSSHKeyFile(t.Context(), os.DevNull, ""); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Errorf("device error = %v", err)
+	}
+	const maxSize = 1 << 20
+	padded := public + strings.Repeat(" ", maxSize-len(public))
+	if err := os.WriteFile(path, []byte(padded+" "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AddSSHKeyFile(t.Context(), path, ""); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("oversized file error = %v", err)
+	}
 	for _, input := range []string{
 		"not a key", "ssh-ed25519 AAAA", "restrict " + public,
 		"extra line\n" + public, public + "\nextra line", public + "\n" + public,
