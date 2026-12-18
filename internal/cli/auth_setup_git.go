@@ -54,7 +54,7 @@ Examples:
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(item *app.AuthSetupGitResult) {
+			return outputStatus(cmd, result, func(item *app.AuthSetupGitResult) {
 				renderAuthSetupGit(cmd.OutOrStdout(), item)
 			})
 		},

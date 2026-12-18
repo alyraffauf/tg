@@ -31,6 +31,18 @@ protocol = "ssh"
 # Knot selected for repository creation. Omit to use knot1.tangled.sh.
 # knot = "knot.example"
 
+# Silence status messages, warnings, and hints.
+# quiet = false
+
+# Graduated diagnostic logging level on stderr (0 = off, 1 = info/debug, 2 = debug/trace, 3 = trace all).
+# verbose = 0
+
+# Enable debug diagnostic logs on stderr (shorthand for verbose = 2).
+# debug = false
+
+# Fine-grained diagnostic log filter (e.g. "debug", "app=debug,http=trace,indigo=warn").
+# log = ""
+
 # Write retry, backoff, and attestation failure handling.
 # [write]
 # Maximum attempts per write step (1 disables retries; max 10).

@@ -40,7 +40,7 @@ func newPRCheckoutCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.PRCheckoutResult) {
+			return outputStatus(cmd, result, func(result *app.PRCheckoutResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Checked out pull request %s as branch %s\n", result.Rkey, result.Branch)
 			})
 		},

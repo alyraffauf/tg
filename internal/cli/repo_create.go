@@ -92,6 +92,9 @@ func renderRepoCreate(cmd *cobra.Command, repo *app.RepoCreateResult) {
 		}
 		return
 	}
+	if isQuiet(cmd) {
+		return
+	}
 	if repo.Private {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created private repository %s/%s\n", repo.Handle, repo.Name)
 	} else {

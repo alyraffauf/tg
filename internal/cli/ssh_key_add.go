@@ -58,7 +58,7 @@ The key file defaults to ~/.ssh/id_ed25519.pub. Run "tg auth login" first.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(added *app.SSHKeyAddResult) {
+			return outputStatus(cmd, result, func(added *app.SSHKeyAddResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Added SSH key %q (%s)\n", added.Name, added.URI)
 			})
 		},

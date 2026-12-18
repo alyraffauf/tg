@@ -28,7 +28,7 @@ func newPRMarkMergedCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "merged"})
-			return output(cmd, result, func(result *app.StateResult) {
+			return outputStatus(cmd, result, func(result *app.StateResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s recorded as merged\n", result.Rkey)
 			})
 		},

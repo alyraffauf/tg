@@ -166,7 +166,9 @@ func parseOptionalTarget(repository string) (app.Target, bool, error) {
 func editPRCreateDraft(cmd *cobra.Command) (titledDraft, bool, error) {
 	draft, err := editTitledDraft(cmd.Context(), "pull request", "tg-pull-request-*.md", titledDraftTemplate, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 	if errors.Is(err, errTitledDraftCanceled) {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Pull request creation canceled.")
+		if !isQuiet(cmd) {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Pull request creation canceled.")
+		}
 		return titledDraft{}, true, nil
 	}
 	if err != nil {
@@ -189,7 +191,7 @@ func finishPRCreate(cmd *cobra.Command, result *app.PRCreateResult, draftPath st
 		return createErr
 	}
 	if draftPath != "" {
-		removeTitledDraft(draftPath, "pull request", cmd.ErrOrStderr())
+		removeTitledDraft(draftPath, "pull request", commandWarningWriter(cmd))
 	}
 	return nil
 }
@@ -201,6 +203,8 @@ func renderPullCreate(cmd *cobra.Command, created *app.PRCreateResult) {
 	case app.PatchUnknown:
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Created ticket %s, but its patch may not have been saved; inspect it before retrying\n", created.URI)
 	default:
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created pull request %s (%s -> %s)\n", created.URI, created.Head, created.Base)
+		if !isQuiet(cmd) {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created pull request %s (%s -> %s)\n", created.URI, created.Head, created.Base)
+		}
 	}
 }

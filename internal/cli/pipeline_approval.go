@@ -29,7 +29,7 @@ func newPipelineApproveCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.PipelineApproveResult) {
+			return outputStatus(cmd, result, func(result *app.PipelineApproveResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Approved pipeline %s.\n", result.Pipeline)
 			})
 		},
@@ -59,7 +59,7 @@ func newPipelineRetryCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.PipelineRetryResult) {
+			return outputStatus(cmd, result, func(result *app.PipelineRetryResult) {
 				renderPipelineRetry(cmd.OutOrStdout(), result)
 			})
 		},

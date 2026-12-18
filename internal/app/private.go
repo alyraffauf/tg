@@ -83,6 +83,9 @@ func (s *Service) proxyBobbinRead(req *http.Request, endpoint syntax.NSID) (*htt
 	proxyReq.Header.Del("Authorization")
 	proxyReq.Header.Del("X-Tangled-Viewer")
 	proxyReq.Header.Set("Atproto-Proxy", proxyAud)
+	if s.logger != nil {
+		s.logger.Log(req.Context(), LevelTrace, "proxying bobbin read via PDS", "endpoint", string(endpoint), "proxy", proxyAud, "pds", pdsURL.Host)
+	}
 	httpClient := pdsClient.Client
 	if httpClient == nil {
 		httpClient = s.httpClient
@@ -110,6 +113,9 @@ func (s *Service) bobbinReadServiceToken(ctx context.Context, endpoint syntax.NS
 	aud, err := s.bobbinProxyAudience()
 	if err != nil {
 		return "", err
+	}
+	if s.logger != nil {
+		s.logger.Log(ctx, LevelTrace, "minting bobbin read service token", "endpoint", string(endpoint), "aud", aud)
 	}
 	token, err := pds.GetServiceAuth(ctx, aud, string(endpoint))
 	if err != nil {
@@ -171,6 +177,9 @@ func (s *Service) mintViewerToken(ctx context.Context, activeDID string, started
 	aud, err := s.appviewServiceDID()
 	if err != nil {
 		return ""
+	}
+	if s.logger != nil {
+		s.logger.Log(ctx, LevelTrace, "minting bobbin viewer token", "did", did, "aud", aud)
 	}
 	serviceToken, err := pds.GetServiceAuth(ctx, aud, "org.tangled.temp.viewer.createToken")
 	if err != nil {

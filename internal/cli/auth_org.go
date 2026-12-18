@@ -22,7 +22,7 @@ func newAuthActAsCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(item *app.AuthDelegationResult) {
+			return outputStatus(cmd, result, func(item *app.AuthDelegationResult) {
 				renderAuthDelegation(cmd.OutOrStdout(), item)
 			})
 		},
@@ -42,7 +42,7 @@ func newAuthExitOrgCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(item *app.AuthDelegationResult) {
+			return outputStatus(cmd, result, func(item *app.AuthDelegationResult) {
 				renderAuthDelegation(cmd.OutOrStdout(), item)
 			})
 		},

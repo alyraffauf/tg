@@ -74,7 +74,7 @@ warning.`, articleNoun),
 				writeKind:   noun,
 				writeAction: "edited",
 			})
-			return output(cmd, result, func(result *app.UpdatedRecordResult) {
+			return outputStatus(cmd, result, func(result *app.UpdatedRecordResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Updated %s %s labels\n", noun, result.Rkey)
 			})
 		},

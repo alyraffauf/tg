@@ -52,7 +52,7 @@ Pass --expected-cid to abort if the issue changed since it was last read.`,
 				return fmt.Errorf("delete issue: %w", err)
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "issue", writeAction: "deleted"})
-			return output(cmd, result, func(result *app.TicketDeleteResult) {
+			return outputStatus(cmd, result, func(result *app.TicketDeleteResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted issue %s\n", result.Rkey)
 			})
 		},

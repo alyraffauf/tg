@@ -51,7 +51,7 @@ remote from the current checkout.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.PipelineTriggerResult) {
+			return outputStatus(cmd, result, func(result *app.PipelineTriggerResult) {
 				renderPipelineTrigger(cmd.OutOrStdout(), result)
 			})
 		},

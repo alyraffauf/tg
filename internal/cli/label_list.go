@@ -45,11 +45,11 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			}
 			return outputWithMarkdown(cmd, result, func(w io.Writer, res *app.LabelListResult) error {
 				err := renderLabelListMarkdown(w, res.Items)
-				renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
+				renderCommandRecordWarnings(cmd, res.Warnings)
 				return err
 			}, func(res *app.LabelListResult) {
 				renderLabelList(cmd.OutOrStdout(), res)
-				renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
+				renderCommandRecordWarnings(cmd, res.Warnings)
 			})
 		},
 	}

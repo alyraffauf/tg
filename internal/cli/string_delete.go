@@ -23,7 +23,7 @@ func newStringDeleteCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			setTemplateMeta(cmd, templateMeta{writeKind: "string", writeAction: "deleted"})
-			return output(cmd, result, func(result *app.DeletedRecordResult) {
+			return outputStatus(cmd, result, func(result *app.DeletedRecordResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted string %s\n", result.Rkey)
 			})
 		},

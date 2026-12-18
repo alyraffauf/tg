@@ -60,6 +60,9 @@ func renderRepoFork(cmd *cobra.Command, source app.Target, fork *app.RepoForkRes
 		}
 		return
 	}
+	if isQuiet(cmd) {
+		return
+	}
 	if fork.Private {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Forked %s as private repository %s/%s\n", source, fork.Handle, fork.Name)
 	} else {

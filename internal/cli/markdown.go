@@ -26,7 +26,7 @@ func outputWithMarkdown[T any](cmd *cobra.Command, data T, markdown func(io.Writ
 		return renderJSON(cmd.OutOrStdout(), data)
 	}
 	//nolint:forbidigo // generic type assertion checks optional MutationWarnings interface
-	if result, ok := any(data).(interface{ MutationWarnings() []string }); ok {
+	if result, ok := any(data).(interface{ MutationWarnings() []string }); ok && !isQuiet(cmd) {
 		renderWarnings(cmd.ErrOrStderr(), result.MutationWarnings())
 	}
 	handled, err := maybeRenderTemplate(cmd, mode, data)

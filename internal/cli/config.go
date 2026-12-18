@@ -53,6 +53,10 @@ type settings struct {
 	ActAs           string
 	ReadAuth        string
 	Anonymous       bool
+	Quiet           bool
+	Verbose         int
+	Debug           bool
+	Log             string
 	Knot            string
 	SSHPort         string
 	Protocol        string
@@ -82,6 +86,12 @@ type flagSettings struct {
 	ReadAuthSet        bool
 	Anonymous          bool
 	AnonymousSet       bool
+	Quiet              bool
+	QuietSet           bool
+	Verbose            int
+	VerboseSet         bool
+	Debug              bool
+	DebugSet           bool
 	RequestTimeout     time.Duration
 	RequestTimeoutSet  bool
 	WriteRetries       int
@@ -120,6 +130,8 @@ var envKeyMappings = []struct {
 	{env: "TG_ACT_AS", key: "act-as"},
 	{env: "TG_READ_AUTH", key: "read-auth"},
 	{env: "TG_ANONYMOUS", key: "anonymous"},
+	{env: "TG_QUIET", key: "quiet"},
+	{env: "TG_DEBUG", key: "debug"},
 	{env: "TG_KNOT", key: "knot"},
 	{env: "TG_SSH_PORT", key: "ssh-port"},
 	{env: "TG_PROTOCOL", key: "protocol"},
@@ -216,6 +228,10 @@ func defaultConfigTable() configTable {
 		"act-as":          "",
 		"read-auth":       "viewer",
 		"anonymous":       false,
+		"quiet":           false,
+		"verbose":         0,
+		"debug":           false,
+		"log":             "",
 		"knot":            "",
 		"ssh-port":        "22",
 		"protocol":        "ssh",
@@ -244,6 +260,10 @@ var knownConfigKeys = map[string]struct{}{
 	"act-as":          {},
 	"read-auth":       {},
 	"anonymous":       {},
+	"quiet":           {},
+	"verbose":         {},
+	"debug":           {},
+	"log":             {},
 	"knot":            {},
 	"ssh-port":        {},
 	"protocol":        {},
@@ -297,6 +317,12 @@ func applyEnvLayer(merged configTable) bool {
 		if value := os.Getenv(mapping.env); value != "" {
 			merged[mapping.key] = value
 		}
+	}
+	if value, present := os.LookupEnv("TG_VERBOSE"); present {
+		merged["verbose"] = value
+	}
+	if value, present := os.LookupEnv("TG_LOG"); present {
+		merged["log"] = value
 	}
 	for _, mapping := range writeEnvKeyMappings {
 		if value := os.Getenv(mapping.env); value != "" {
@@ -490,6 +516,25 @@ func applyFlagLayer(merged configTable, flags flagSettings) bool {
 	if flags.RequestTimeoutSet {
 		merged["request-timeout"] = flags.RequestTimeout
 	}
+	applyLoggingFlagLayer(merged, flags)
+	applyWriteFlagLayer(merged, flags)
+	applyUIFlagLayer(merged, flags)
+	return flags.AccountSet
+}
+
+func applyLoggingFlagLayer(merged configTable, flags flagSettings) {
+	if flags.QuietSet {
+		merged["quiet"] = flags.Quiet
+	}
+	if flags.VerboseSet {
+		merged["verbose"] = flags.Verbose
+	}
+	if flags.DebugSet {
+		merged["debug"] = flags.Debug
+	}
+}
+
+func applyWriteFlagLayer(merged configTable, flags flagSettings) {
 	if flags.WriteRetriesSet {
 		setConfigPath(merged, []string{"write", "retries"}, flags.WriteRetries)
 	}
@@ -502,8 +547,6 @@ func applyFlagLayer(merged configTable, flags flagSettings) bool {
 	if flags.OnAttestFailureSet {
 		setConfigPath(merged, []string{"write", "on-attest-failure"}, flags.OnAttestFailure)
 	}
-	applyUIFlagLayer(merged, flags)
-	return flags.AccountSet
 }
 
 func applyUIFlagLayer(merged configTable, flags flagSettings) {
@@ -523,6 +566,10 @@ func resolveSettings(merged configTable, accountExplicit, deferColorErrors bool)
 	if err != nil {
 		return settings{}, err
 	}
+	verbose, err := resolveVerboseValue(merged["verbose"])
+	if err != nil {
+		return settings{}, err
+	}
 	writePolicy, err := resolveWritePolicy(merged["write"])
 	if err != nil {
 		return settings{}, err
@@ -533,7 +580,7 @@ func resolveSettings(merged configTable, accountExplicit, deferColorErrors bool)
 	}
 	v := viper.NewWithOptions(viper.KeyDelimiter("\x00"))
 	for key := range knownConfigKeys {
-		if key == "request-timeout" {
+		if key == "request-timeout" || key == "verbose" {
 			continue
 		}
 		value := merged[key]
@@ -541,6 +588,10 @@ func resolveSettings(merged configTable, accountExplicit, deferColorErrors bool)
 			return settings{}, fmt.Errorf("invalid %s: expected a scalar value", key)
 		}
 		v.Set(key, value)
+	}
+	logFilter := v.GetString("log")
+	if err := app.ValidateLogFilter(logFilter); err != nil {
+		return settings{}, err
 	}
 	templates, tplErr := loadTemplateConfigFromTable(merged)
 	if tplErr != nil {
@@ -560,6 +611,10 @@ func resolveSettings(merged configTable, accountExplicit, deferColorErrors bool)
 		ActAs:           v.GetString("act-as"),
 		ReadAuth:        v.GetString("read-auth"),
 		Anonymous:       v.GetBool("anonymous"),
+		Quiet:           v.GetBool("quiet"),
+		Verbose:         verbose,
+		Debug:           v.GetBool("debug"),
+		Log:             logFilter,
 		Knot:            v.GetString("knot"),
 		SSHPort:         v.GetString("ssh-port"),
 		Protocol:        v.GetString("protocol"),
@@ -641,6 +696,55 @@ func resolveColorOverrides(merged configTable) (map[string]styleSpec, error) {
 		return nil, fmt.Errorf("invalid colors section %v: expected a TOML table", raw)
 	}
 	return parseColorOverrides(table)
+}
+
+func resolveVerboseValue(raw configValue) (int, error) {
+	switch value := raw.(type) {
+	case nil:
+		return 0, nil
+	case int:
+		return validateVerboseInt(value)
+	case int64:
+		return validateVerboseInt(int(value))
+	case uint64:
+		if value > 100 {
+			return 100, nil
+		}
+		return int(value), nil
+	case bool:
+		if value {
+			return 1, nil
+		}
+		return 0, nil
+	case string:
+		return parseVerboseString(value)
+	default:
+		return 0, fmt.Errorf("invalid verbose %v: expected a non-negative integer (0-3) or boolean", raw)
+	}
+}
+
+func parseVerboseString(raw string) (int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, nil
+	}
+	if parsed, err := strconv.Atoi(trimmed); err == nil {
+		return validateVerboseInt(parsed)
+	}
+	if parsedBool, err := strconv.ParseBool(trimmed); err == nil {
+		if parsedBool {
+			return 1, nil
+		}
+		return 0, nil
+	}
+	return 0, fmt.Errorf("invalid verbose %q: expected a non-negative integer (0-3) or boolean", raw)
+}
+
+func validateVerboseInt(v int) (int, error) {
+	if v < 0 {
+		return 0, fmt.Errorf("invalid verbose %d: must be zero or greater", v)
+	}
+	return v, nil
 }
 
 func isCompositeConfigValue(value configValue) bool {

@@ -23,7 +23,7 @@ func newSSHKeyDeleteCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			setTemplateMeta(cmd, templateMeta{writeKind: "ssh key", writeAction: "deleted"})
-			return output(cmd, result, func(result *app.DeletedRecordResult) {
+			return outputStatus(cmd, result, func(result *app.DeletedRecordResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted SSH key %s\n", result.Rkey)
 			})
 		},

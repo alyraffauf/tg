@@ -5,13 +5,17 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/internal/app"
 )
+
+var defaultLoggerMu sync.Mutex
 
 const (
 	// oauthCallbackHost is the loopback address the OAuth callback server
@@ -26,16 +30,32 @@ const (
 	version = "0.12.0"
 )
 
+type rootDefaults struct {
+	knot            string
+	sshPort         string
+	protocol        string
+	explicitAccount string
+	accountExplicit bool
+	quiet           bool
+	logger          *slog.Logger
+	templates       templateConfig
+}
+
 func NewRoot(service *app.Service) *cobra.Command {
-	return newRootWithTemplates(service, "", "22", "ssh", "", false, templateConfig{Default: "default"})
+	return newRoot(service, "", "22", "ssh")
 }
 
 func newRoot(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol string) *cobra.Command {
-	return newRootWithTemplates(service, defaultKnot, defaultSSHPort, defaultProtocol, "", false, templateConfig{Default: "default"})
+	return newRootWithDefaults(service, rootDefaults{
+		knot:      defaultKnot,
+		sshPort:   defaultSSHPort,
+		protocol:  defaultProtocol,
+		templates: templateConfig{Default: "default"},
+	})
 }
 
-func newRootWithTemplates(service *app.Service, defaultKnot, defaultSSHPort, defaultProtocol, explicitAccount string, accountExplicit bool, templates templateConfig) *cobra.Command {
-	rt := templateRuntime{config: templates, webURL: service.WebURL()}
+func newRootWithDefaults(service *app.Service, defaults rootDefaults) *cobra.Command {
+	rt := templateRuntime{config: defaults.templates, webURL: service.WebURL()}
 	rootCmd := &cobra.Command{
 		Use:           "tg",
 		Short:         "Use Tangled from the command line",
@@ -53,10 +73,20 @@ func newRootWithTemplates(service *app.Service, defaultKnot, defaultSSHPort, def
 				runtimeForCmd.webURL = validated
 			}
 			cmd.SetContext(withTemplateRuntime(cmd.Context(), runtimeForCmd))
+			if defaults.logger != nil {
+				jsonOutput, _ := cmd.Flags().GetBool("json")
+				markdownOutput, _ := cmd.Flags().GetBool("markdown")
+				defaults.logger.DebugContext(cmd.Context(), "running command",
+					"command", cmd.CommandPath(),
+					"quiet", isQuiet(cmd),
+					"json", jsonOutput,
+					"markdown", markdownOutput,
+				)
+			}
 			return validateExplicitTemplateSyntax(cmd)
 		},
 	}
-	configureRoot(rootCmd)
+	configureRootWithDefaults(rootCmd, defaults.quiet)
 	_ = rootCmd.RegisterFlagCompletionFunc("act-as", completeHandleFlag(service))
 	_ = rootCmd.RegisterFlagCompletionFunc("color", completeStaticValues("auto", "always", "never"))
 	_ = rootCmd.RegisterFlagCompletionFunc("hyperlinks", completeStaticValues("auto", "always", "never"))
@@ -69,7 +99,7 @@ func newRootWithTemplates(service *app.Service, defaultKnot, defaultSSHPort, def
 	})
 
 	auth := newAuthCommand(service)
-	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthSetupGitCommand(service, explicitAccount, accountExplicit), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
+	auth.AddCommand(newAuthLoginCommand(service), newAuthLogoutCommand(service), newAuthStatusCommand(service), newAuthTokenCommand(service), newAuthListCommand(service), newAuthSwitchCommand(service), newAuthActAsCommand(service), newAuthExitOrgCommand(service), newAuthSetupGitCommand(service, defaults.explicitAccount, defaults.accountExplicit), newAuthGitCredentialCommand(service), newAttestationsCommand(service))
 	rootCmd.AddCommand(auth)
 
 	issue := newIssueCommand(service)
@@ -81,7 +111,7 @@ func newRootWithTemplates(service *app.Service, defaultKnot, defaultSSHPort, def
 	rootCmd.AddCommand(pull)
 
 	repo := newRepoCommand(service)
-	repo.AddCommand(newRepoViewCommand(service), newRepoCloneCommand(service, defaultProtocol), newRepoCreateCommand(service.CreateRepo, defaultKnot, defaultSSHPort, defaultProtocol), newRepoListCommand(service), newRepoSearchCommand(service), newRepoEditCommand(service), newRepoSetDefaultCommand(service), newRepoSetDefaultBranchCommand(service), newRepoDeleteCommand(service), newRepoForkCommand(service), newRepoCollaboratorsCommand(service), newRepoPermissionsCommand(service), newRepoTreeCommand(service), newRepoBlobCommand(service), newRepoCommitsCommand(service), newRepoBranchesCommand(service), newRepoArchiveCommand(service))
+	repo.AddCommand(newRepoViewCommand(service), newRepoCloneCommand(service, defaults.protocol), newRepoCreateCommand(service.CreateRepo, defaults.knot, defaults.sshPort, defaults.protocol), newRepoListCommand(service), newRepoSearchCommand(service), newRepoEditCommand(service), newRepoSetDefaultCommand(service), newRepoSetDefaultBranchCommand(service), newRepoDeleteCommand(service), newRepoForkCommand(service), newRepoCollaboratorsCommand(service), newRepoPermissionsCommand(service), newRepoTreeCommand(service), newRepoBlobCommand(service), newRepoCommitsCommand(service), newRepoBranchesCommand(service), newRepoArchiveCommand(service))
 	rootCmd.AddCommand(repo)
 
 	label := newLabelCommand(service)
@@ -128,6 +158,31 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		return err
 	}
 	setTerminalConfig(cfg.UI)
+	loggers, err := app.ConfigureLogging(errorOutput, app.LogConfig{
+		Verbosity: cfg.Verbose,
+		Debug:     cfg.Debug,
+		Filter:    cfg.Log,
+	})
+	if err != nil {
+		renderError(errorOutput, err)
+		return err
+	}
+	defaultLoggerMu.Lock()
+	prevDefault := slog.Default()
+	slog.SetDefault(loggers.Default)
+	defer func() {
+		slog.SetDefault(prevDefault)
+		defaultLoggerMu.Unlock()
+	}()
+
+	loggers.CLI.Debug("configured cli",
+		"appview", cfg.Appview,
+		"via", cfg.Via,
+		"read_auth", cfg.ReadAuth,
+		"quiet", cfg.Quiet,
+		"verbose", cfg.Verbose,
+		"debug", cfg.Debug,
+	)
 	progressOutput := output
 	if flags.StructuredOutput || (cfg.Templates.Default != "" && cfg.Templates.Default != "default") {
 		progressOutput = errorOutput
@@ -136,12 +191,23 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		Stdout:         progressOutput,
 		Stderr:         errorOutput,
 		RequestTimeout: cfg.RequestTimeout,
+		Loggers:        loggers,
+		Quiet:          cfg.Quiet,
 	})
 	if err = configureService(service, cfg); err != nil {
 		renderError(errorOutput, err)
 		return err
 	}
-	root := newRootWithTemplates(service, cfg.Knot, cfg.SSHPort, cfg.Protocol, cfg.Account, cfg.AccountExplicit, cfg.Templates)
+	root := newRootWithDefaults(service, rootDefaults{
+		knot:            cfg.Knot,
+		sshPort:         cfg.SSHPort,
+		protocol:        cfg.Protocol,
+		explicitAccount: cfg.Account,
+		accountExplicit: cfg.AccountExplicit,
+		quiet:           cfg.Quiet,
+		logger:          loggers.CLI,
+		templates:       cfg.Templates,
+	})
 	root.SetArgs(arguments)
 	root.SetIn(input)
 	root.SetOut(output)
@@ -232,6 +298,9 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 	actAs, _ := flags.GetString("act-as")
 	readAuth, _ := flags.GetString("read-auth")
 	anonymous, _ := flags.GetBool("anonymous")
+	quiet, _ := flags.GetBool("quiet")
+	verbose, _ := flags.GetCount("verbose")
+	debug, _ := flags.GetBool("debug")
 	foster, _ := flags.GetString("foster-knot")
 	via, _ := flags.GetString("via")
 	jetstream, _ := flags.GetString("jetstream")
@@ -259,6 +328,9 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 		ActAs: actAs, ActAsSet: flags.Changed("act-as"),
 		ReadAuth: readAuth, ReadAuthSet: flags.Changed("read-auth"),
 		Anonymous: anonymous, AnonymousSet: flags.Changed("anonymous"),
+		Quiet: quiet, QuietSet: flags.Changed("quiet"),
+		Verbose: verbose, VerboseSet: flags.Changed("verbose"),
+		Debug: debug, DebugSet: flags.Changed("debug"),
 		FosterKnot: foster, FosterKnotSet: flags.Changed("foster-knot"),
 		Via: via, ViaSet: flags.Changed("via"),
 		Jetstream: jetstream, JetstreamSet: flags.Changed("jetstream"),
@@ -278,12 +350,19 @@ func parseFlagSettings(arguments []string) (flagSettings, error) {
 }
 
 func configureRoot(rootCmd *cobra.Command) {
+	configureRootWithDefaults(rootCmd, false)
+}
+
+func configureRootWithDefaults(rootCmd *cobra.Command, defaultQuiet bool) {
 	rootCmd.PersistentFlags().String("config", "", "Config file (default: $XDG_CONFIG_HOME/tg/config.toml)")
 	rootCmd.PersistentFlags().StringArray("config-file", nil, "Read additional config from a TOML file, layered after the primary config (repeatable)")
 	rootCmd.PersistentFlags().StringArray("config-set", nil, "Set a config option for this command as KEY=VALUE (repeatable)")
 	rootCmd.PersistentFlags().Bool("json", false, "Print JSON output")
 	rootCmd.PersistentFlags().Bool("markdown", false, "Print raw Markdown output (for data commands)")
 	rootCmd.PersistentFlags().StringP("template", "T", "", `Output template: default, json, markdown, a named template from [templates], or a template expression (see "tg config templates")`)
+	rootCmd.PersistentFlags().Bool("quiet", defaultQuiet, "Silence status messages, warnings, and hints")
+	rootCmd.PersistentFlags().Count("verbose", "Print redacted diagnostic logs to stderr; repeat or pass =1..3 for more detail")
+	rootCmd.PersistentFlags().Bool("debug", false, "Enable debug diagnostic logs on stderr (shorthand for --verbose=2)")
 	rootCmd.PersistentFlags().String("foster-knot", "", "Foster knot origin for legacy social history reads")
 	rootCmd.PersistentFlags().String("via", "bobbin", "Repository read source: bobbin (default) or knot (direct repo DID reads without Bobbin)")
 	rootCmd.PersistentFlags().String("jetstream", app.DefaultJetstream, "Jetstream WebSocket URL for live public PR watch (empty to poll)")

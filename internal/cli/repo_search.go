@@ -21,11 +21,11 @@ func newRepoSearchCommand(service *app.Service) *cobra.Command {
 			}
 			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.RepoListResult) error {
 				err := renderRepoListMarkdown(w, result.Items, true)
-				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				renderCommandRecordWarnings(cmd, result.Warnings)
 				return err
 			}, func(result *app.RepoListResult) {
 				renderRepoTable(cmd.OutOrStdout(), result.Items, true)
-				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				renderCommandRecordWarnings(cmd, result.Warnings)
 			})
 		},
 	}

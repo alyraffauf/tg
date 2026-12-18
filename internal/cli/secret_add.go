@@ -94,7 +94,7 @@ Without --repo, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.SecretAddResult) {
+			return outputStatus(cmd, result, func(result *app.SecretAddResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Added secret %s.\n", result.Key)
 			})
 		},

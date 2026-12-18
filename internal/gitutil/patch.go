@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // GeneratePatch returns a gzipped git format-patch series for commits in head
@@ -94,12 +95,7 @@ func (c *Client) gitCommand(ctx context.Context, repoDir string, args ...string)
 
 func (c *Client) gitCommandForRepo(ctx context.Context, repo *LocalRepo, repoDir string, args ...string) error {
 	fullArgs := gitArgsForRepo(repo, args...)
-	cmd := exec.CommandContext(ctx, "git", fullArgs...) //nolint:gosec // executes git subprocess with controlled arguments
-	cmd.Dir = gitDirForRepo(repo, repoDir)
-	stdout, stderr := c.writers()
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
+	if err := c.execCommand(ctx, gitDirForRepo(repo, repoDir), nil, nil, "git", fullArgs...); err != nil {
 		return fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return nil
@@ -114,14 +110,27 @@ func (c *Client) gitOutputForRepo(ctx context.Context, repo *LocalRepo, args ...
 }
 
 func (c *Client) gitOutputForRepoDir(ctx context.Context, repo *LocalRepo, repoDir string, args ...string) ([]byte, error) {
+	start := time.Now()
 	fullArgs := gitArgsForRepo(repo, args...)
+	dir := gitDirForRepo(repo, repoDir)
 	cmd := exec.CommandContext(ctx, "git", fullArgs...) //nolint:gosec // executes git subprocess with controlled arguments
-	cmd.Dir = gitDirForRepo(repo, repoDir)
+	cmd.Dir = dir
 	var output bytes.Buffer
 	cmd.Stdout = &output
-	_, stderr := c.writers()
-	cmd.Stderr = stderr
+	var captured *boundedBuffer
+	if c != nil && c.Quiet {
+		captured = &boundedBuffer{limit: maxQuietStderrBytes}
+		cmd.Stderr = captured
+	} else {
+		_, cmd.Stderr = c.writers()
+	}
 	err := cmd.Run()
+	if err != nil && captured != nil {
+		if detail := formatQuietStderr(captured.Bytes()); detail != "" {
+			err = fmt.Errorf("%w: %s", err, detail)
+		}
+	}
+	c.logRun(ctx, dir, "git", fullArgs, start, err)
 	if err != nil {
 		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}

@@ -69,6 +69,11 @@ in this checkout.`,
 			if err != nil {
 				return err
 			}
+			if unset || len(args) == 1 {
+				return outputStatus(cmd, result, func(res *app.RepoDefaultRemoteResult) {
+					renderRepoDefaultRemote(cmd.OutOrStdout(), res)
+				})
+			}
 			return output(cmd, result, func(res *app.RepoDefaultRemoteResult) {
 				renderRepoDefaultRemote(cmd.OutOrStdout(), res)
 			})

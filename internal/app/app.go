@@ -44,6 +44,7 @@ type Service struct {
 	spindle              spindleClientFactory
 	jetstream            jetstreamSubscriber
 	httpClient           *http.Client
+	logger               *slog.Logger
 	writePolicySet       bool
 	writePolicyCfg       WritePolicy
 	writeSleep           func(context.Context, time.Duration) error
@@ -67,6 +68,8 @@ type Options struct {
 	Stdout         io.Writer
 	Stderr         io.Writer
 	RequestTimeout time.Duration
+	Loggers        *Loggers
+	Quiet          bool
 }
 
 // NewWithStreams creates production dependencies with configurable command
@@ -91,16 +94,32 @@ func NewWithOptions(appviewHost string, opts Options) *Service {
 	if timeout <= 0 {
 		timeout = DefaultRequestTimeout
 	}
-	httpClient := atproto.NewHTTPClient(timeout)
+	var appLogger, atprotoLogger, tangledLogger, gitLogger, httpLogger *slog.Logger
+	if opts.Loggers != nil {
+		appLogger = opts.Loggers.App
+		atprotoLogger = opts.Loggers.ATProto
+		tangledLogger = opts.Loggers.Tangled
+		gitLogger = opts.Loggers.Git
+		httpLogger = opts.Loggers.HTTP
+	}
+	if tangledLogger == nil {
+		tangledLogger = slog.Default()
+	}
+	httpClient := atproto.NewHTTPClientWithLogger(timeout, httpLogger)
 	resolver := &atproto.Resolver{
-		Directory: atproto.NewDirectory(timeout),
+		Directory: atproto.NewDirectoryWithLogger(timeout, httpLogger),
 		Timeout:   timeout,
+		Logger:    atprotoLogger,
 	}
 	publicResolver := &atproto.Resolver{
-		Directory: atproto.NewPublicDirectory(timeout),
+		Directory: atproto.NewPublicDirectoryWithLogger(timeout, httpLogger),
 		Timeout:   timeout,
+		Logger:    atprotoLogger,
 	}
-	auth := atproto.NewAuthManagerWithClient(httpClient)
+	auth := atproto.NewAuthManagerWithLogger(httpClient, atprotoLogger, httpLogger)
+	gitClient := gitutil.NewClient(stdout, stderr)
+	gitClient.Logger = gitLogger
+	gitClient.Quiet = opts.Quiet
 	service := &Service{
 		watchScope:     appviewHost,
 		appviewHost:    appviewHost,
@@ -108,10 +127,11 @@ func NewWithOptions(appviewHost string, opts Options) *Service {
 		publicResolver: publicResolver,
 		sessions:       productionSessions{auth: auth, resolver: resolver, httpClient: httpClient},
 		auth:           auth,
-		git:            gitutil.NewClient(stdout, stderr),
-		knot:           productionKnotFactory{httpClient: httpClient},
-		spindle:        productionSpindleFactory{httpClient: httpClient},
+		git:            gitClient,
+		knot:           productionKnotFactory{httpClient: httpClient, httpLogger: httpLogger},
+		spindle:        productionSpindleFactory{httpClient: httpClient, httpLogger: httpLogger},
 		httpClient:     httpClient,
+		logger:         appLogger,
 	}
 	service.appview = &tangled.Tangled{
 		Client: &atclient.APIClient{
@@ -124,7 +144,7 @@ func NewWithOptions(appviewHost string, opts Options) *Service {
 				ServiceToken: service.bobbinReadServiceToken,
 			},
 		},
-		Logger: slog.Default(),
+		Logger: tangledLogger,
 	}
 	return service
 }

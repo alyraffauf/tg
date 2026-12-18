@@ -129,7 +129,7 @@ contribute. Set --contribution-policy to choose a different policy.`,
 				return err
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "repository", writeAction: "edited"})
-			return output(cmd, result, func(result *app.RepoEditResult) {
+			return outputStatus(cmd, result, func(result *app.RepoEditResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Updated repository %s\n", result.URI)
 			})
 		},

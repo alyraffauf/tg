@@ -249,6 +249,9 @@ func renderAuthLoginOutput(cmd *cobra.Command, did string) error {
 	return outputWithMarkdown(cmd, result, func(w io.Writer, res *app.AuthStatusResult) error {
 		return renderMarkdownFields(w, "Logged in", []detailField{{"DID", markdownCode(res.DID)}})
 	}, func(res *app.AuthStatusResult) {
+		if isQuiet(cmd) {
+			return
+		}
 		renderAuthLogin(cmd.OutOrStdout(), res.DID)
 	})
 }

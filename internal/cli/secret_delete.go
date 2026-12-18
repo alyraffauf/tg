@@ -36,7 +36,7 @@ Without --repo, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.SecretDeleteResult) {
+			return outputStatus(cmd, result, func(result *app.SecretDeleteResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted secret %s.\n", result.Key)
 			})
 		},

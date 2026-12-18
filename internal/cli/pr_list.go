@@ -38,15 +38,17 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true})
 			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.ItemListResult) error {
 				err := renderItemListMarkdown(w, result.Items, columns, "No pull requests found.")
-				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				renderCommandRecordWarnings(cmd, result.Warnings)
 				return err
 			}, func(result *app.ItemListResult) {
 				out := cmd.OutOrStdout()
 				avatars := loadAvatarsForWriter(ctx, service, out, itemAuthorDIDs(result.Items))
 				avatars.transmit(out)
 				renderListWithColumnsAndAvatars(out, result.Items, columns, avatars, "No pull requests found.")
-				renderListSummaryFooter(out, result, true)
-				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				if !isQuiet(cmd) {
+					renderListSummaryFooter(out, result, true)
+				}
+				renderCommandRecordWarnings(cmd, result.Warnings)
 			})
 		},
 	}

@@ -61,7 +61,7 @@ Pass the comment's record key or its at:// URI. Supply --revision with a full 40
 				action = "unpinned"
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "comment", writeAction: action})
-			return output(cmd, result, func(result *app.UpdatedRecordResult) {
+			return outputStatus(cmd, result, func(result *app.UpdatedRecordResult) {
 				if unpin {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Unpinned comment %s\n", result.Rkey)
 					return

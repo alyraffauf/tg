@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/zalando/go-keyring"
+
+	"github.com/alyraffauf/tg/internal/logutil"
 )
 
 var (
@@ -87,11 +90,24 @@ type AuthManager struct {
 	store             *KeyringStore
 	insecureStore     *insecureFileStore
 	client            *http.Client
+	logger            *slog.Logger
 	selector          string
 	pinnedSelector    string
 	actAsSelector     string
 	pendingIdentifier string
 	pendingNoSwitch   bool
+}
+
+func (m *AuthManager) logDebug(ctx context.Context, msg string, args ...any) {
+	if m != nil && m.logger != nil {
+		m.logger.DebugContext(ctx, msg, args...)
+	}
+}
+
+func (m *AuthManager) logTrace(ctx context.Context, msg string, args ...any) {
+	if m != nil && m.logger != nil {
+		m.logger.Log(ctx, logutil.LevelTrace, msg, args...)
+	}
 }
 
 // sessionSource identifies which credential store backs the active session.
@@ -101,6 +117,13 @@ const (
 	sessionSourceKeyring sessionSource = iota
 	sessionSourceInsecureFile
 )
+
+func sourceName(source sessionSource) string {
+	if source == sessionSourceInsecureFile {
+		return "insecure-file"
+	}
+	return "keyring"
+}
 
 func (m *AuthManager) SetAccount(selector string) {
 	m.selector = normalizeAccountSelector(selector)
@@ -369,6 +392,12 @@ func NewAuthManager() *AuthManager {
 // until a callback server is bound, so it is configured per login via
 // SetCallbackURL before StartLogin.
 func NewAuthManagerWithClient(httpClient *http.Client) *AuthManager {
+	return NewAuthManagerWithLogger(httpClient, nil, nil)
+}
+
+// NewAuthManagerWithLogger creates an AuthManager with optional structured
+// loggers for auth flow diagnostics and outbound HTTP requests.
+func NewAuthManagerWithLogger(httpClient *http.Client, authLogger, httpLogger *slog.Logger) *AuthManager {
 	config := oauth.NewLocalhostConfig("", loginScopes())
 	config.UserAgent = "tg"
 	store := NewKeyringStore()
@@ -376,7 +405,7 @@ func NewAuthManagerWithClient(httpClient *http.Client) *AuthManager {
 	app.Client = httpClient
 	app.Resolver.Client = httpClient
 	if httpClient != nil && httpClient.Timeout > 0 {
-		dir := NewDirectory(httpClient.Timeout)
+		dir := NewDirectoryWithLogger(httpClient.Timeout, httpLogger)
 		if cdir, ok := dir.(*identity.CacheDirectory); ok {
 			if bdir, ok := cdir.Inner.(*identity.BaseDirectory); ok {
 				bdir.UserAgent = config.UserAgent
@@ -391,6 +420,7 @@ func NewAuthManagerWithClient(httpClient *http.Client) *AuthManager {
 		store:         store,
 		insecureStore: insecureStore,
 		client:        httpClient,
+		logger:        authLogger,
 	}
 }
 
@@ -442,6 +472,7 @@ func (m *AuthManager) LoginWithPasswordWithOptions(ctx context.Context, identifi
 	persist := func(saveCtx context.Context, data atclient.PasswordSessionData) {
 		_ = m.savePasswordSession(saveCtx, identifier, data, opts)
 	}
+	m.logDebug(ctx, "starting password login", "identifier", identifier, "insecure_store", opts.UseInsecureFileStore, "no_switch", opts.NoSwitch, "has_auth_factor", strings.TrimSpace(authFactorToken) != "")
 	client, err := atclient.LoginWithPassword(ctx, dir, parsedIdentifier, password, strings.TrimSpace(authFactorToken), persist)
 	if err != nil {
 		if apiErr, ok := errors.AsType[*atclient.APIError](err); ok && strings.EqualFold(apiErr.Name, "AuthFactorTokenRequired") {
@@ -583,6 +614,7 @@ func (m *AuthManager) StartLoginWithOptions(ctx context.Context, identifier stri
 		}
 		m.app.Store = m.store
 	}
+	m.logDebug(ctx, "starting OAuth login", "identifier", identifier, "insecure_store", opts.UseInsecureFileStore, "no_switch", opts.NoSwitch)
 	loginURL, err := m.app.StartAuthFlow(ctx, identifier)
 	if err != nil {
 		if opts.UseInsecureFileStore {
@@ -721,6 +753,7 @@ func (m *AuthManager) verifyAccountDID(ctx context.Context, account Account, sou
 	if err != nil {
 		return "", err
 	}
+	m.logDebug(ctx, "resuming authenticated API client", "did", account.DID, "method", account.Method, "store", sourceName(source))
 	if source == sessionSourceInsecureFile && account.Method == AuthMethodPassword {
 		return did, nil
 	}
@@ -810,6 +843,7 @@ func (m *AuthManager) APIClient(ctx context.Context) (*atclient.APIClient, synta
 	if err != nil {
 		return nil, "", err
 	}
+	m.logDebug(ctx, "resuming authenticated API client", "did", account.DID, "method", account.Method, "store", sourceName(source))
 	if source == sessionSourceInsecureFile && account.Method == AuthMethodPassword {
 		session, _, sessErr := m.insecureStore.GetPasswordSession()
 		if sessErr != nil {
@@ -876,6 +910,7 @@ func (m *AuthManager) resumeOAuthSession(ctx context.Context, account Account, s
 	}
 	app := *m.app
 	app.Store = m.oauthStore(source)
+	m.logTrace(ctx, "resuming OAuth session", "did", account.DID, "store", sourceName(source))
 	session, err := app.ResumeSession(ctx, did, "")
 	if err != nil {
 		if errors.Is(err, keyring.ErrNotFound) {

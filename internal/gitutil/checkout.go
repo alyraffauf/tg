@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 )
 
@@ -89,14 +88,7 @@ func (c *Client) requireCleanWorktree(ctx context.Context, repoDir string) error
 }
 
 func (c *Client) applyPatch(ctx context.Context, repoDir string, patch []byte) error {
-	cmd := exec.CommandContext(ctx, "git", "am", "--3way")
-	cmd.Dir = repoDir
-	cmd.Stdin = bytes.NewReader(patch)
-	stdout, stderr := c.writers()
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	err := cmd.Run()
-	if err != nil {
+	if err := c.execCommand(ctx, repoDir, nil, bytes.NewReader(patch), "git", "am", "--3way"); err != nil {
 		return fmt.Errorf("git am --3way: %w", err)
 	}
 	return nil

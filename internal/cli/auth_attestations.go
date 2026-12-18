@@ -29,7 +29,7 @@ func newAttestationsCommand(service *app.Service) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		return output(cmd, result, func(result *app.AttestationRetryResult) {
+		return outputStatus(cmd, result, func(result *app.AttestationRetryResult) {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Attested %d changes; %d pending\n", result.Retried, result.Pending)
 		})
 	}})

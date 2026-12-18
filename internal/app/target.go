@@ -202,6 +202,9 @@ func (s *Service) targetFromRepoDIDRecord(ctx context.Context, did, host string,
 }
 
 func (s *Service) resolveRepo(ctx context.Context, t Target) (*tangled.Repo, error) {
+	if s.logger != nil {
+		s.logger.DebugContext(ctx, "resolving repository", "target", t.String(), "via", s.effectiveReadVia())
+	}
 	if s.readVia == "knot" {
 		return s.resolveRepoDirectViaKnot(ctx, t)
 	}
@@ -228,7 +231,17 @@ func (s *Service) resolveRepo(ctx context.Context, t Target) (*tangled.Repo, err
 		return nil, fmt.Errorf("invalid repository owner: %w", err)
 	}
 	repo.DeclarationURI = "at://" + repo.OwnerDID + "/" + tangled.DeclarationCollection + "/" + strings.ToLower(stringValue(repo.Value.Name))
+	if s.logger != nil {
+		s.logger.Log(ctx, LevelTrace, "resolved repository", "target", t.String(), "repo_did", did, "knot", endpoint.Authority, "private", repo.IsPrivate())
+	}
 	return repo, nil
+}
+
+func (s *Service) effectiveReadVia() string {
+	if s != nil && s.readVia != "" {
+		return s.readVia
+	}
+	return "bobbin"
 }
 
 func (s *Service) fetchAppviewRepo(ctx context.Context, t Target) (*tangled.Repo, error) {

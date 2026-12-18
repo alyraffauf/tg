@@ -29,11 +29,11 @@ Without a handle, tg lists strings on your account.`,
 			}
 			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.StringListResult) error {
 				err := renderStringListMarkdown(w, result.Items)
-				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				renderCommandRecordWarnings(cmd, result.Warnings)
 				return err
 			}, func(result *app.StringListResult) {
 				renderStringList(cmd.OutOrStdout(), result.Items)
-				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				renderCommandRecordWarnings(cmd, result.Warnings)
 			})
 		},
 	}

@@ -69,7 +69,9 @@ func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repos
 	}
 	draft, err := editIssueDraft(ctx, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 	if errors.Is(err, errTitledDraftCanceled) {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Issue creation canceled.")
+		if !isQuiet(cmd) {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Issue creation canceled.")
+		}
 		return nil
 	}
 	if err != nil {
@@ -85,7 +87,7 @@ func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repos
 	if err != nil {
 		return fmt.Errorf("%w; draft saved to %s", err, draft.Path)
 	}
-	removeTitledDraft(draft.Path, "issue", cmd.ErrOrStderr())
+	removeTitledDraft(draft.Path, "issue", commandWarningWriter(cmd))
 	setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "issue", writeAction: "created", writeName: draft.Title})
 	return outputCreatedIssue(cmd, result)
 }
@@ -116,7 +118,7 @@ func createIssueFromFlags(cmd *cobra.Command, service issueCreateService, reposi
 }
 
 func outputCreatedIssue(cmd *cobra.Command, result *app.CreatedRecordResult) error {
-	return output(cmd, result, func(result *app.CreatedRecordResult) {
+	return outputStatus(cmd, result, func(result *app.CreatedRecordResult) {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created issue %s\n", result.URI)
 	})
 }

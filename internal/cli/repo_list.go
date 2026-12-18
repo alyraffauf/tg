@@ -30,11 +30,11 @@ Without a handle, tg lists repositories owned by your account.`,
 			}
 			return outputWithMarkdown(cmd, result, func(w io.Writer, result *app.RepoListResult) error {
 				err := renderRepoListMarkdown(w, result.Items, false)
-				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				renderCommandRecordWarnings(cmd, result.Warnings)
 				return err
 			}, func(result *app.RepoListResult) {
 				renderRepoList(cmd.OutOrStdout(), result.Items)
-				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
+				renderCommandRecordWarnings(cmd, result.Warnings)
 			})
 		},
 	}

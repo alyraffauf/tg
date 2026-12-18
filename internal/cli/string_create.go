@@ -65,10 +65,10 @@ valid UTF-8 and no larger than 100 MiB. Run "tg auth login" first.`,
 				return wrapDraftError(err, draftPath)
 			}
 			if draftPath != "" {
-				removeDraft(draftPath, "string", cmd.ErrOrStderr())
+				removeDraft(draftPath, "string", commandWarningWriter(cmd))
 			}
 			setTemplateMeta(cmd, templateMeta{writeKind: "string", writeAction: "created", writeName: filename})
-			return output(cmd, result, func(result *app.CreatedRecordResult) {
+			return outputStatus(cmd, result, func(result *app.CreatedRecordResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created string %s\n", result.URI)
 			})
 		},
@@ -96,8 +96,10 @@ func editStringInput(cmd *cobra.Command, filenameFlag string) (contents, filenam
 		return "", "", "", false, err
 	}
 	if draft.Contents == "" {
-		removeDraft(draft.Path, "string", cmd.ErrOrStderr())
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "String creation canceled.")
+		removeDraft(draft.Path, "string", commandWarningWriter(cmd))
+		if !isQuiet(cmd) {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "String creation canceled.")
+		}
 		return "", "", "", true, nil
 	}
 	contents, filename, err = validateStringContents(draft.Contents, filenameFlag)

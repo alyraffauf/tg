@@ -83,11 +83,19 @@ func (t *Tangled) AwaitRecord(ctx context.Context, uri, cid string) error {
 		if sleepErr := policy.sleep(pollCtx, min(delay, remaining)); sleepErr != nil {
 			return sleepErr
 		}
+		t.logAwaitRetry(pollCtx, uri, min(delay, remaining), err)
 		if deadline.Sub(policy.now()) <= 0 {
 			return err
 		}
 		delay = min(delay*2, policy.maxDelay)
 	}
+}
+
+func (t *Tangled) logAwaitRetry(ctx context.Context, uri string, delay time.Duration, err error) {
+	if t.Logger == nil {
+		return
+	}
+	t.Logger.DebugContext(ctx, "retrying bobbin awaitRecord", "uri", uri, "delay_ms", delay.Milliseconds(), "err", err)
 }
 
 func (t *Tangled) awaitRecordOnce(ctx context.Context, params map[string]any, cid string) (bool, error) {

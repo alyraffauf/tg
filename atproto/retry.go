@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptrace"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/alyraffauf/tg/internal/logutil"
 )
 
 const (
@@ -31,6 +34,7 @@ type RetryTransport struct {
 	MaxWait time.Duration
 	Now     func() time.Time
 	Sleep   func(context.Context, time.Duration) error
+	Logger  *slog.Logger
 }
 
 // RoundTrip executes req and retries GET requests on 429/503 responses.
@@ -73,13 +77,40 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		wait, ok := retryDelay(resp.Header.Get("Retry-After"), delays[attempt], maxWait, nowFn())
 		if !ok {
+			t.logRetrySkip(req, resp.StatusCode, resp.Header.Get("Retry-After"))
 			return resp, nil
 		}
+		t.logRetryAttempt(req, resp.StatusCode, attempt+1, wait)
 		drainAndClose(resp.Body)
 		if err := sleepFn(req.Context(), wait); err != nil {
 			return nil, err
 		}
 	}
+}
+
+func (t *RetryTransport) logRetrySkip(req *http.Request, status int, retryAfter string) {
+	if t.Logger == nil {
+		return
+	}
+	t.Logger.DebugContext(req.Context(), "skipping HTTP retry because Retry-After exceeds max wait",
+		"method", req.Method,
+		"url", logutil.RedactURL(req.URL.String()),
+		"status", status,
+		"retry_after", retryAfter,
+	)
+}
+
+func (t *RetryTransport) logRetryAttempt(req *http.Request, status, attempt int, wait time.Duration) {
+	if t.Logger == nil {
+		return
+	}
+	t.Logger.DebugContext(req.Context(), "retrying HTTP request",
+		"method", req.Method,
+		"url", logutil.RedactURL(req.URL.String()),
+		"status", status,
+		"attempt", attempt,
+		"wait_ms", wait.Milliseconds(),
+	)
 }
 
 type noHTTPRetryKey struct{}
@@ -291,6 +322,8 @@ func unwrapHTTPTransport(rt http.RoundTripper) *http.Transport {
 			return typed
 		case *RetryTransport:
 			rt = typed.Base
+		case interface{ Unwrap() http.RoundTripper }:
+			rt = typed.Unwrap()
 		default:
 			return nil
 		}

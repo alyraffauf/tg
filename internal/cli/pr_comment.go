@@ -86,10 +86,10 @@ func runPRComment(cmd *cobra.Command, service pullCommentService, rkey string, f
 		return commentSubmissionError(err, draft)
 	}
 	if draft.Path != "" {
-		removeCommentDraft(draft.Path, cmd.ErrOrStderr())
+		removeCommentDraft(draft.Path, commandWarningWriter(cmd))
 	}
 	setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "comment", writeAction: "created"})
-	return output(cmd, result, func(result *app.CreatedRecordResult) {
+	return outputStatus(cmd, result, func(result *app.CreatedRecordResult) {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Added comment %s\n", result.URI)
 	})
 }

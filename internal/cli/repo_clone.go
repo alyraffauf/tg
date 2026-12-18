@@ -49,7 +49,7 @@ tg connects directly to the repository's Knot.`,
 			if err != nil {
 				return fmt.Errorf("clone %q: %w", args[0], err)
 			}
-			return output(cmd, result, func(clone *app.RepoCloneResult) {
+			return outputStatus(cmd, result, func(clone *app.RepoCloneResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Cloned %s/%s into %s\n", clone.Handle, clone.Repo, clone.Destination)
 				for _, warning := range clone.Warnings {
 					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning)

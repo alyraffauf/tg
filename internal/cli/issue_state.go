@@ -121,7 +121,7 @@ func newIssueStateCommand(service *app.Service, use, state string) *cobra.Comman
 				return fmt.Errorf("%s issue: %w", use, err)
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "issue", writeAction: ticketStateAction(use, state)})
-			return output(cmd, result, func(result *app.StateResult) {
+			return outputStatus(cmd, result, func(result *app.StateResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Issue %s %s\n", result.Rkey, result.State)
 			})
 		},

@@ -23,7 +23,7 @@ func newAuthLogoutCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(r *app.AuthLogoutResult) {
+			return outputStatus(cmd, result, func(r *app.AuthLogoutResult) {
 				renderAuthLogout(cmd.OutOrStdout(), r)
 			})
 		},

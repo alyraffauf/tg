@@ -33,7 +33,7 @@ func newRepoDeleteCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "repository", writeAction: "deleted"})
-			return output(cmd, result, func(result *app.RepoDeleteResult) {
+			return outputStatus(cmd, result, func(result *app.RepoDeleteResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted repository %s\n", result.URI)
 			})
 		},

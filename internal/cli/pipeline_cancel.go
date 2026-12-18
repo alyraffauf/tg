@@ -34,7 +34,7 @@ in the current directory.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(result *app.PipelineCancelResult) {
+			return outputStatus(cmd, result, func(result *app.PipelineCancelResult) {
 				renderPipelineCancellation(cmd.OutOrStdout(), result, len(workflows) > 0)
 			})
 		},

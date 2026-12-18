@@ -44,7 +44,7 @@ cannot be reclaimed.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(res *app.LabelMutationResult) {
+			return outputStatus(cmd, result, func(res *app.LabelMutationResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Created label %s (%s)\n", sanitizeTerminalText(res.Name), sanitizeTerminalText(res.Key))
 			})
 		},

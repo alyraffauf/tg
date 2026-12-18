@@ -28,7 +28,7 @@ func newRepoSetDefaultBranchCommand(service *app.Service) *cobra.Command {
 				return err
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "repository", writeAction: "updated"})
-			return output(cmd, result, func(result *app.RepoDefaultBranchResult) {
+			return outputStatus(cmd, result, func(result *app.RepoDefaultBranchResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Set default branch for %s to %s\n", result.URI, result.Branch)
 			})
 		},

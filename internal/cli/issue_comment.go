@@ -70,10 +70,10 @@ func runIssueComment(cmd *cobra.Command, service issueCommentService, rkey, body
 		return commentSubmissionError(err, draft)
 	}
 	if draft.Path != "" {
-		removeCommentDraft(draft.Path, cmd.ErrOrStderr())
+		removeCommentDraft(draft.Path, commandWarningWriter(cmd))
 	}
 	setTemplateMeta(cmd, templateMeta{repo: target.String(), writeKind: "comment", writeAction: "created"})
-	return output(cmd, result, func(result *app.CreatedRecordResult) {
+	return outputStatus(cmd, result, func(result *app.CreatedRecordResult) {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Added comment %s\n", result.URI)
 	})
 }
@@ -96,7 +96,7 @@ func loadCommentDraft(cmd *cobra.Command, openEditor bool, body string) (comment
 	}
 	draft, err := editCommentDraft(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 	if errors.Is(err, errCommentCreationCanceled) {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Comment creation canceled.")
+		printCommandNotice(cmd, "Comment creation canceled.")
 		return commentDraft{}, true, nil
 	}
 	if err != nil {

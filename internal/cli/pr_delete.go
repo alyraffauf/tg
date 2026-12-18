@@ -56,7 +56,7 @@ permanent deletion. Merged pull requests also require --force. When using
 				return err
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: "deleted"})
-			return output(cmd, result, func(result *app.TicketDeleteResult) {
+			return outputStatus(cmd, result, func(result *app.TicketDeleteResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Deleted pull request %s\n", result.Rkey)
 			})
 		},

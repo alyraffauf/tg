@@ -31,12 +31,12 @@ func (c *Client) PushNewRepo(ctx context.Context, params PushNewRepoParams) erro
 	if err != nil {
 		return err
 	}
-	if err := c.runIn(ctx, params.Dir, "git", "remote", "add", params.RemoteName, remoteURL); err != nil {
+	if err := c.runGitIn(ctx, params.Dir, "remote", "add", params.RemoteName, remoteURL); err != nil {
 		return fmt.Errorf("add remote %q (already exists? use --remote to pick another name): %w", params.RemoteName, err)
 	}
-	if err := c.runIn(ctx, params.Dir, "git", "push", "-u", params.RemoteName, "HEAD"); err != nil {
+	if err := c.runGitIn(ctx, params.Dir, "push", "-u", params.RemoteName, "HEAD"); err != nil {
 		pushErr := fmt.Errorf("push to %q: %w", params.RemoteName, err)
-		if rollbackErr := c.runIn(context.WithoutCancel(ctx), params.Dir, "git", "remote", "remove", params.RemoteName); rollbackErr != nil {
+		if rollbackErr := c.runGitIn(context.WithoutCancel(ctx), params.Dir, "remote", "remove", params.RemoteName); rollbackErr != nil {
 			return fmt.Errorf("%w; remove added remote: %w", pushErr, rollbackErr)
 		}
 		return pushErr

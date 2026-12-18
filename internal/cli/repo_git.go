@@ -167,7 +167,7 @@ func newRepoArchiveCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(res *app.GitArchiveResult) {
+			return outputStatus(cmd, result, func(res *app.GitArchiveResult) {
 				renderGitArchive(cmd.OutOrStdout(), res)
 			})
 		},

@@ -43,7 +43,7 @@ or editable. Deleted label keys are permanently retired and cannot be reused.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(res *app.LabelDeleteResult) {
+			return outputStatus(cmd, result, func(res *app.LabelDeleteResult) {
 				name := sanitizeTerminalText(res.Name)
 				key := sanitizeTerminalText(res.Key)
 				if name != "" && name != key {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -223,10 +224,12 @@ func (s productionSessions) PeekViewerAuthReady(ctx context.Context) (string, er
 
 type productionKnotFactory struct {
 	httpClient *http.Client
+	httpLogger *slog.Logger
 }
 
 type productionSpindleFactory struct {
 	httpClient *http.Client
+	httpLogger *slog.Logger
 }
 
 func (f productionSpindleFactory) New(host string) (pipelineClient, error) {
@@ -238,7 +241,7 @@ func (f productionSpindleFactory) NewPublicOnly(host string) (pipelineClient, er
 	if f.httpClient != nil && f.httpClient.Timeout > 0 {
 		timeout = f.httpClient.Timeout
 	}
-	return spindle.New(host, atproto.NewPublicHTTPClient(timeout))
+	return spindle.New(host, atproto.NewPublicHTTPClientWithLogger(timeout, f.httpLogger))
 }
 
 func (f productionSpindleFactory) NewWithToken(host, token string) (pipelineClient, error) {
@@ -258,7 +261,7 @@ func (f productionKnotFactory) NewRestricted(host string, allowPrivate bool) kno
 	if f.httpClient != nil && f.httpClient.Timeout > 0 {
 		timeout = f.httpClient.Timeout
 	}
-	return knot.NewPublicWithClient(host, atproto.NewRestrictedHTTPClient(timeout, allowPrivate))
+	return knot.NewPublicWithClient(host, atproto.NewRestrictedHTTPClientWithLogger(timeout, allowPrivate, f.httpLogger))
 }
 
 func isNotAuthenticated(err error) bool {

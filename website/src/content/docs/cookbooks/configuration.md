@@ -6,7 +6,7 @@ description: Config file, environment variables, and flags.
 `tg` resolves configuration values from the following sources, in increasing
 precedence (later sources override earlier ones):
 
-1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`. Under `[write]`, `retries` is `1`, `backoff` is `exponential`, `retry-delay` is `250ms`, and `on-attest-failure` is `defer`. `ui.color` is `auto`. `ui.hyperlinks` is `auto`. `ui.graphics` is `auto`.
+1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`. `quiet` is `false`. `verbose` is `0`. `debug` is `false`. `log` is `""`. Under `[write]`, `retries` is `1`, `backoff` is `exponential`, `retry-delay` is `250ms`, and `on-attest-failure` is `defer`. `ui.color` is `auto`. `ui.hyperlinks` is `auto`. `ui.graphics` is `auto`.
 2. **Primary config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`), replaced when `--config` or `TG_CONFIG` is set
 3. **Checkout Git config** — `tangled.user` in `.git/config` (account pinning only, set via `tg auth setup-git --account`)
 4. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
@@ -31,6 +31,10 @@ knot = "knot.example.com"
 ssh-port = 2222
 protocol = "ssh"
 request-timeout = "30s"
+quiet = false
+verbose = 0
+debug = false
+# log = "app=debug,http=info,indigo=warn"
 
 [write]
 retries = 1
@@ -81,6 +85,40 @@ a private repository uses a direct remote. Public HTTPS clones that fall back to
 `request-timeout` sets the Go duration deadline (such as `60s` or `2m`) for
 network requests and atproto identity resolution. Increase it on slow or
 high-latency connections.
+
+`quiet` silences routine status confirmations, non-fatal warnings, summary
+footers, and successful Git progress output. Errors (including sanitized Git
+stderr details when a Git command fails), partial-failure diagnostics, primary
+read output, `--json`, `--markdown`, and `--version` are never silenced.
+
+`verbose`, `debug`, and `log` control redacted diagnostic logs written to
+`stderr` (never `stdout`, so `--json` and pipes remain clean):
+
+- `--verbose` (`verbose = 1`): prints `INFO` logs for HTTP/Indigo and `DEBUG`
+  logs from `tg` itself (command setup, target/auth routing, and HTTP request
+  summaries).
+- `--verbose --verbose`, `--verbose=2`, or `--debug` (`debug = true`): prints
+  `TRACE` logs from `tg` and `DEBUG` logs from HTTP/Indigo, including HTTP
+  retries and redacted request/response headers.
+- `--verbose --verbose --verbose` or `--verbose=3`: prints `TRACE` logs
+  everywhere, including bounded redacted previews of replayable request bodies
+  and complete textual/JSON/form response bodies (skipping binary, streaming,
+  and incomplete structured bodies).
+- `TG_LOG` (or `log` in config): sets a comma-separated filter such as
+  `debug` or `app=debug,http=trace,indigo=warn` (components: `tg`, `cli`,
+  `app`, `atproto`, `tangled`, `knot`, `spindle`, `git`, `http`, `indigo`).
+  `TG_LOG` works on its own; when `--verbose` or `--debug` is active, the
+  graduated verbosity levels take precedence.
+
+Diagnostic logs (and captured quiet-mode Git failure details) automatically
+redact tokens, passwords, `Authorization`, `DPoP`, `X-Tangled-Viewer`, cookies,
+URL userinfo, OAuth codes, JWK private fields, and PEM private keys before
+writing to `stderr`. Ordinary command errors and direct non-quiet Git stderr
+output are written as returned by the underlying operation.
+
+To preserve existing CLI flags, `-v` and `--version` continue to print the `tg`
+version, and `-q` remains shorthand for `--query` on `issue list` and `pr list`.
+Use the long flags `--quiet`, `--verbose`, and `--debug` globally.
 
 The `[write]` section controls bounded retries, backoff, and attestation
 failure handling for knot writes, merges, and attestations:
@@ -183,6 +221,10 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
 | `TG_SSH_PORT`                        | `ssh-port`                | SSH port for an explicitly selected Knot                                                                         |
 | `TG_PROTOCOL`                        | `protocol`                | Clone URL protocol (`ssh` or `https`)                                                                            |
 | `TG_REQUEST_TIMEOUT`                 | `request-timeout`         | Timeout for network requests and handle resolution                                                               |
+| `TG_QUIET`                           | `quiet`                   | Silence status messages, warnings, and hints                                                                     |
+| `TG_VERBOSE`                         | `verbose`                 | Graduated diagnostic logging level on stderr (`0`–`3` or boolean)                                                |
+| `TG_DEBUG`                           | `debug`                   | Enable debug diagnostic logs on stderr (shorthand for `verbose = 2`)                                             |
+| `TG_LOG`                             | `log`                     | Fine-grained diagnostic log filter (e.g. `app=debug,http=trace`)                                                 |
 | `TG_WRITE_RETRIES`                   | `write.retries`           | Maximum attempts per write step (`1`–`10`; `1` disables retries)                                                 |
 | `TG_WRITE_BACKOFF`                   | `write.backoff`           | Retry backoff strategy (`none`, `constant`, or `exponential`)                                                    |
 | `TG_WRITE_RETRY_DELAY`               | `write.retry-delay`       | Initial retry delay (`250ms` or integer milliseconds such as `250`)                                              |
@@ -211,6 +253,9 @@ Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graph
 | `--jetstream`         | Jetstream WebSocket URL (empty to force polling in `pr watch`)                    |
 | `--foster-knot`       | Foster knot origin for legacy social history reads                                |
 | `--request-timeout`   | Timeout for network requests and identity resolution (e.g. `60s`)                 |
+| `--quiet`             | Silence status messages, warnings, and hints                                      |
+| `--verbose`           | Print redacted diagnostic logs to stderr; repeat or pass `=1..3`                  |
+| `--debug`             | Enable debug diagnostic logs on stderr (shorthand for `--verbose=2`)              |
 | `--write-retries`     | Maximum attempts per write step (`1`–`10`; `1` disables retries)                  |
 | `--write-backoff`     | Retry backoff strategy for writes: `none`, `constant`, or `exponential`           |
 | `--write-retry-delay` | Initial delay before retrying a write (e.g. `250ms`)                              |

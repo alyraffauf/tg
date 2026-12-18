@@ -74,7 +74,7 @@ repository, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(res *app.CollaboratorChangeResult) {
+			return outputStatus(cmd, result, func(res *app.CollaboratorChangeResult) {
 				renderCollaboratorChange(cmd.OutOrStdout(), res)
 			})
 		},
@@ -105,7 +105,7 @@ repository, tg uses the origin remote in the current directory.`,
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(res *app.CollaboratorChangeResult) {
+			return outputStatus(cmd, result, func(res *app.CollaboratorChangeResult) {
 				renderCollaboratorChange(cmd.OutOrStdout(), res)
 			})
 		},
@@ -124,14 +124,14 @@ func runRepoCollaboratorsList(cmd *cobra.Command, service *app.Service, repoFlag
 	}
 	return outputWithMarkdown(cmd, result, func(w io.Writer, res *app.CollaboratorListResult) error {
 		err := renderCollaboratorListMarkdown(w, res.Items)
-		renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
+		renderCommandRecordWarnings(cmd, res.Warnings)
 		return err
 	}, func(res *app.CollaboratorListResult) {
 		out := cmd.OutOrStdout()
 		avatars := loadAvatarsForWriter(ctx, service, out, collaboratorAvatarDIDs(res.Items))
 		avatars.transmit(out)
 		renderCollaboratorListWithAvatars(out, res.Items, avatars)
-		renderRecordWarnings(cmd.ErrOrStderr(), res.Warnings)
+		renderCommandRecordWarnings(cmd, res.Warnings)
 	})
 }
 

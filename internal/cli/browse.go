@@ -169,9 +169,11 @@ func openInBrowser(cmd *cobra.Command, targetURL string) error {
 	if err := validateBrowserURL(targetURL); err != nil {
 		return err
 	}
-	stderr := cmd.ErrOrStderr()
-	theme := themeFor(stderr)
-	_ = writeStyledWithCaps(stderr, theme.caps, fmt.Sprintf("Opening %s in your browser.\n", renderHyperlink(theme, targetURL)))
+	if !isQuiet(cmd) {
+		stderr := cmd.ErrOrStderr()
+		theme := themeFor(stderr)
+		_ = writeStyledWithCaps(stderr, theme.caps, fmt.Sprintf("Opening %s in your browser.\n", renderHyperlink(theme, targetURL)))
+	}
 	if err := openBrowseURL(cmd.Context(), targetURL); err != nil {
 		return fmt.Errorf("open browser: %w", err)
 	}

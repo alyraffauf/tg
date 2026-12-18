@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/bluesky-social/indigo/util/ssrf"
+
+	"github.com/alyraffauf/tg/internal/logutil"
 )
 
 // DefaultResolveTimeout is the default timeout for identity resolution and
@@ -21,6 +24,12 @@ const DefaultResolveTimeout = 30 * time.Second
 // timeouts are bounded by timeout. A non-positive timeout uses
 // DefaultResolveTimeout.
 func NewHTTPClient(timeout time.Duration) *http.Client {
+	return NewHTTPClientWithLogger(timeout, nil)
+}
+
+// NewHTTPClientWithLogger returns an HTTP client like NewHTTPClient with
+// optional graduated HTTP request/retry diagnostics written to httpLogger.
+func NewHTTPClientWithLogger(timeout time.Duration, httpLogger *slog.Logger) *http.Client {
 	if timeout <= 0 {
 		timeout = DefaultResolveTimeout
 	}
@@ -42,9 +51,13 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 	}
 	transport.DialContext = dialer.DialContext
 	transport.TLSHandshakeTimeout = timeout
+	var rt http.RoundTripper = transport
+	if httpLogger != nil {
+		rt = &logutil.LoggingTransport{Base: rt, Logger: httpLogger}
+	}
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: &RetryTransport{Base: transport},
+		Transport: &RetryTransport{Base: rt, Logger: httpLogger},
 	}
 }
 
@@ -52,14 +65,26 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 // link-local, private, and unspecified addresses, ignores environment proxies,
 // and refuses redirects.
 func NewPublicHTTPClient(timeout time.Duration) *http.Client {
-	return NewRestrictedHTTPClient(timeout, false)
+	return NewRestrictedHTTPClientWithLogger(timeout, false, nil)
+}
+
+// NewPublicHTTPClientWithLogger returns a public-only HTTP client with optional
+// graduated HTTP diagnostics.
+func NewPublicHTTPClientWithLogger(timeout time.Duration, httpLogger *slog.Logger) *http.Client {
+	return NewRestrictedHTTPClientWithLogger(timeout, false, httpLogger)
 }
 
 // NewRestrictedHTTPClient returns an HTTP client that always ignores
 // environment proxies and refuses redirects. When allowPrivate is false, it
 // also restricts dialing to public IP addresses via ssrf.PublicOnlyDialer.
 func NewRestrictedHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
-	client := NewHTTPClient(timeout)
+	return NewRestrictedHTTPClientWithLogger(timeout, allowPrivate, nil)
+}
+
+// NewRestrictedHTTPClientWithLogger returns a restricted HTTP client with
+// optional graduated HTTP diagnostics.
+func NewRestrictedHTTPClientWithLogger(timeout time.Duration, allowPrivate bool, httpLogger *slog.Logger) *http.Client {
+	client := NewHTTPClientWithLogger(timeout, httpLogger)
 	if transport := unwrapHTTPTransport(client.Transport); transport != nil {
 		transport.Proxy = nil
 		if !allowPrivate {
@@ -77,10 +102,16 @@ func NewRestrictedHTTPClient(timeout time.Duration, allowPrivate bool) *http.Cli
 // NewPublicDirectory returns an identity.Directory whose HTTP and PLC lookups
 // both enforce public-only dialing, disabled proxies, and no redirects.
 func NewPublicDirectory(timeout time.Duration) identity.Directory {
+	return NewPublicDirectoryWithLogger(timeout, nil)
+}
+
+// NewPublicDirectoryWithLogger returns a public-only identity.Directory with
+// optional graduated HTTP diagnostics.
+func NewPublicDirectoryWithLogger(timeout time.Duration, httpLogger *slog.Logger) identity.Directory {
 	if timeout <= 0 {
 		timeout = DefaultResolveTimeout
 	}
-	dir := NewDirectory(timeout)
+	dir := NewDirectoryWithLogger(timeout, httpLogger)
 	cdir, ok := dir.(*identity.CacheDirectory)
 	if !ok {
 		return dir
@@ -89,7 +120,7 @@ func NewPublicDirectory(timeout time.Duration) identity.Directory {
 	if !ok {
 		return dir
 	}
-	publicClient := NewPublicHTTPClient(timeout)
+	publicClient := NewPublicHTTPClientWithLogger(timeout, httpLogger)
 	bdir.HTTPClient = *publicClient
 	bdir.PLCClient = publicClient
 	return dir
@@ -99,6 +130,12 @@ func NewPublicDirectory(timeout time.Duration) identity.Directory {
 // and DNS dial timeouts are configured to timeout. A non-positive timeout uses
 // DefaultResolveTimeout.
 func NewDirectory(timeout time.Duration) identity.Directory {
+	return NewDirectoryWithLogger(timeout, nil)
+}
+
+// NewDirectoryWithLogger returns an identity.Directory with optional graduated
+// HTTP diagnostics for PLC and well-known lookups.
+func NewDirectoryWithLogger(timeout time.Duration, httpLogger *slog.Logger) identity.Directory {
 	if timeout <= 0 {
 		timeout = DefaultResolveTimeout
 	}
@@ -117,8 +154,11 @@ func NewDirectory(timeout time.Duration) identity.Directory {
 	if transport, ok := bdir.HTTPClient.Transport.(*http.Transport); ok {
 		transport.DialContext = ssrfDialer.DialContext
 		transport.TLSHandshakeTimeout = timeout
+		if httpLogger != nil {
+			bdir.HTTPClient.Transport = &logutil.LoggingTransport{Base: transport, Logger: httpLogger}
+		}
 	}
-	bdir.PLCClient = NewHTTPClient(timeout)
+	bdir.PLCClient = NewHTTPClientWithLogger(timeout, httpLogger)
 	bdir.Resolver = net.Resolver{
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 			d := net.Dialer{Timeout: timeout}
@@ -133,6 +173,7 @@ func NewDirectory(timeout time.Duration) identity.Directory {
 type Resolver struct {
 	Directory identity.Directory
 	Timeout   time.Duration
+	Logger    *slog.Logger
 }
 
 func (r *Resolver) timeout() time.Duration {
@@ -153,7 +194,13 @@ func (r *Resolver) ResolveHandle(ctx context.Context, rawHandle string) (*identi
 
 	ident, err := r.Directory.LookupHandle(resolveCtx, handle)
 	if err != nil {
+		if r.Logger != nil {
+			r.Logger.DebugContext(ctx, "handle lookup failed", "handle", rawHandle, "err", err)
+		}
 		return nil, fmt.Errorf("lookup handle %q: %w", rawHandle, err)
+	}
+	if r.Logger != nil {
+		r.Logger.Log(ctx, logutil.LevelTrace, "resolved handle", "handle", rawHandle, "did", ident.DID.String())
 	}
 
 	return ident, nil
@@ -170,7 +217,13 @@ func (r *Resolver) ResolveDID(ctx context.Context, didStr string) (*identity.Ide
 
 	ident, err := r.Directory.LookupDID(resolveCtx, did)
 	if err != nil {
+		if r.Logger != nil {
+			r.Logger.DebugContext(ctx, "DID lookup failed", "did", didStr, "err", err)
+		}
 		return nil, fmt.Errorf("lookup DID %q: %w", didStr, err)
+	}
+	if r.Logger != nil {
+		r.Logger.Log(ctx, logutil.LevelTrace, "resolved DID", "did", didStr, "handle", ident.Handle.String())
 	}
 
 	return ident, nil

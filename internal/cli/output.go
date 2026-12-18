@@ -12,6 +12,42 @@ import (
 
 var errConflictingOutputFormats = errors.New("--json and --markdown cannot be used together")
 
+func isQuiet(cmd *cobra.Command) bool {
+	if cmd == nil {
+		return false
+	}
+	quiet, _ := cmd.Flags().GetBool("quiet")
+	return quiet
+}
+
+func commandWarningWriter(cmd *cobra.Command) io.Writer {
+	if isQuiet(cmd) {
+		return io.Discard
+	}
+	return cmd.ErrOrStderr()
+}
+
+func printCommandNotice(cmd *cobra.Command, message string) {
+	if isQuiet(cmd) {
+		return
+	}
+	_, _ = fmt.Fprintln(cmd.ErrOrStderr(), message)
+}
+
+func renderCommandWarning(cmd *cobra.Command, message string) {
+	if isQuiet(cmd) {
+		return
+	}
+	renderWarning(cmd.ErrOrStderr(), message)
+}
+
+func renderCommandRecordWarnings(cmd *cobra.Command, warnings []app.RecordWarning) {
+	if isQuiet(cmd) {
+		return
+	}
+	renderRecordWarnings(cmd.ErrOrStderr(), warnings)
+}
+
 func renderWarning(writer io.Writer, message string) {
 	renderWarnings(writer, []string{message})
 }
@@ -51,4 +87,17 @@ func renderRecordWarnings(writer io.Writer, warnings []app.RecordWarning) {
 //nolint:forbidigo // generic output boundary forwards domain values to JSON/Markdown/human renderers
 func output[T any](cmd *cobra.Command, data T, human func(T)) error {
 	return outputWithMarkdown(cmd, data, nil, human)
+}
+
+// outputStatus dispatches structured data like output, suppressing the human
+// status confirmation renderer when --quiet is active.
+//
+//nolint:forbidigo // generic output boundary forwards domain values to JSON/Markdown/human renderers
+func outputStatus[T any](cmd *cobra.Command, data T, human func(T)) error {
+	return outputWithMarkdown(cmd, data, nil, func(value T) {
+		if isQuiet(cmd) {
+			return
+		}
+		human(value)
+	})
 }

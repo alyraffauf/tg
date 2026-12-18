@@ -21,7 +21,7 @@ func newAuthSwitchCommand(service *app.Service) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return output(cmd, result, func(item *app.AuthAccountResult) {
+			return outputStatus(cmd, result, func(item *app.AuthAccountResult) {
 				renderAuthSwitch(cmd.OutOrStdout(), item)
 			})
 		},

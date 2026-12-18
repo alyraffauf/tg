@@ -255,7 +255,7 @@ func newPRStateCommand(service *app.Service, use, status string) *cobra.Command 
 				return fmt.Errorf("%s pull request: %w", use, err)
 			}
 			setTemplateMeta(cmd, templateMeta{repo: target.String(), isPull: true, writeKind: "pull request", writeAction: ticketStateAction(use, status)})
-			return output(cmd, result, func(result *app.StateResult) {
+			return outputStatus(cmd, result, func(result *app.StateResult) {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pull request %s %s\n", result.Rkey, result.State)
 			})
 		},
