@@ -74,48 +74,6 @@ func TestRenderRepoCollaboratorsPermissionsAndMetadata(t *testing.T) {
 	}
 }
 
-type fakeBrowseRepoViewer struct {
-	repo   *app.RepoItem
-	webURL string
-}
-
-func (f fakeBrowseRepoViewer) ViewRepo(context.Context, app.Target) (*app.RepoItem, error) {
-	return f.repo, nil
-}
-
-func (f fakeBrowseRepoViewer) RepoWebURL(handle, name string) string {
-	service := &app.Service{}
-	if f.webURL != "" {
-		_ = service.SetWebURL(f.webURL)
-	}
-	return service.RepoWebURL(handle, name)
-}
-
-func TestResolveBrowseURLHandlesBareRepoDID(t *testing.T) {
-	got, err := resolveBrowseURL(context.Background(), fakeBrowseRepoViewer{
-		repo: &app.RepoItem{Author: "alice.test", Name: "demo"},
-	}, app.Target{RepoDID: "did:plc:ewvi7nxzyoun6zhxrhs64oiz"})
-	if err != nil {
-		t.Fatalf("resolveBrowseURL() error = %v", err)
-	}
-	if got != "https://tangled.org/alice.test/demo" {
-		t.Fatalf("url = %q, want https://tangled.org/alice.test/demo", got)
-	}
-}
-
-func TestResolveBrowseURLUsesConfiguredWebURL(t *testing.T) {
-	got, err := resolveBrowseURL(context.Background(), fakeBrowseRepoViewer{
-		repo:   &app.RepoItem{Author: "alice.test", Name: "demo"},
-		webURL: "https://staging.tangled.example/forge/",
-	}, app.Target{RepoDID: "did:plc:ewvi7nxzyoun6zhxrhs64oiz"})
-	if err != nil {
-		t.Fatalf("resolveBrowseURL() error = %v", err)
-	}
-	if got != "https://staging.tangled.example/forge/alice.test/demo" {
-		t.Fatalf("url = %q, want https://staging.tangled.example/forge/alice.test/demo", got)
-	}
-}
-
 func TestBrowseCommandRespectsWebURLFlag(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("TG_WEB_URL", "")

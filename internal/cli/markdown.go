@@ -72,6 +72,9 @@ func renderViewMarkdownValue(writer io.Writer, data any) (bool, error) {
 	case app.PullDiffResult:
 		_, err := io.WriteString(writer, markdownCodeBlock("diff", v.Patch))
 		return true, err
+	case *app.BrowseResult:
+		_, err := fmt.Fprintln(writer, v.URL)
+		return true, err
 	default:
 		return false, nil
 	}

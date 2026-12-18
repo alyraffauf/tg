@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -11,22 +12,43 @@ import (
 	"github.com/alyraffauf/tg/internal/app"
 )
 
-func newIssueViewCommand(service *app.Service) *cobra.Command {
+type issueViewService interface {
+	TargetFromCWD(context.Context) (app.Target, error)
+	ViewIssue(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error)
+	IssueWebURL(context.Context, app.Target, string) (string, error)
+}
+
+func newIssueViewCommand(service issueViewService) *cobra.Command {
 	var repository string
 	var showComments bool
+	var openWeb bool
 
 	command := &cobra.Command{
 		Use:   "view <record-key>",
 		Short: "View an issue",
 		Long: `View an issue by its record key, the last part of its at:// URI.
 
-Without --repo, tg uses the origin remote in the current directory.`,
+Without --repo, tg uses the origin remote in the current directory. Pass --web
+to open the issue in your browser instead of printing it. To open an individual
+comment in your browser, use "tg browse --comment <record-key | at://...>".`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if openWeb {
+				if err := rejectWebOutputConflict(cmd); err != nil {
+					return err
+				}
+			}
 			ctx := cmd.Context()
 			target, err := resolveTargetFlag(ctx, repository, service)
 			if err != nil {
 				return err
+			}
+			if openWeb {
+				targetURL, urlErr := service.IssueWebURL(ctx, target, args[0])
+				if urlErr != nil {
+					return urlErr
+				}
+				return openInBrowser(cmd, targetURL)
 			}
 			view, err := service.ViewIssue(ctx, target, args[0], app.ViewOptions{Comments: showComments})
 			if err != nil {
@@ -60,6 +82,7 @@ Without --repo, tg uses the origin remote in the current directory.`,
 	}
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	command.Flags().BoolVarP(&showComments, "comments", "c", false, "Show comments on the issue")
+	command.Flags().BoolVarP(&openWeb, "web", "w", false, "Open the issue in your browser")
 	return command
 }
 

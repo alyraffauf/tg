@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strconv"
@@ -10,23 +11,44 @@ import (
 	"github.com/alyraffauf/tg/internal/app"
 )
 
-func newPRViewCommand(service *app.Service) *cobra.Command {
+type prViewService interface {
+	TargetFromCWD(context.Context) (app.Target, error)
+	ViewPull(context.Context, app.Target, string, ...app.ViewOptions) (*app.ViewResult, error)
+	PullWebURL(context.Context, app.Target, string) (string, error)
+}
+
+func newPRViewCommand(service prViewService) *cobra.Command {
 	var repository string
 	var showComments bool
 	var showChecks bool
+	var openWeb bool
 
 	command := &cobra.Command{
 		Use:   "view <record-key>",
 		Short: "View a pull request",
 		Long: `View a pull request by its record key, the last part of its at:// URI.
 
-Without --repo, tg uses the origin remote in the current directory.`,
+Without --repo, tg uses the origin remote in the current directory. Pass --web
+to open the pull request in your browser instead of printing it. To open an
+individual comment in your browser, use "tg browse --comment <record-key | at://...>".`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if openWeb {
+				if err := rejectWebOutputConflict(cmd); err != nil {
+					return err
+				}
+			}
 			ctx := cmd.Context()
 			target, err := resolveTargetFlag(ctx, repository, service)
 			if err != nil {
 				return err
+			}
+			if openWeb {
+				targetURL, urlErr := service.PullWebURL(ctx, target, args[0])
+				if urlErr != nil {
+					return urlErr
+				}
+				return openInBrowser(cmd, targetURL)
 			}
 			view, err := service.ViewPull(ctx, target, args[0], app.ViewOptions{
 				Comments: showComments,
@@ -36,52 +58,56 @@ Without --repo, tg uses the origin remote in the current directory.`,
 				return err
 			}
 			return output(cmd, view, func(view *app.ViewResult) {
-				out := cmd.OutOrStdout()
-				branch := view.SourceBranch + " → " + view.TargetBranch
-				round := strconv.Itoa(view.RoundCount)
-				if view.Head != "" {
-					round += fmt.Sprintf(" (head %.7s)", view.Head)
-				}
-				plainFields := []detailField{
-					{"Title", view.Title},
-					{"Status", view.State},
-					{"Author", view.Author.Handle},
-					{"Created", localTimestamp(view.CreatedAt)},
-					{"Branch", branch},
-					{"Round", round},
-				}
-				if labels := labelNames(view.Labels); labels != "" {
-					plainFields = append(plainFields, detailField{"Labels", labels})
-				}
-				renderDetailDocument(out, detailDocument{
-					title:      view.Title,
-					identifier: "#" + view.Rkey,
-					state:      view.State,
-					meta:       []string{view.Author.Handle, localTimestamp(view.CreatedAt)},
-					fields: []detailField{
-						{"Branch", branch},
-						{"Round", round},
-					},
-					labels:      view.Labels,
-					body:        view.Body,
-					plainFields: plainFields,
-				})
-				if len(view.Rounds) > 1 {
-					renderPatchRounds(out, view.Rounds)
-				}
-				if showChecks {
-					renderPullChecksSection(out, view.Pipelines)
-				}
-				if showComments {
-					renderTicketComments(out, view.Comments)
-				}
+				renderPRView(cmd.OutOrStdout(), view, showChecks, showComments)
 			})
 		},
 	}
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	command.Flags().BoolVarP(&showComments, "comments", "c", false, "Show comments on the pull request")
 	command.Flags().BoolVar(&showChecks, "checks", false, "Show CI pipelines for the pull request")
+	command.Flags().BoolVarP(&openWeb, "web", "w", false, "Open the pull request in your browser")
 	return command
+}
+
+func renderPRView(out io.Writer, view *app.ViewResult, showChecks, showComments bool) {
+	branch := view.SourceBranch + " → " + view.TargetBranch
+	round := strconv.Itoa(view.RoundCount)
+	if view.Head != "" {
+		round += fmt.Sprintf(" (head %.7s)", view.Head)
+	}
+	plainFields := []detailField{
+		{"Title", view.Title},
+		{"Status", view.State},
+		{"Author", view.Author.Handle},
+		{"Created", localTimestamp(view.CreatedAt)},
+		{"Branch", branch},
+		{"Round", round},
+	}
+	if labels := labelNames(view.Labels); labels != "" {
+		plainFields = append(plainFields, detailField{"Labels", labels})
+	}
+	renderDetailDocument(out, detailDocument{
+		title:      view.Title,
+		identifier: "#" + view.Rkey,
+		state:      view.State,
+		meta:       []string{view.Author.Handle, localTimestamp(view.CreatedAt)},
+		fields: []detailField{
+			{"Branch", branch},
+			{"Round", round},
+		},
+		labels:      view.Labels,
+		body:        view.Body,
+		plainFields: plainFields,
+	})
+	if len(view.Rounds) > 1 {
+		renderPatchRounds(out, view.Rounds)
+	}
+	if showChecks {
+		renderPullChecksSection(out, view.Pipelines)
+	}
+	if showComments {
+		renderTicketComments(out, view.Comments)
+	}
 }
 
 func renderPatchRounds(writer io.Writer, rounds []app.PatchRound) {

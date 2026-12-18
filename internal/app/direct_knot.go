@@ -88,24 +88,20 @@ func (s *Service) readDirectKnotRecord(ctx context.Context, host, repoDID, colle
 	return authed.GetRecord(ctx, repoDID, collection, rkey)
 }
 
-func (s *Service) readTicketDirectViaKnot(ctx context.Context, repo *tangled.Repo, uri, rkey string, pull bool) (*tangled.ListItem, tangled.Ticket, error) {
+func (s *Service) readTicketRecordDirectViaKnot(ctx context.Context, repo *tangled.Repo, uri, rkey string) (*tangled.ListItem, tangled.Ticket, error) {
 	repoDID := stringValue(repo.Value.RepoDid)
-	reader, err := s.knotReaderForHost(ctx, repo.Value.Knot, repoDID, repo.IsPrivate(), "com.atproto.repo.getRecord")
+	found, err := s.readSocialRecord(ctx, repo, repoDID, tangled.IssueCollection, rkey)
 	if err != nil {
 		return nil, tangled.Ticket{}, err
 	}
-	found, err := reader.GetRecord(ctx, repoDID, tangled.IssueCollection, rkey)
-	if err != nil {
-		return nil, tangled.Ticket{}, err
-	}
-	if found.URI != uri {
+	if found == nil || found.URI != uri {
 		return nil, tangled.Ticket{}, errors.New("knot returned a different ticket URI")
 	}
 	raw, err := json.Marshal(found.Value)
 	if err != nil {
 		return nil, tangled.Ticket{}, err
 	}
-	ticket, err := decodeTicket(raw, pull)
+	ticket, err := decodeAnyTicket(raw)
 	if err != nil {
 		return nil, tangled.Ticket{}, err
 	}

@@ -123,3 +123,34 @@ subscription before ticket-scoped matching runs (for example,
 records are not ticket-scoped).
 
 Jetstream is public-only; `tg stream` rejects private repositories explicitly.
+
+## Opening resources in a browser
+
+Open repositories, issues, pull requests, individual comments, or CI pipelines
+on `tangled.org` with `--web` (`-w`) or `tg browse`:
+
+```bash
+# Open a repository, issue, pull request, or pipeline workflow directly
+tg repo view aly.gg/tg --web
+tg issue view 109 -R aly.gg/tg --web
+tg pr view 123 -R aly.gg/tg --web
+tg pipeline view 3n4vbepgd4m22 -R aly.gg/tg --web
+tg pipeline view 3n4vbepgd4m22 -R aly.gg/tg --web --workflow test.yml
+
+# Open any resource (including an individual comment) via tg browse
+tg browse aly.gg/tg
+tg browse aly.gg/tg --issue 109
+tg browse aly.gg/tg --pr 123
+tg browse aly.gg/tg --comment 3n45dvaryg4uu
+tg browse --comment at://did:plc:g5uweck3xar3m745g43giuhr/org.tangled.feed.comment/3n45dvaryg4uu
+tg browse aly.gg/tg --pipeline 3n4vbepgd4m22 --workflow test.yml
+
+# Print the resolved URL instead of launching a browser (supports --json)
+tg browse aly.gg/tg --comment 3n45dvaryg4uu --no-browser
+tg browse aly.gg/tg --comment 3n45dvaryg4uu --no-browser --json
+```
+
+Comment links resolve the comment record on the repository's Knot and anchor to
+`#comment-<rkey>` on its parent issue or pull request. Pipeline links open the
+selected workflow (or the first workflow by default, falling back to
+`/<owner>/<repo>/pipelines` when a pipeline has no workflows).

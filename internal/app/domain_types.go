@@ -97,6 +97,11 @@ type RepoItem struct {
 	Warnings []string `json:"warnings,omitempty"`
 }
 
+// BrowseResult is the resolved Tangled web URL for a repository or resource.
+type BrowseResult struct {
+	URL string `json:"url"`
+}
+
 // Collaborator is one collaborator entry on a repository.
 type Collaborator struct {
 	Subject        Author `json:"subject"`
