@@ -347,6 +347,24 @@ type Comment struct {
 	CreatedAt string         `json:"createdAt"`
 }
 
+// CommentViewResult is the full view of a single discussion comment on an
+// issue or pull request.
+type CommentViewResult struct {
+	Rkey         string `json:"rkey"`
+	URI          string `json:"uri"`
+	CID          string `json:"cid,omitempty"`
+	SubjectURI   string `json:"subjectUri"`
+	SubjectCID   string `json:"subjectCid,omitempty"`
+	SubjectRkey  string `json:"subjectRkey,omitempty"`
+	SubjectKind  string `json:"subjectKind,omitempty"`
+	SubjectTitle string `json:"subjectTitle,omitempty"`
+	Author       Author `json:"author"`
+	Body         string `json:"body"`
+	ReplyTo      string `json:"replyTo,omitempty"`
+	Commit       string `json:"commit,omitempty"`
+	CreatedAt    string `json:"createdAt"`
+}
+
 // PatchRound is one submitted patch revision of a pull request.
 type PatchRound struct {
 	Rkey         string  `json:"rkey"`
@@ -398,6 +416,13 @@ type CreatedRecordResult struct {
 // DeletedRecordResult is returned by any operation that deletes a record.
 type DeletedRecordResult struct {
 	Rkey string `json:"rkey"`
+}
+
+// CommentDeleteResult is returned by deleting an individual issue or PR comment.
+type CommentDeleteResult struct {
+	Rkey     string   `json:"rkey"`
+	URI      string   `json:"uri"`
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // TicketDeleteResult is returned by deleting an issue or pull request.
@@ -670,6 +695,8 @@ type PipelineLogEvent struct {
 func (r *CreatedRecordResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *TicketDeleteResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *CommentDeleteResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *UpdatedRecordResult) MutationWarnings() []string { return r.Warnings }
 

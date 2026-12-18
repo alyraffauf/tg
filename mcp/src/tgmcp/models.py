@@ -236,6 +236,22 @@ class Comment(TGOutput):
     created_at: str
 
 
+class CommentViewResult(TGOutput):
+    rkey: str
+    uri: str
+    cid: str = ""
+    subject_uri: str
+    subject_cid: str = ""
+    subject_rkey: str = ""
+    subject_kind: str = ""
+    subject_title: str = ""
+    author: Author
+    body: str
+    reply_to: str = ""
+    commit: str = ""
+    created_at: str
+
+
 class PatchRound(TGOutput):
     rkey: str
     uri: str
@@ -292,6 +308,12 @@ class CreatedRecordResult(TGOutput):
 
 class DeletedRecordResult(TGOutput):
     rkey: str
+
+
+class CommentDeleteResult(TGOutput):
+    rkey: str
+    uri: str
+    warnings: list[str] = Field(default_factory=list)
 
 
 class TicketDeleteResult(TGOutput):

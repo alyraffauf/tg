@@ -130,6 +130,8 @@ func newRootWithDefaults(service *app.Service, defaults rootDefaults) *cobra.Com
 	keys.AddCommand(newSSHKeyAddCommand(service), newSSHKeyListCommand(service), newSSHKeyDeleteCommand(service))
 	rootCmd.AddCommand(keys)
 
+	rootCmd.AddCommand(newCommentCommand(service))
+
 	stringsCmd := newStringCommand(service)
 	stringsCmd.AddCommand(newStringCreateCommand(service), newStringListCommand(service), newStringViewCommand(service), newStringDeleteCommand(service))
 	configCmd := newConfigCommand()

@@ -21,6 +21,8 @@ from tgmcp.models import (
     AuthStatusResult,
     CollaboratorChangeResult,
     CollaboratorListResult,
+    CommentDeleteResult,
+    CommentViewResult,
     CreatedRecordResult,
     DeletedRecordResult,
     GitBlobResult,
@@ -1272,6 +1274,69 @@ def label_edit_flags(
     flags.extend(repeated_flags("add-label", added))
     flags.extend(repeated_flags("remove-label", removed))
     return flags
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def view_comment(
+    repo: RepoTarget,
+    rkey: RecordKey,
+) -> CommentViewResult:
+    """View an individual issue or pull request comment by its record key."""
+    return await runner.run_json(
+        ["comment", "view", "--repo", repo, "--", rkey], CommentViewResult
+    )
+
+
+@mcp.tool(annotations=WRITE)
+async def edit_comment(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    body: str | None = None,
+    attachments: list[AbsolutePath] | None = None,
+    revision: CommitSHA | None = None,
+    unpin: bool = False,
+    expected_cid: str | None = None,
+) -> UpdatedRecordResult:
+    """Edit an issue or pull request comment's body, attachments, or PR commit pin.
+
+    Provide at least one of body, attachments, revision, or unpin. Attachments
+    are absolute paths on the server host to images or MP4 videos; files
+    referenced in body are replaced in place and unreferenced files are appended.
+    Existing attachments still referenced in body are kept. Pass revision (a full
+    commit SHA) or unpin=True to manage a PR comment's commit pin, not both.
+    """
+    if revision is not None and unpin:
+        raise ToolError("revision and unpin cannot be used together")
+    if body is None and not attachments and revision is None and not unpin:
+        raise ToolError(
+            "Provide body, attachments, revision, or unpin=True to edit a comment"
+        )
+    if body is not None and not body.strip() and not attachments:
+        raise ToolError("comment body must not be empty")
+    arguments = ["comment", "edit", "--explicit-attachments-only", "--repo", repo]
+    if expected_cid is not None:
+        arguments.append(f"--expected-cid={expected_cid}")
+    if body is not None:
+        arguments.append(f"--body={body}")
+    arguments.extend(repeated_flags("attach", attachments))
+    if revision is not None:
+        arguments.append(f"--revision={revision}")
+    if unpin:
+        arguments.append("--unpin")
+    return await runner.run_json([*arguments, "--", rkey], UpdatedRecordResult)
+
+
+@mcp.tool(annotations={**WRITE, "destructiveHint": True})
+async def delete_comment(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    expected_cid: str | None = None,
+) -> CommentDeleteResult:
+    """Delete an individual issue or pull request comment."""
+    arguments = ["comment", "delete", "--repo", repo]
+    if expected_cid is not None:
+        arguments.append(f"--expected-cid={expected_cid}")
+    return await runner.run_json([*arguments, "--", rkey], CommentDeleteResult)
 
 
 @mcp.tool(annotations=WRITE)

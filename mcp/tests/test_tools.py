@@ -13,6 +13,148 @@ from fastmcp.exceptions import ToolError
 from tests.conftest import FakeTG
 
 
+async def test_comment_view_edit_and_delete_tools(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c1",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c1",
+                "cid": "bafyold",
+                "subjectUri": "at://did:plc:repo/org.tangled.track.ticket/7",
+                "subjectCid": "bafyticket",
+                "subjectRkey": "7",
+                "subjectKind": "pull",
+                "subjectTitle": "Improve comments",
+                "author": {"did": "did:plc:alice", "handle": "alice.example"},
+                "body": "Original comment",
+                "replyTo": "at://did:plc:repo/org.tangled.feed.comment/p1",
+                "commit": "a" * 40,
+                "createdAt": "2026-10-02T00:00:00Z",
+            }
+        )
+    )
+    viewed = await client.call_tool(
+        "view_comment", {"repo": "alice.example/repo", "rkey": "c1"}
+    )
+    assert viewed.structured_content is not None
+    assert viewed.structured_content["subjectKind"] == "pull"
+    assert viewed.structured_content["commit"] == "a" * 40
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "comment",
+        "view",
+        "--repo",
+        "alice.example/repo",
+        "--",
+        "c1",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c1",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c1",
+                "cid": "bafynew",
+            }
+        )
+    )
+    edited = await client.call_tool(
+        "edit_comment",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "c1",
+            "body": "Updated body",
+            "attachments": ["/tmp/shot.png", "/tmp/clip.mp4"],
+            "revision": "b" * 40,
+            "expected_cid": "bafyold",
+        },
+    )
+    assert edited.structured_content == {
+        "rkey": "c1",
+        "uri": "at://did:plc:repo/org.tangled.feed.comment/c1",
+        "cid": "bafynew",
+        "warnings": [],
+    }
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "comment",
+        "edit",
+        "--explicit-attachments-only",
+        "--repo",
+        "alice.example/repo",
+        "--expected-cid=bafyold",
+        "--body=Updated body",
+        "--attach=/tmp/shot.png",
+        "--attach=/tmp/clip.mp4",
+        f"--revision={'b' * 40}",
+        "--",
+        "c1",
+    ]
+
+    unpinned = await client.call_tool(
+        "edit_comment", {"repo": "alice.example/repo", "rkey": "c1", "unpin": True}
+    )
+    assert unpinned.structured_content is not None
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "comment",
+        "edit",
+        "--explicit-attachments-only",
+        "--repo",
+        "alice.example/repo",
+        "--unpin",
+        "--",
+        "c1",
+    ]
+
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "edit_comment", {"repo": "alice.example/repo", "rkey": "c1"}
+        )
+
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "edit_comment",
+            {
+                "repo": "alice.example/repo",
+                "rkey": "c1",
+                "revision": "b" * 40,
+                "unpin": True,
+            },
+        )
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c1",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c1",
+                "warnings": ["Bobbin pending"],
+            }
+        )
+    )
+    deleted = await client.call_tool(
+        "delete_comment",
+        {"repo": "alice.example/repo", "rkey": "c1", "expected_cid": "bafynew"},
+    )
+    assert deleted.structured_content == {
+        "rkey": "c1",
+        "uri": "at://did:plc:repo/org.tangled.feed.comment/c1",
+        "warnings": ["Bobbin pending"],
+    }
+    assert fake_tg.requests[-1]["arguments"] == [
+        "--json",
+        "comment",
+        "delete",
+        "--repo",
+        "alice.example/repo",
+        "--expected-cid=bafynew",
+        "--",
+        "c1",
+    ]
+
+
 async def test_create_issue_preserves_literal_input(
     client: Client, fake_tg: FakeTG
 ) -> None:
@@ -1155,7 +1297,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 83
+    assert len(tools) == 86
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")

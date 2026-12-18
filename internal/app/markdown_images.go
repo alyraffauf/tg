@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/rivo/uniseg"
@@ -34,6 +36,8 @@ const (
 	maxMarkdownTextGraphemes = 65_536
 	mediaSniffBytes          = 512
 	standardCIDv1Length      = 59
+	markdownMentionUserType  = "org.tangled.markup.markdown#mentionUser"
+	markdownMentionRecType   = "org.tangled.markup.markdown#mentionRecord"
 )
 
 type mediaKind uint8
@@ -338,10 +342,11 @@ type plannedReplacement struct {
 }
 
 type markdownMediaOptions struct {
-	ImageDir     string
-	Attachments  []string
-	AutoImages   bool
-	SkipBodyScan bool
+	ImageDir         string
+	Attachments      []string
+	AutoImages       bool
+	SkipBodyScan     bool
+	SkipDestinations map[string]bool
 }
 
 func (s *Service) uploadMarkdownImages(ctx context.Context, repo *tangled.Repo, body *tangled.Markdown, imageDir string) (*tangled.Markdown, error) {
@@ -452,7 +457,7 @@ func planMarkdownMedia(text string, byKey map[string]int, opts markdownMediaOpti
 			planned = append(planned, plannedReplacement{image: image, path: path, key: key, explicit: true})
 			continue
 		}
-		if !opts.AutoImages {
+		if !opts.AutoImages || opts.SkipDestinations[image.destination] {
 			continue
 		}
 		planned = append(planned, plannedReplacement{image: image, path: path, key: key, explicit: false})
@@ -641,10 +646,17 @@ func (s *Service) preflightMarkdownBodySize(
 	if err != nil {
 		return err
 	}
-	if len(preview) > maxMarkdownTextBytes {
+	return validateMarkdownTextLimits(preview)
+}
+
+func validateMarkdownTextLimits(text string) error {
+	if !utf8.ValidString(text) {
+		return errors.New("rendered Markdown body contains invalid UTF-8")
+	}
+	if len(text) > maxMarkdownTextBytes {
 		return fmt.Errorf("rendered Markdown body exceeds %d bytes", maxMarkdownTextBytes)
 	}
-	if uniseg.GraphemeClusterCount(preview) > maxMarkdownTextGraphemes {
+	if uniseg.GraphemeClusterCount(text) > maxMarkdownTextGraphemes {
 		return fmt.Errorf("rendered Markdown body exceeds %d graphemes", maxMarkdownTextGraphemes)
 	}
 	return nil
@@ -687,6 +699,9 @@ func (s *Service) rewriteMarkdownWithMedia(
 
 	text, err := renderMarkdownMedia(body.Text, attachments, replacements, staged, resolveURL)
 	if err != nil {
+		return nil, err
+	}
+	if err = validateMarkdownTextLimits(text); err != nil {
 		return nil, err
 	}
 	result.Text = text
@@ -965,4 +980,101 @@ func quoteMarkdownImageTitle(title string) string {
 		}
 	}
 	return quoted.String()
+}
+
+func localMarkdownImageDestinations(body string) map[string]bool {
+	images := localMarkdownImages(body)
+	if len(images) == 0 {
+		return nil
+	}
+	destinations := make(map[string]bool, len(images))
+	for _, img := range images {
+		destinations[img.destination] = true
+	}
+	return destinations
+}
+
+func mergeMarkdownMentions(text string, existingBody map[string]any, preserveAll bool) []any {
+	if !isMarkdownBodyMap(existingBody) {
+		return nil
+	}
+	existingMentions, ok := existingBody["mentions"].([]any)
+	if !ok || len(existingMentions) == 0 {
+		return nil
+	}
+	if preserveAll {
+		return existingMentions
+	}
+	seen := map[string]bool{}
+	var kept []any
+	for _, raw := range existingMentions {
+		key, ok := retainedMentionKey(text, raw)
+		if ok && !seen[key] {
+			seen[key] = true
+			kept = append(kept, raw)
+		}
+	}
+	return kept
+}
+
+func retainedMentionKey(text string, raw any) (string, bool) {
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	kind, _ := obj["$type"].(string)
+	switch kind {
+	case markdownMentionUserType:
+		handle, _ := obj["handle"].(string)
+		if handle != "" && containsMentionToken(text, "@"+handle) {
+			return kind + ":" + handle, true
+		}
+	case markdownMentionRecType:
+		label, _ := obj["label"].(string)
+		if label != "" && containsMentionToken(text, "#"+label) {
+			return kind + ":" + label, true
+		}
+	}
+	return "", false
+}
+
+func containsMentionToken(text, token string) bool {
+	for offset := 0; offset < len(text); {
+		idx := strings.Index(text[offset:], token)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(token)
+		if mentionBoundaryBefore(text[:start]) && mentionBoundaryAfter(text[end:]) {
+			return true
+		}
+		offset = start + 1
+	}
+	return false
+}
+
+func mentionBoundaryBefore(prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(prefix)
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+}
+
+func mentionBoundaryAfter(suffix string) bool {
+	if suffix == "" {
+		return true
+	}
+	r, size := utf8.DecodeRuneInString(suffix)
+	if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '/' {
+		return false
+	}
+	if r == '.' && size < len(suffix) {
+		next, _ := utf8.DecodeRuneInString(suffix[size:])
+		if unicode.IsLetter(next) || unicode.IsDigit(next) {
+			return false
+		}
+	}
+	return true
 }
