@@ -1011,6 +1011,28 @@ func (s *Client) AwaitPrivateRepoIndexed(ctx context.Context, repoDID string) er
 	}
 }
 
+var declareRepoRetryDelays = []time.Duration{
+	2 * time.Second,
+	5 * time.Second,
+}
+
+func isSpindleRepoNotReady(err error) bool {
+	apiErr, ok := errors.AsType[*atclient.APIError](err)
+	return ok && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusServiceUnavailable)
+}
+
+func (s *Client) declarePrivateRepoOnce(ctx context.Context, pds PDSClient, audience, resolvedHost, repoDID string) error {
+	token, err := pds.GetServiceAuth(ctx, audience, "org.tangled.ci.declareRepo")
+	if err != nil {
+		return err
+	}
+	client, err := s.Spindle.NewWithToken(resolvedHost, token)
+	if err != nil {
+		return err
+	}
+	return client.DeclareRepo(ctx, repoDID)
+}
+
 func (s *Client) DeclarePrivateRepoOnSpindle(ctx context.Context, pds PDSClient, spindleHost, repoDID string) error {
 	audience := spindleHost
 	if !strings.HasPrefix(audience, "did:") {
@@ -1032,13 +1054,16 @@ func (s *Client) DeclarePrivateRepoOnSpindle(ctx context.Context, pds PDSClient,
 		}
 		resolvedHost = service.URL
 	}
-	token, err := pds.GetServiceAuth(ctx, audience, "org.tangled.ci.declareRepo")
-	if err != nil {
-		return err
+	// A newly created private repo may not be visible to the spindle yet;
+	// retry transient 404/503 responses with a fresh service-auth token.
+	for _, wait := range declareRepoRetryDelays {
+		err := s.declarePrivateRepoOnce(ctx, pds, audience, resolvedHost, repoDID)
+		if err == nil || !isSpindleRepoNotReady(err) {
+			return err
+		}
+		if sleepErr := s.sleepWrite(ctx, wait); sleepErr != nil {
+			return sleepErr
+		}
 	}
-	client, err := s.Spindle.NewWithToken(resolvedHost, token)
-	if err != nil {
-		return err
-	}
-	return client.DeclareRepo(ctx, repoDID)
+	return s.declarePrivateRepoOnce(ctx, pds, audience, resolvedHost, repoDID)
 }
