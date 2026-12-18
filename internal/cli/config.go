@@ -291,28 +291,42 @@ func applyConfigOverrides(merged configTable, items []string, source string) (bo
 		if err != nil {
 			return false, fmt.Errorf("invalid config override %q (%s): %w", item, source, err)
 		}
-		if len(path) > 0 {
-			lower := strings.ToLower(path[0])
-			if _, known := knownConfigKeys[lower]; known {
-				path[0] = lower
-			} else if lower == "write" {
-				path[0] = "write"
-				if len(path) >= 2 {
-					sub := strings.ToLower(path[1])
-					if _, known := knownWriteKeys[sub]; known {
-						path[1] = sub
-					}
-				} else if nested, ok := asConfigTable(value); ok {
-					value = normalizeKnownTableKeys(nested, knownWriteKeys)
-				}
-			}
-			if path[0] == "account" {
-				accountExplicit = true
-			}
+		var setsAccount bool
+		value, setsAccount = normalizeConfigOverride(path, value)
+		if setsAccount {
+			accountExplicit = true
 		}
 		setConfigPath(merged, path, value)
 	}
 	return accountExplicit, nil
+}
+
+func normalizeConfigOverride(path []string, value configValue) (configValue, bool) {
+	if len(path) == 0 {
+		return value, false
+	}
+	lower := strings.ToLower(path[0])
+	if _, known := knownConfigKeys[lower]; known {
+		path[0] = lower
+	} else if lower == "write" {
+		value = normalizeWriteOverride(path, value)
+	}
+	return value, path[0] == "account"
+}
+
+func normalizeWriteOverride(path []string, value configValue) configValue {
+	path[0] = "write"
+	if len(path) >= 2 {
+		sub := strings.ToLower(path[1])
+		if _, known := knownWriteKeys[sub]; known {
+			path[1] = sub
+		}
+		return value
+	}
+	if nested, ok := asConfigTable(value); ok {
+		return normalizeKnownTableKeys(nested, knownWriteKeys)
+	}
+	return value
 }
 
 func normalizeKnownTopLevelKeys(table configTable) configTable {

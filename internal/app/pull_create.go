@@ -241,6 +241,10 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 		result.Warnings = append(result.Warnings, patchWarnings...)
 		return result, nil
 	}
+	return s.handleCreatePullPatchError(ctx, repo, receipt, result, err)
+}
+
+func (s *Service) handleCreatePullPatchError(ctx context.Context, repo *tangled.Repo, receipt *knot.Receipt, result *PRCreateResult, err error) (*PRCreateResult, error) {
 	// A transport failure, uncertain submission, or failed patch rollback may
 	// leave the patch on the knot. Check those before HTTP status inspection so
 	// a wrapped 4xx attestation/rollback error never deletes the ticket.

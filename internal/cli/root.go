@@ -93,7 +93,7 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		renderError(errorOutput, err)
 		return err
 	}
-	settings, err := loadConfig(flags)
+	cfg, err := loadConfig(flags)
 	if err != nil {
 		renderError(errorOutput, err)
 		return err
@@ -102,42 +102,16 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 	if flags.StructuredOutput {
 		progressOutput = errorOutput
 	}
-	service := app.NewWithOptions(settings.Appview, app.Options{
+	service := app.NewWithOptions(cfg.Appview, app.Options{
 		Stdout:         progressOutput,
 		Stderr:         errorOutput,
-		RequestTimeout: settings.RequestTimeout,
+		RequestTimeout: cfg.RequestTimeout,
 	})
-	if settings.AccountExplicit {
-		service.SetAccount(settings.Account)
-	} else if service.ApplyPinnedAccount(context.Background()) == "" && settings.Account != "" {
-		service.SetAccount(settings.Account)
-	}
-	service.SetActAs(settings.ActAs)
-	if err = service.SetReadAuth(settings.ReadAuth); err != nil {
+	if err = configureService(service, cfg); err != nil {
 		renderError(errorOutput, err)
 		return err
 	}
-	if err = service.SetFosterKnot(settings.FosterKnot); err != nil {
-		renderError(errorOutput, err)
-		return err
-	}
-	if err = service.SetJetstream(settings.Jetstream); err != nil {
-		renderError(errorOutput, err)
-		return err
-	}
-	if err = service.SetReadVia(settings.Via); err != nil {
-		renderError(errorOutput, err)
-		return err
-	}
-	if err = service.SetWebURL(settings.WebURL); err != nil {
-		renderError(errorOutput, err)
-		return err
-	}
-	if err = service.SetWritePolicy(settings.Write); err != nil {
-		renderError(errorOutput, err)
-		return err
-	}
-	root := newRootWithAccount(service, settings.Knot, settings.SSHPort, settings.Protocol, settings.Account, settings.AccountExplicit)
+	root := newRootWithAccount(service, cfg.Knot, cfg.SSHPort, cfg.Protocol, cfg.Account, cfg.AccountExplicit)
 	root.SetArgs(arguments)
 	root.SetIn(input)
 	root.SetOut(output)
@@ -152,6 +126,31 @@ func ExecuteWith(arguments []string, input io.Reader, output, errorOutput io.Wri
 		renderError(errorOutput, err)
 	}
 	return err
+}
+
+func configureService(service *app.Service, cfg settings) error {
+	if cfg.AccountExplicit {
+		service.SetAccount(cfg.Account)
+	} else if service.ApplyPinnedAccount(context.Background()) == "" && cfg.Account != "" {
+		service.SetAccount(cfg.Account)
+	}
+	service.SetActAs(cfg.ActAs)
+	if err := service.SetReadAuth(cfg.ReadAuth); err != nil {
+		return err
+	}
+	if err := service.SetFosterKnot(cfg.FosterKnot); err != nil {
+		return err
+	}
+	if err := service.SetJetstream(cfg.Jetstream); err != nil {
+		return err
+	}
+	if err := service.SetReadVia(cfg.Via); err != nil {
+		return err
+	}
+	if err := service.SetWebURL(cfg.WebURL); err != nil {
+		return err
+	}
+	return service.SetWritePolicy(cfg.Write)
 }
 
 func parseFlagSettings(arguments []string) (flagSettings, error) {
