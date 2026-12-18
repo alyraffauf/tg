@@ -118,6 +118,15 @@ type CollaboratorListResult struct {
 	Warnings []RecordWarning `json:"warnings,omitempty"`
 }
 
+// CollaboratorChangeResult is returned when adding or removing a repository collaborator.
+type CollaboratorChangeResult struct {
+	Repo    string `json:"repo"`
+	RepoDID string `json:"repoDid"`
+	Subject Author `json:"subject"`
+	URI     string `json:"uri"`
+	Action  string `json:"action"`
+}
+
 // RepoPermissionsResult reports the active viewer's advisory permissions on a repository.
 type RepoPermissionsResult struct {
 	RepoDID            string `json:"repoDid"`

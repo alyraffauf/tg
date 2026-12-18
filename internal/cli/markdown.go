@@ -182,6 +182,8 @@ func renderRepoMarkdownValue(writer io.Writer, data any) (bool, error) {
 		return true, renderRepoForkMarkdown(writer, v)
 	case *app.RepoPermissionsResult:
 		return true, renderRepoPermissionsMarkdown(writer, v)
+	case *app.CollaboratorChangeResult:
+		return true, renderCollaboratorChangeMarkdown(writer, v)
 	case *app.PRCreateResult:
 		return true, renderPRCreateMarkdown(writer, v)
 	case *app.PRCheckoutResult:
@@ -810,6 +812,18 @@ func renderCollaboratorListMarkdown(writer io.Writer, items []app.Collaborator) 
 		})
 	}
 	return renderMarkdownRawTable(writer, []string{"Collaborator", "Added By", "Effective", "Verified"}, rows)
+}
+
+func renderCollaboratorChangeMarkdown(writer io.Writer, res *app.CollaboratorChangeResult) error {
+	fields := []detailField{
+		{"Action", escapeMarkdownInline(res.Action)},
+		{"Repository", escapeMarkdownInline(res.Repo)},
+		{"Repo DID", markdownCode(res.RepoDID)},
+		{"Collaborator", escapeMarkdownInline(res.Subject.Handle)},
+		{"Collaborator DID", markdownCode(res.Subject.DID)},
+		{"URI", markdownCode(res.URI)},
+	}
+	return renderMarkdownFields(writer, "", fields)
 }
 
 func renderRepoPermissionsMarkdown(writer io.Writer, perms *app.RepoPermissionsResult) error {

@@ -125,6 +125,14 @@ class CollaboratorListResult(TGOutput):
     warnings: list[RecordWarning] = Field(default_factory=list)
 
 
+class CollaboratorChangeResult(TGOutput):
+    repo: str
+    repo_did: str
+    subject: Author
+    uri: str
+    action: Literal["added", "removed"]
+
+
 class RepoPermissionsResult(TGOutput):
     repo_did: str
     viewer: str = ""

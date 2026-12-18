@@ -17,6 +17,8 @@ Search, inspect metadata/collaborators/permissions, or clone with these commands
 tg repo search 'project' --json
 tg repo view alice.example.com/project --json
 tg repo collaborators alice.example.com/project --json
+tg repo collaborators add bob.example.com --repo alice.example.com/project --json
+tg repo collaborators remove bob.example.com --repo alice.example.com/project --json
 tg repo permissions alice.example.com/project --json
 tg repo clone alice.example.com/project
 cd project
