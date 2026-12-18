@@ -82,6 +82,7 @@ type sessionProvider interface {
 
 type gitClient interface {
 	MergeBase(context.Context, string, string, string) (string, error)
+	CommitMessage(context.Context, string, string) (string, error)
 	CloneRepo(context.Context, gitutil.CloneRepoParams) error
 	PushNewRepo(context.Context, gitutil.PushNewRepoParams) error
 	CheckoutPatch(context.Context, gitutil.CheckoutPatchParams) error

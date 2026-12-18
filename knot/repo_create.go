@@ -8,13 +8,15 @@ import (
 )
 
 type CreateRepoInput struct {
-	Name           string `json:"name"`
-	Source         string `json:"-"`
-	ExternalSource string `json:"-"`
-	Description    string `json:"description,omitempty"`
-	DefaultBranch  string `json:"defaultBranch,omitempty"`
-	Spindle        string `json:"spindle,omitempty"`
-	Private        bool   `json:"private,omitempty"`
+	Name           string   `json:"name"`
+	Source         string   `json:"-"`
+	ExternalSource string   `json:"-"`
+	Description    string   `json:"description,omitempty"`
+	Website        string   `json:"website,omitempty"`
+	Topics         []string `json:"topics,omitempty"`
+	DefaultBranch  string   `json:"defaultBranch,omitempty"`
+	Spindle        string   `json:"spindle,omitempty"`
+	Private        bool     `json:"private,omitempty"`
 }
 
 func (c *Client) CreateRepo(ctx context.Context, in CreateRepoInput) (string, error) {
@@ -26,6 +28,12 @@ func (c *Client) CreateRepo(ctx context.Context, in CreateRepoInput) (string, er
 	}
 	if in.Description != "" {
 		input["description"] = in.Description
+	}
+	if in.Website != "" {
+		input["website"] = in.Website
+	}
+	if len(in.Topics) > 0 {
+		input["topics"] = in.Topics
 	}
 	if in.DefaultBranch != "" {
 		input["defaultBranch"] = in.DefaultBranch

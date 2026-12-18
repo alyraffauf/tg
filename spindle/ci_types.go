@@ -102,12 +102,18 @@ type TriggerPipelineInput struct {
 	Event ManualTrigger `json:"event"`
 }
 
+type ManualTriggerInput struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
 type ManualTrigger struct {
-	LexiconTypeID string   `json:"$type"`
-	SHA           string   `json:"commit"`
-	Repo          string   `json:"repo"`
-	Ref           string   `json:"ref,omitempty"`
-	Workflows     []string `json:"workflows,omitempty"`
+	LexiconTypeID string               `json:"$type"`
+	SHA           string               `json:"commit"`
+	Repo          string               `json:"repo"`
+	Ref           string               `json:"ref,omitempty"`
+	Workflows     []string             `json:"workflows,omitempty"`
+	Inputs        []ManualTriggerInput `json:"inputs,omitempty"`
 }
 
 type ApprovePipelineInput struct {

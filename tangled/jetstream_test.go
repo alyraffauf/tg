@@ -2,6 +2,7 @@ package tangled
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -211,6 +212,91 @@ func TestJetstreamEventOccurredAt(t *testing.T) {
 	if got := (JetstreamEvent{}).OccurredAt(); got != "" {
 		t.Fatalf("empty OccurredAt = %q", got)
 	}
+}
+
+func TestJetstreamNoReconnectExitsOnClose(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"did":"did:plc:ewvi7nxzyoun6zhxrhs64oiz","time_us":1000,"kind":"commit","commit":{"operation":"create","collection":"org.tangled.feed.comment","rkey":"3k2a","cid":"bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku","record":{"body":{"text":"first"}}}}`))
+		_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, "restarting"))
+	}))
+	defer server.Close()
+
+	client, err := NewJetstreamClient("ws" + strings.TrimPrefix(server.URL, "http"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Backoffs = []time.Duration{time.Millisecond}
+
+	var events []JetstreamEvent
+	err = client.Subscribe(context.Background(), JetstreamOptions{NoReconnect: true}, func(event JetstreamEvent) error {
+		events = append(events, event)
+		return nil
+	})
+	if err == nil {
+		t.Fatal("Subscribe(NoReconnect=true) succeeded on server close, want error")
+	}
+	if attempts.Load() != 1 {
+		t.Fatalf("attempts = %d, want 1", attempts.Load())
+	}
+	if len(events) != 1 {
+		t.Fatalf("events = %d, want 1", len(events))
+	}
+}
+
+func TestJetstreamStalledHandshakeDistinguishesContextAndDialerTimeout(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer func() {
+		close(release)
+		server.Close()
+	}()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
+
+	t.Run("context deadline returns context.DeadlineExceeded", func(t *testing.T) {
+		client, err := NewJetstreamClient(wsURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.Dialer.HandshakeTimeout = 5 * time.Second
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+		err = client.Subscribe(ctx, JetstreamOptions{}, func(JetstreamEvent) error { return nil })
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("error = %v, want context.DeadlineExceeded", err)
+		}
+	})
+
+	t.Run("dialer handshake timeout does not wrap context.DeadlineExceeded", func(t *testing.T) {
+		client, err := NewJetstreamClient(wsURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.Dialer.HandshakeTimeout = 30 * time.Millisecond
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err = client.Subscribe(ctx, JetstreamOptions{}, func(JetstreamEvent) error { return nil })
+		if err == nil {
+			t.Fatal("expected handshake timeout error")
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("dialer handshake timeout unexpectedly matched context.DeadlineExceeded: %v", err)
+		}
+	})
 }
 
 func TestJetstreamSubscribeStopsOnContextCancel(t *testing.T) {

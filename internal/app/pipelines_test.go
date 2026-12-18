@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -233,6 +235,259 @@ func TestTriggerPipelineUsesFullSHAWithoutGitResolution(t *testing.T) {
 	}
 	if client.triggerInput.Event.SHA != commit || client.triggerInput.Event.Ref != "" || !slices.Equal(client.triggerInput.Event.Workflows, []string{"test.yml"}) || client.triggerInput.Repo != "did:plc:repo" {
 		t.Fatalf("trigger input = %+v", client.triggerInput)
+	}
+}
+
+func TestParsePipelineTriggerInputs(t *testing.T) {
+	parsed, err := ParsePipelineTriggerInputs([]string{
+		"ENVIRONMENT=staging",
+		"EMPTY=",
+		"EXPR=a=b=c",
+		"TAGS=alpha,beta",
+		"ENVIRONMENT=production",
+	})
+	if err != nil {
+		t.Fatalf("ParsePipelineTriggerInputs() error = %v", err)
+	}
+	want := []PipelineTriggerInput{
+		{Key: "ENVIRONMENT", Value: "staging"},
+		{Key: "EMPTY", Value: ""},
+		{Key: "EXPR", Value: "a=b=c"},
+		{Key: "TAGS", Value: "alpha,beta"},
+		{Key: "ENVIRONMENT", Value: "production"},
+	}
+	if !slices.Equal(parsed, want) {
+		t.Fatalf("parsed = %+v, want %+v", parsed, want)
+	}
+
+	for _, bad := range []string{
+		"NOEQUALS",
+		"=supersecret",
+		"   =supersecret",
+		"BAD KEY=supersecret",
+		"A\u00a0B=supersecret",
+		"KEY\t=supersecret",
+		"KEY=bad\x00supersecret",
+	} {
+		_, err := ParsePipelineTriggerInput(bad)
+		if err == nil {
+			t.Errorf("ParsePipelineTriggerInput(%q) succeeded, want error", bad)
+			continue
+		}
+		if strings.Contains(err.Error(), "supersecret") {
+			t.Errorf("ParsePipelineTriggerInput(%q) leaked value in error: %v", bad, err)
+		}
+	}
+}
+
+func TestTriggerPipelineExplicitRefAndRepeatableInputs(t *testing.T) {
+	commit := "0123456789abcdef0123456789abcdef01234567"
+	client := &testPipelineClient{triggerOutput: &spindle.TriggerPipelineOutput{Pipelines: []string{"3mrvk5dbnep22"}}}
+	pds := &testPDS{}
+	service := testService(pds, &testGit{}, &testKnot{})
+	service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+		Knot: "knot.example", Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+	}}}
+	service.spindle = testSpindleFactory{client: client}
+
+	inputs := []PipelineTriggerInput{
+		{Key: "ENVIRONMENT", Value: "staging"},
+		{Key: "TAGS", Value: "a,b=c"},
+		{Key: "ENVIRONMENT", Value: "prod"},
+	}
+	result, err := service.TriggerPipeline(
+		context.Background(),
+		Target{Handle: "owner.test", Repo: "example"},
+		commit,
+		[]string{"deploy.yml"},
+		PipelineTriggerOptions{Ref: "refs/tags/v1.0.0", Inputs: inputs},
+	)
+	if err != nil {
+		t.Fatalf("TriggerPipeline() error = %v", err)
+	}
+	if result.Ref != "refs/tags/v1.0.0" || !slices.Equal(result.Inputs, inputs) {
+		t.Fatalf("result = %+v", result)
+	}
+	wantInputs := []spindle.ManualTriggerInput{
+		{Key: "ENVIRONMENT", Value: "staging"},
+		{Key: "TAGS", Value: "a,b=c"},
+		{Key: "ENVIRONMENT", Value: "prod"},
+	}
+	if client.triggerInput.Event.Ref != "refs/tags/v1.0.0" || !slices.Equal(client.triggerInput.Event.Inputs, wantInputs) {
+		t.Fatalf("trigger event = %+v", client.triggerInput.Event)
+	}
+}
+
+func TestTriggerPipelineResolvesShortExplicitRefs(t *testing.T) {
+	commit := "0123456789abcdef0123456789abcdef01234567"
+	refsBody := commit + " refs/heads/main\n" +
+		commit + " refs/tags/v1.0.0\n" +
+		commit + " refs/heads/release\n" +
+		commit + " refs/tags/release\n"
+	refsRecord := &atproto.GetRecordOutput{
+		URI: "at://did:plc:repo/org.tangled.git.refs/self",
+		Value: map[string]any{
+			"defaultBranch": "main",
+			"refs":          map[string]string{"$bytes": base64.RawStdEncoding.EncodeToString([]byte(refsBody))},
+		},
+	}
+
+	for _, tc := range []struct {
+		name     string
+		revision string
+		explicit string
+		wantRef  string
+	}{
+		{name: "short branch", revision: commit, explicit: "main", wantRef: "refs/heads/main"},
+		{name: "trimmed short branch", revision: commit, explicit: " main ", wantRef: "refs/heads/main"},
+		{name: "short tag", revision: commit, explicit: "v1.0.0", wantRef: "refs/tags/v1.0.0"},
+		{name: "tag wins over same-named branch", revision: commit, explicit: "release", wantRef: "refs/tags/release"},
+		{name: "unknown short defaults to branch", revision: commit, explicit: "feature/new", wantRef: "refs/heads/feature/new"},
+		{name: "explicit overrides HEAD branch", revision: "HEAD", explicit: "v1.0.0", wantRef: "refs/tags/v1.0.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &testPipelineClient{triggerOutput: &spindle.TriggerPipelineOutput{Pipelines: []string{"p1"}}}
+			pds := &testPDS{}
+			knotClient := &testKnot{records: map[string]*atproto.GetRecordOutput{"org.tangled.git.refs/self": refsRecord}}
+			service := testService(pds, &testGit{branch: "other", commit: commit}, knotClient)
+			service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+				Knot: "knot.example", Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+			}}}
+			service.spindle = testSpindleFactory{client: client}
+
+			result, err := service.TriggerPipeline(
+				context.Background(),
+				Target{Handle: "owner.test", Repo: "example"},
+				tc.revision,
+				nil,
+				PipelineTriggerOptions{Ref: tc.explicit},
+			)
+			if err != nil {
+				t.Fatalf("TriggerPipeline() error = %v", err)
+			}
+			if result.Ref != tc.wantRef || client.triggerInput.Event.Ref != tc.wantRef {
+				t.Fatalf("ref = %q / wire %q, want %q", result.Ref, client.triggerInput.Event.Ref, tc.wantRef)
+			}
+		})
+	}
+}
+
+func TestTriggerPipelinePrivateRepoShortRefAuthenticatesKnotLookup(t *testing.T) {
+	commit := "0123456789abcdef0123456789abcdef01234567"
+	refsRecord := &atproto.GetRecordOutput{
+		URI: "at://did:plc:repo/org.tangled.git.refs/self",
+		Value: map[string]any{
+			"defaultBranch": "main",
+			"refs":          map[string]string{"$bytes": base64.RawStdEncoding.EncodeToString([]byte(commit + " refs/tags/v1.0.0\n"))},
+		},
+	}
+	repo := privateTestRepo()
+	repo.Value.Spindle = optionalString("spindle.example")
+	client := &testPipelineClient{triggerOutput: &spindle.TriggerPipelineOutput{Pipelines: []string{"p1"}}}
+	pds := &testPDS{}
+	knotClient := &testKnot{
+		capabilities: []string{"knot-repo-token-mint"},
+		records:      map[string]*atproto.GetRecordOutput{"org.tangled.git.refs/self": refsRecord},
+	}
+	service := testService(pds, &testGit{}, knotClient)
+	service.appview = testAppview{
+		repo: repo,
+		pocket: map[string]json.RawMessage{
+			tangled.DeclarationCollection + "/secret": json.RawMessage(`{"$type":"org.tangled.repo.declaration","repo":"did:plc:repo","createdAt":"2026-12-03T00:00:00Z"}`),
+		},
+	}
+	service.spindle = testSpindleFactory{client: client}
+
+	result, err := service.TriggerPipeline(
+		context.Background(),
+		Target{Handle: "owner.test", Repo: "secret"},
+		commit,
+		nil,
+		PipelineTriggerOptions{Ref: "v1.0.0"},
+	)
+	if err != nil {
+		t.Fatalf("TriggerPipeline() error = %v", err)
+	}
+	if result.Ref != "refs/tags/v1.0.0" || client.triggerInput.Event.Ref != "refs/tags/v1.0.0" {
+		t.Fatalf("ref = %q / wire %q, want refs/tags/v1.0.0", result.Ref, client.triggerInput.Event.Ref)
+	}
+	foundKnotAuth := false
+	for i, lxm := range pds.serviceAuthLexiconMethods {
+		if lxm == "com.atproto.repo.getRecord" && pds.serviceAuthAudiences[i] == "did:plc:repo" {
+			foundKnotAuth = true
+			break
+		}
+	}
+	if !foundKnotAuth {
+		t.Fatalf("service auth calls = aud=%v lxm=%v, want did:plc:repo / com.atproto.repo.getRecord", pds.serviceAuthAudiences, pds.serviceAuthLexiconMethods)
+	}
+}
+
+func TestTriggerPipelineShortRefLookupFailurePreventsTrigger(t *testing.T) {
+	commit := "0123456789abcdef0123456789abcdef01234567"
+	for _, tc := range []struct {
+		name      string
+		knot      *testKnot
+		wantError string
+	}{
+		{
+			name:      "knot error",
+			knot:      &testKnot{recordErr: errors.New("knot timed out")},
+			wantError: "pass a full ref",
+		},
+		{
+			name:      "malformed refs record",
+			knot:      &testKnot{},
+			wantError: "pass a full ref",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &testPipelineClient{triggerOutput: &spindle.TriggerPipelineOutput{Pipelines: []string{"p1"}}}
+			pds := &testPDS{}
+			service := testService(pds, &testGit{}, tc.knot)
+			service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+				Knot: "knot.example", Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+			}}}
+			service.spindle = testSpindleFactory{client: client}
+
+			_, err := service.TriggerPipeline(
+				context.Background(),
+				Target{Handle: "owner.test", Repo: "example"},
+				commit,
+				nil,
+				PipelineTriggerOptions{Ref: "v1.0.0"},
+			)
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("error = %v, want substring %q", err, tc.wantError)
+			}
+			if client.triggerInput.Repo != "" || pds.serviceAuthCalls != 0 {
+				t.Fatalf("trigger or spindle auth ran after lookup failure: trigger=%+v auth=%d", client.triggerInput, pds.serviceAuthCalls)
+			}
+		})
+	}
+}
+
+func TestTriggerPipelineRejectsInvalidRefAndInputsBeforeAuth(t *testing.T) {
+	commit := "0123456789abcdef0123456789abcdef01234567"
+	for _, opts := range []PipelineTriggerOptions{
+		{Ref: "   "},
+		{Ref: "refs/heads/"},
+		{Ref: "/main"},
+		{Ref: "bad ref"},
+		{Ref: "bad\u00a0ref"},
+		{Inputs: []PipelineTriggerInput{{Key: "", Value: "1"}}},
+		{Inputs: []PipelineTriggerInput{{Key: "A=B", Value: "1"}}},
+		{Inputs: []PipelineTriggerInput{{Key: "A\u00a0B", Value: "1"}}},
+		{Inputs: []PipelineTriggerInput{{Key: "A", Value: "x\x00y"}}},
+	} {
+		pds := &testPDS{}
+		service := testService(pds, &testGit{}, &testKnot{})
+		if _, err := service.TriggerPipeline(context.Background(), Target{Handle: "owner.test", Repo: "example"}, commit, nil, opts); err == nil {
+			t.Errorf("TriggerPipeline(%+v) succeeded, want error", opts)
+		}
+		if pds.serviceAuthCalls != 0 {
+			t.Errorf("TriggerPipeline(%+v) made %d auth calls", opts, pds.serviceAuthCalls)
+		}
 	}
 }
 

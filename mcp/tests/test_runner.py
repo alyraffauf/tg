@@ -1,6 +1,7 @@
 """Command output and process lifecycle tests."""
 
 import asyncio
+import os
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,12 @@ async def test_missing_executable(tmp_path: Path) -> None:
 
 
 async def test_configuration_cwd_and_stdin(fake_tg: FakeTG, tmp_path: Path) -> None:
-    runner = fake_tg.runner(account="alice.example", config_path="/tmp/config.toml")
+    runner = fake_tg.runner(
+        account="alice.example",
+        config_path="/tmp/config.toml",
+        config_files=("/tmp/extra1.toml", "/tmp/extra2.toml"),
+        config_overrides=("protocol=https", "request-timeout=60s"),
+    )
     await runner.run_json(
         ["string", "create"],
         UpdatedRecordResult,
@@ -57,11 +63,46 @@ async def test_configuration_cwd_and_stdin(fake_tg: FakeTG, tmp_path: Path) -> N
         "alice.example",
         "--config",
         "/tmp/config.toml",
+        "--config-file",
+        "/tmp/extra1.toml",
+        "--config-file",
+        "/tmp/extra2.toml",
+        "--config-set",
+        "protocol=https",
+        "--config-set",
+        "request-timeout=60s",
         "string",
         "create",
     ]
     assert request["cwd"] == str(tmp_path)
     assert request["stdin"] == "héllo\n"
+
+
+def test_config_from_env_parses_layered_files_and_overrides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "TGMCP_CONFIG_FILES",
+        f"{os.pathsep}/tmp/a.toml{os.pathsep}{os.pathsep}/tmp/b.toml{os.pathsep}",
+    )
+    monkeypatch.setenv(
+        "TGMCP_CONFIG_ITEMS",
+        '\n  \nprotocol=https\r\nrequest-timeout=90s\naccount="alice\u2028example"\n\n',
+    )
+    cfg = TGConfig.from_env()
+    assert cfg.config_files == ("/tmp/a.toml", "/tmp/b.toml")
+    assert cfg.config_overrides == (
+        "protocol=https",
+        "request-timeout=90s",
+        'account="alice\u2028example"',
+    )
+
+
+def test_config_rejects_empty_layered_entries() -> None:
+    with pytest.raises(ValueError, match="TGMCP_CONFIG_FILES"):
+        TGConfig(config_files=("",))
+    with pytest.raises(ValueError, match="TGMCP_CONFIG_ITEMS"):
+        TGConfig(config_overrides=("   ",))
 
 
 async def test_relative_cwd_rejected(fake_tg: FakeTG) -> None:

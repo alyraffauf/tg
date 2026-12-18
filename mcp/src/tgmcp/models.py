@@ -177,6 +177,12 @@ class SSHKeyListResult(TGOutput):
     warnings: list[RecordWarning] = Field(default_factory=list)
 
 
+class CommentCommit(TGOutput):
+    repo: str = ""
+    oid: str
+    change: str = ""
+
+
 class Comment(TGOutput):
     rkey: str
     uri: str
@@ -184,6 +190,7 @@ class Comment(TGOutput):
     author: Author
     body: str
     reply_to: str = ""
+    commit: CommentCommit | None = None
     created_at: str
 
 
@@ -285,6 +292,7 @@ class MergePullResult(TGOutput):
     """Merge result, including whether tg recorded the ATProto status."""
 
     rkey: str
+    style: str = ""
     merged: bool = Field(description="True when the code landed on the target branch")
     status_recorded: bool = Field(
         description="Whether tg recorded the PR status. Check merged to see whether the code landed."
@@ -464,12 +472,19 @@ class PipelineCancelResult(TGOutput):
     cancellation_requested: bool
 
 
+class PipelineTriggerInput(TGOutput):
+    key: str
+    value: str
+
+
 class PipelineTriggerResult(TGOutput):
     pipeline: str
     pipelines: list[str] = Field(default_factory=list)
     message: str = ""
     commit: str
+    ref: str = ""
     workflows: list[str] = Field(default_factory=list)
+    inputs: list[PipelineTriggerInput] = Field(default_factory=list)
 
 
 class PipelineLogControl(TGOutput):

@@ -135,11 +135,15 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 	case *app.StateResult:
 		return true, renderStateResultMarkdown(writer, v)
 	case *app.MergePullResult:
-		return true, renderMarkdownFields(writer, "", []detailField{
-			{"Rkey", markdownCode(v.Rkey)},
-			{"Merged", strconv.FormatBool(v.Merged)},
-			{"Status Recorded", strconv.FormatBool(v.StatusRecorded)},
-		})
+		fields := []detailField{{"Rkey", markdownCode(v.Rkey)}}
+		if v.Style != "" {
+			fields = append(fields, detailField{"Style", escapeMarkdownInline(v.Style)})
+		}
+		fields = append(fields,
+			detailField{"Merged", strconv.FormatBool(v.Merged)},
+			detailField{"Status Recorded", strconv.FormatBool(v.StatusRecorded)},
+		)
+		return true, renderMarkdownFields(writer, "", fields)
 	case *app.SSHKeyAddResult:
 		return true, renderMarkdownFields(writer, "", []detailField{
 			{"Name", escapeMarkdownInline(v.Name)},
@@ -264,6 +268,9 @@ func renderPipelineCancelMarkdown(writer io.Writer, result *app.PipelineCancelRe
 
 func renderPipelineTriggerMarkdown(writer io.Writer, result *app.PipelineTriggerResult) error {
 	fields := []detailField{{"Commit", markdownCode(result.Commit)}}
+	if result.Ref != "" {
+		fields = append(fields, detailField{"Ref", markdownCode(result.Ref)})
+	}
 	if result.Pipeline != "" {
 		fields = append(fields, detailField{"Pipeline", markdownCode(result.Pipeline)})
 	}
@@ -272,6 +279,13 @@ func renderPipelineTriggerMarkdown(writer io.Writer, result *app.PipelineTrigger
 	}
 	if len(result.Workflows) > 0 {
 		fields = append(fields, detailField{"Workflows", joinMarkdownCodeList(result.Workflows)})
+	}
+	if len(result.Inputs) > 0 {
+		pairs := make([]string, 0, len(result.Inputs))
+		for _, input := range result.Inputs {
+			pairs = append(pairs, input.Key+"="+input.Value)
+		}
+		fields = append(fields, detailField{"Inputs", joinMarkdownCodeList(pairs)})
 	}
 	if result.Message != "" {
 		fields = append(fields, detailField{"Message", escapeMarkdownInline(result.Message)})
@@ -626,6 +640,9 @@ func appendTicketCommentsMarkdown(out *strings.Builder, comments []app.Comment) 
 		fmt.Fprintf(out, "### %s (%s, %s)\n\n", escapeMarkdownInline(comment.Author.Handle), escapeMarkdownInline(localTimestamp(comment.CreatedAt)), markdownCode(comment.Rkey))
 		if comment.ReplyTo != "" {
 			fmt.Fprintf(out, "> Replying to %s\n\n", markdownCode(shortRecordKey(comment.ReplyTo)))
+		}
+		if comment.Commit != nil && comment.Commit.OID != "" {
+			fmt.Fprintf(out, "> Pinned to commit %s\n\n", markdownCode(shortCommit(comment.Commit.OID)))
 		}
 		out.WriteString(comment.Body)
 		if !strings.HasSuffix(comment.Body, "\n") {

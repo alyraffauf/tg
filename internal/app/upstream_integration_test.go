@@ -472,7 +472,7 @@ func TestUpstreamPullRoundTrip(t *testing.T) {
 	if err != nil || len(updated.Warnings) != 0 {
 		t.Fatalf("pull update=%+v err=%v", updated, err)
 	}
-	merged, err := service.MergePull(ctx, target, key)
+	merged, err := service.MergePull(ctx, MergePullInput{Target: target, Rkey: key})
 	if err != nil || !merged.Merged || !merged.StatusRecorded || len(merged.Warnings) != 0 {
 		t.Fatalf("merge=%+v err=%v", merged, err)
 	}

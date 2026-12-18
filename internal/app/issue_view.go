@@ -183,6 +183,7 @@ func (s *Service) loadTicketComments(ctx context.Context, subjectURI string) ([]
 			Author:    s.resolveAuthor(ctx, authorDID),
 			Body:      item.Body.Text,
 			ReplyTo:   replyTo,
+			Commit:    decodeCommentCommitEmbed(item.Embed),
 			CreatedAt: item.CreatedAt,
 		})
 	}

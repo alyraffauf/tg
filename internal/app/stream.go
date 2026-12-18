@@ -15,18 +15,45 @@ import (
 	"github.com/alyraffauf/tg/tangled"
 )
 
+// ErrStreamTimeout is returned when StreamEvents exceeds StreamOptions.Timeout.
+var ErrStreamTimeout = errors.New("stream timed out")
+
+// StreamCollectionShorthand pairs a CLI collection shorthand with its ATProto NSID.
+type StreamCollectionShorthand struct {
+	Name       string
+	Collection string
+}
+
+var streamCollectionShorthands = []StreamCollectionShorthand{
+	{Name: "refs", Collection: tangled.RefsCollection},
+	{Name: "ticket", Collection: tangled.IssueCollection},
+	{Name: "comment", Collection: tangled.FeedCommentCollection},
+	{Name: "reaction", Collection: tangled.FeedReactionCollection},
+	{Name: "artifact", Collection: tangled.ArtifactCollection},
+	{Name: "patch", Collection: tangled.PatchCollection},
+}
+
+// StreamCollectionShorthands returns the supported --collection shorthands in display order.
+func StreamCollectionShorthands() []StreamCollectionShorthand {
+	return slices.Clone(streamCollectionShorthands)
+}
+
 // StreamOptions configures a live Jetstream event subscription.
 type StreamOptions struct {
-	Target      *Target
-	Actors      []string
-	Collections []string
-	TicketRKey  string
-	Since       string
-	Limit       int
+	Target       *Target
+	DetectTarget bool
+	Actors       []string
+	Collections  []string
+	TicketRKey   string
+	Since        string
+	Limit        int
+	Timeout      time.Duration
+	NoReconnect  bool
 }
 
 // StreamEvents subscribes to Jetstream and invokes onEvent for each matching
-// event until ctx is canceled, Limit is reached, or onEvent returns an error.
+// event until ctx is canceled, Timeout elapses, Limit is reached, or onEvent
+// returns an error.
 func (s *Service) StreamEvents(ctx context.Context, opts StreamOptions, onEvent func(StreamEvent) error) error {
 	if s.jetstream == nil {
 		return errors.New("jetstream streaming is disabled; configure --jetstream")
@@ -34,19 +61,33 @@ func (s *Service) StreamEvents(ctx context.Context, opts StreamOptions, onEvent 
 	if opts.Limit < 0 {
 		return errors.New("stream limit must not be negative")
 	}
+	if opts.Timeout < 0 {
+		return errors.New("stream timeout must not be negative")
+	}
 	cursor, err := parseJetstreamSince(opts.Since)
 	if err != nil {
 		return err
 	}
-
-	subOpts, filter, err := s.prepareStreamSubscription(ctx, opts, cursor)
+	collections, err := normalizeStreamCollections(opts.Collections)
 	if err != nil {
 		return err
 	}
 
+	if opts.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, opts.Timeout, ErrStreamTimeout)
+		defer cancel()
+	}
+
+	subOpts, filter, err := s.prepareStreamSubscription(ctx, opts, collections, cursor)
+	if err != nil {
+		return wrapStreamTimeout(ctx, opts.Timeout, err)
+	}
+
 	var dedup streamCursorDedup
 	emitted := 0
-	return s.jetstream.Subscribe(ctx, subOpts, func(raw tangled.JetstreamEvent) error {
+	var callbackErr error
+	err = s.jetstream.Subscribe(ctx, subOpts, func(raw tangled.JetstreamEvent) error {
 		if dedup.isDuplicate(raw) {
 			return nil
 		}
@@ -54,8 +95,9 @@ func (s *Service) StreamEvents(ctx context.Context, opts StreamOptions, onEvent 
 			return nil
 		}
 		event := toStreamEvent(raw)
-		if err := onEvent(event); err != nil {
-			return err
+		if cbErr := onEvent(event); cbErr != nil {
+			callbackErr = cbErr
+			return cbErr
 		}
 		emitted++
 		if opts.Limit > 0 && emitted >= opts.Limit {
@@ -63,6 +105,21 @@ func (s *Service) StreamEvents(ctx context.Context, opts StreamOptions, onEvent 
 		}
 		return nil
 	})
+	if callbackErr != nil {
+		return callbackErr
+	}
+	return wrapStreamTimeout(ctx, opts.Timeout, err)
+}
+
+func wrapStreamTimeout(ctx context.Context, timeout time.Duration, err error) error {
+	if err == nil {
+		return nil
+	}
+	if timeout > 0 && errors.Is(context.Cause(ctx), ErrStreamTimeout) &&
+		(errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrStreamTimeout)) {
+		return fmt.Errorf("%w after %s", ErrStreamTimeout, timeout)
+	}
+	return err
 }
 
 type streamCursorDedup struct {
@@ -130,6 +187,7 @@ func jetstreamEventFingerprint(raw tangled.JetstreamEvent) string {
 func (s *Service) prepareStreamSubscription(
 	ctx context.Context,
 	opts StreamOptions,
+	collections []string,
 	cursor int64,
 ) (tangled.JetstreamOptions, func(tangled.JetstreamEvent) bool, error) {
 	actorDIDs, err := s.resolveStreamActors(ctx, opts.Actors)
@@ -138,17 +196,11 @@ func (s *Service) prepareStreamSubscription(
 	}
 
 	var repoDID string
-	if opts.Target != nil {
-		repo, repoErr := s.resolveRepo(ctx, *opts.Target)
+	if opts.Target != nil || opts.DetectTarget {
+		var repoErr error
+		repoDID, repoErr = s.resolveStreamRepoDID(ctx, opts.Target, opts.DetectTarget)
 		if repoErr != nil {
 			return tangled.JetstreamOptions{}, nil, repoErr
-		}
-		if repo.IsPrivate() {
-			return tangled.JetstreamOptions{}, nil, errors.New("private repositories do not publish events to public Jetstream")
-		}
-		repoDID = stringValue(repo.Value.RepoDid)
-		if repoDID == "" {
-			return tangled.JetstreamOptions{}, nil, fmt.Errorf("repository %q has no DID", opts.Target.String())
 		}
 	}
 
@@ -161,7 +213,7 @@ func (s *Service) prepareStreamSubscription(
 			return tangled.JetstreamOptions{}, nil, fmt.Errorf("invalid ticket record key %q: %w", ticketRKey, keyErr)
 		}
 		ticketURI := "at://" + repoDID + "/" + tangled.IssueCollection + "/" + ticketRKey
-		subOpts := buildTicketStreamSubscription(actorDIDs, opts.Collections, cursor)
+		subOpts := buildTicketStreamSubscription(actorDIDs, collections, cursor, opts.NoReconnect)
 		matcher := s.newTicketStreamMatcher(ctx, repoDID, ticketRKey, ticketURI)
 		return subOpts, matcher.match, nil
 	}
@@ -170,7 +222,6 @@ func (s *Service) prepareStreamSubscription(
 	if repoDID != "" && !slices.Contains(dids, repoDID) {
 		dids = append(dids, repoDID)
 	}
-	collections := normalizeStreamCollections(opts.Collections)
 	if len(collections) == 0 && len(dids) == 0 {
 		collections = []string{"org.tangled.*"}
 	}
@@ -178,14 +229,41 @@ func (s *Service) prepareStreamSubscription(
 		Collections: collections,
 		DIDs:        dids,
 		Cursor:      cursor,
+		NoReconnect: opts.NoReconnect,
 	}, nil, nil
 }
 
+func (s *Service) resolveStreamRepoDID(ctx context.Context, target *Target, detectTarget bool) (string, error) {
+	var resolvedTarget Target
+	var repo *tangled.Repo
+	var err error
+	if target != nil {
+		resolvedTarget = *target
+		repo, err = s.resolveRepo(ctx, resolvedTarget)
+	} else if detectTarget {
+		resolvedTarget, repo, err = s.repoFromCWD(ctx)
+		if err != nil && ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	if repo.IsPrivate() {
+		return "", errors.New("private repositories do not publish events to public Jetstream")
+	}
+	repoDID := stringValue(repo.Value.RepoDid)
+	if repoDID == "" {
+		return "", fmt.Errorf("repository %q has no DID", resolvedTarget.String())
+	}
+	return repoDID, nil
+}
+
 func buildTicketStreamSubscription(
-	actorDIDs, rawCollections []string,
+	actorDIDs, collections []string,
 	cursor int64,
+	noReconnect bool,
 ) tangled.JetstreamOptions {
-	collections := normalizeStreamCollections(rawCollections)
 	if len(collections) == 0 {
 		collections = slices.Clone(tangled.TicketStreamCollections)
 	}
@@ -195,6 +273,7 @@ func buildTicketStreamSubscription(
 		Collections: collections,
 		DIDs:        actorDIDs,
 		Cursor:      cursor,
+		NoReconnect: noReconnect,
 	}
 }
 
@@ -361,15 +440,42 @@ func (s *Service) resolveStreamActors(ctx context.Context, raw []string) ([]stri
 	return dids, nil
 }
 
-func normalizeStreamCollections(raw []string) []string {
+func normalizeStreamCollections(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(raw))
 	out := make([]string, 0, len(raw))
-	for _, item := range raw {
-		trimmed := strings.TrimSpace(item)
-		if trimmed != "" {
-			out = append(out, trimmed)
+	for _, entry := range raw {
+		for part := range strings.SplitSeq(entry, ",") {
+			resolved, err := resolveStreamCollection(part)
+			if err != nil {
+				return nil, err
+			}
+			if !seen[resolved] {
+				seen[resolved] = true
+				out = append(out, resolved)
+			}
 		}
 	}
-	return out
+	return out, nil
+}
+
+func resolveStreamCollection(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("collection filter must not be empty")
+	}
+	lower := strings.ToLower(trimmed)
+	for _, shorthand := range streamCollectionShorthands {
+		if shorthand.Name == lower {
+			return shorthand.Collection, nil
+		}
+	}
+	if tangled.IsValidJetstreamCollection(trimmed) {
+		return trimmed, nil
+	}
+	return "", fmt.Errorf("invalid collection filter %q (valid: refs, ticket, comment, reaction, artifact, patch, NSID, or prefix.*)", trimmed)
 }
 
 func parseJetstreamSince(raw string) (int64, error) {

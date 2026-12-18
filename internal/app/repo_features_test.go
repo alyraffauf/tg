@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
@@ -204,6 +206,94 @@ func TestCreateRepoForwardsSpindleAndDefaultBranch(t *testing.T) {
 		PushPath:      ".",
 	}); err == nil {
 		t.Fatal("CreateRepo() accepted both PushPath and DefaultBranch")
+	}
+}
+
+func TestCreateRepoForwardsWebsiteAndTopics(t *testing.T) {
+	pds := &testPDS{getErr: &atclient.APIError{StatusCode: http.StatusBadRequest, Name: "RecordNotFound", Message: "missing"}}
+	origin := &testKnot{}
+	service := testService(pds, &testGit{}, origin)
+
+	rawTopics := []string{"  go ", "atproto", "go", "cli"}
+	_, err := service.CreateRepo(context.Background(), CreateRepoInput{
+		Name:     "demo",
+		KnotHost: "knot.example",
+		Website:  "  HTTPS://example.com/demo  ",
+		Topics:   rawTopics,
+	})
+	if err != nil {
+		t.Fatalf("CreateRepo() error = %v", err)
+	}
+	if origin.createInput.Website != "https://example.com/demo" {
+		t.Fatalf("createInput.Website = %q", origin.createInput.Website)
+	}
+	wantTopics := []string{"go", "atproto", "cli"}
+	if !reflect.DeepEqual(origin.createInput.Topics, wantTopics) {
+		t.Fatalf("createInput.Topics = %v, want %v", origin.createInput.Topics, wantTopics)
+	}
+	if !reflect.DeepEqual(rawTopics, []string{"  go ", "atproto", "go", "cli"}) {
+		t.Fatalf("input topics slice was mutated: %v", rawTopics)
+	}
+}
+
+func TestCreateRepoAllowsFiftyUniqueTopicsAfterDedup(t *testing.T) {
+	pds := &testPDS{getErr: &atclient.APIError{StatusCode: http.StatusBadRequest, Name: "RecordNotFound", Message: "missing"}}
+	origin := &testKnot{}
+	service := testService(pds, &testGit{}, origin)
+
+	topics := make([]string, 0, 51)
+	for i := range 50 {
+		topics = append(topics, fmt.Sprintf("topic-%02d", i))
+	}
+	topics = append(topics, "topic-00")
+
+	if _, err := service.CreateRepo(context.Background(), CreateRepoInput{
+		Name:     "demo",
+		KnotHost: "knot.example",
+		Topics:   topics,
+	}); err != nil {
+		t.Fatalf("CreateRepo() error = %v", err)
+	}
+	if len(origin.createInput.Topics) != 50 {
+		t.Fatalf("len(createInput.Topics) = %d, want 50", len(origin.createInput.Topics))
+	}
+}
+
+func TestCreateRepoRejectsInvalidWebsiteAndTopicsBeforeDependencies(t *testing.T) {
+	tooManyTopics := make([]string, 51)
+	for i := range tooManyTopics {
+		tooManyTopics[i] = fmt.Sprintf("topic-%02d", i)
+	}
+
+	cases := []struct {
+		name  string
+		input CreateRepoInput
+	}{
+		{name: "blank website", input: CreateRepoInput{Name: "demo", Website: "   "}},
+		{name: "website missing scheme", input: CreateRepoInput{Name: "demo", Website: "example.com"}},
+		{name: "https missing host", input: CreateRepoInput{Name: "demo", Website: "https://"}},
+		{name: "https port only missing host", input: CreateRepoInput{Name: "demo", Website: "https://:443"}},
+		{name: "http missing host", input: CreateRepoInput{Name: "demo", Website: "http:///path"}},
+		{name: "website with whitespace", input: CreateRepoInput{Name: "demo", Website: "https://example.com/my repo"}},
+		{name: "website with invalid port", input: CreateRepoInput{Name: "demo", Website: "https://example.com:notaport"}},
+		{name: "website with out-of-range port", input: CreateRepoInput{Name: "demo", Website: "https://example.com:65536"}},
+		{name: "website with invalid UTF-8", input: CreateRepoInput{Name: "demo", Website: "https://example.com/\xff"}},
+		{name: "empty topic", input: CreateRepoInput{Name: "demo", Topics: []string{""}}},
+		{name: "blank topic", input: CreateRepoInput{Name: "demo", Topics: []string{"go", "   "}}},
+		{name: "topic with invalid UTF-8", input: CreateRepoInput{Name: "demo", Topics: []string{"bad\xfftopic"}}},
+		{name: "topic with 17 invalid UTF-8 bytes", input: CreateRepoInput{Name: "demo", Topics: []string{strings.Repeat("\xff", 17)}}},
+		{name: "topic over 50 ASCII bytes", input: CreateRepoInput{Name: "demo", Topics: []string{strings.Repeat("a", 51)}}},
+		{name: "topic over 50 UTF-8 bytes", input: CreateRepoInput{Name: "demo", Topics: []string{strings.Repeat("é", 26)}}},
+		{name: "more than 50 topics", input: CreateRepoInput{Name: "demo", Topics: tooManyTopics}},
+	}
+
+	service := &Service{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := service.CreateRepo(context.Background(), tc.input); err == nil {
+				t.Fatalf("CreateRepo(%+v) succeeded, want validation error", tc.input)
+			}
+		})
 	}
 }
 

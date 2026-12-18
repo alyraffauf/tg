@@ -2,6 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -188,8 +191,12 @@ func TestParseFlagSettings(t *testing.T) {
 		"--web-url", "https://web.example",
 		"--account=flag.example",
 		"--config", "/tmp/tg.toml",
+		"--config-file", "/tmp/a,b.toml",
+		"--config-file=/tmp/c.toml",
+		"--config-set", "protocol=https",
+		"--config-set", `templates.mine.ticket_list=row(id, title)`,
 		"--request-timeout", "2m",
-		"--", "--account", "ignored",
+		"--", "--account", "ignored", "--config-file", "ignored.toml", "--config-set", "knot=ignored",
 	})
 	if err != nil {
 		t.Fatalf("parseFlagSettings() error = %v", err)
@@ -206,6 +213,14 @@ func TestParseFlagSettings(t *testing.T) {
 	if flags.ConfigPath != "/tmp/tg.toml" || !flags.ConfigSet {
 		t.Fatalf("unexpected config settings: %+v", flags)
 	}
+	wantFiles := []string{"/tmp/a,b.toml", "/tmp/c.toml"}
+	if !reflect.DeepEqual(flags.ConfigFiles, wantFiles) {
+		t.Fatalf("ConfigFiles = %#v, want %#v", flags.ConfigFiles, wantFiles)
+	}
+	wantOverrides := []string{"protocol=https", `templates.mine.ticket_list=row(id, title)`}
+	if !reflect.DeepEqual(flags.ConfigOverrides, wantOverrides) {
+		t.Fatalf("ConfigOverrides = %#v, want %#v", flags.ConfigOverrides, wantOverrides)
+	}
 	if flags.RequestTimeout != 2*time.Minute || !flags.RequestTimeoutSet {
 		t.Fatalf("unexpected request-timeout settings: %+v", flags)
 	}
@@ -218,17 +233,81 @@ func TestParseFlagSettingsRejectsMissingValue(t *testing.T) {
 }
 
 func TestCommandValuesDoNotChangeGlobalSettings(t *testing.T) {
-	for _, value := range []string{"--config", "--account", "--appview", "--web-url", "--foster-knot", "--request-timeout"} {
+	for _, value := range []string{"--config", "--config-file", "--config-set", "--account", "--appview", "--web-url", "--foster-knot", "--request-timeout"} {
 		t.Run(value, func(t *testing.T) {
 			flags, err := parseFlagSettings([]string{"issue", "edit", "key", "--title", value, "--help"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if flags.ConfigSet || flags.AccountSet || flags.AppviewSet || flags.WebURLSet || flags.FosterKnotSet || flags.RequestTimeoutSet {
+			if flags.ConfigSet || len(flags.ConfigFiles) > 0 || len(flags.ConfigOverrides) > 0 || flags.AccountSet || flags.AppviewSet || flags.WebURLSet || flags.FosterKnotSet || flags.RequestTimeoutSet {
 				t.Fatalf("command value changed settings: %+v", flags)
 			}
 		})
 	}
+}
+
+func TestExecuteWithLayeredConfigAndOverridesAffectCommandDefaults(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TG_CONFIG", "")
+	t.Setenv("TG_CONFIG_FILES", "")
+	t.Setenv("TG_CONFIG_ITEMS", "")
+
+	base := filepath.Join(dir, "base.toml")
+	overlay := filepath.Join(dir, "overlay.toml")
+	if err := os.WriteFile(base, []byte("knot = \"base.knot\"\nssh-port = 2200\nprotocol = \"ssh\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(overlay, []byte("knot = \"overlay.knot\"\nssh-port = 2222\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	err := ExecuteWith([]string{
+		"--config", base,
+		"--config-file", overlay,
+		"--config-set", "ssh-port=2244",
+		"repo", "create", "--help",
+	}, nil, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("ExecuteWith(repo create --help) error = %v stderr = %q", err, stderr.String())
+	}
+	createHelp := stdout.String()
+	for _, want := range []string{`default "overlay.knot"`, `default "2244"`} {
+		if !strings.Contains(createHelp, want) {
+			t.Fatalf("repo create help output missing %q:\n%s", want, createHelp)
+		}
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	err = ExecuteWith([]string{
+		"--config", base,
+		"--config-file", overlay,
+		"--config-set", "via=invalid",
+		"--version",
+	}, nil, &stdout, &stderr)
+	if err == nil || !strings.Contains(stderr.String(), "via") {
+		t.Fatalf("ExecuteWith(--config-set via=invalid) err=%v stderr=%q", err, stderr.String())
+	}
+}
+
+func TestExecuteWithReportsInvalidConfigOverrideAndFile(t *testing.T) {
+	t.Run("bad config-set", func(t *testing.T) {
+		var stderr bytes.Buffer
+		err := ExecuteWith([]string{"--config-set", "invalid", "--version"}, nil, &bytes.Buffer{}, &stderr)
+		if err == nil || !strings.Contains(stderr.String(), "--config-set") {
+			t.Fatalf("err=%v stderr=%q", err, stderr.String())
+		}
+	})
+	t.Run("missing config-file", func(t *testing.T) {
+		var stderr bytes.Buffer
+		missing := filepath.Join(t.TempDir(), "missing.toml")
+		err := ExecuteWith([]string{"--config-file", missing, "--version"}, nil, &bytes.Buffer{}, &stderr)
+		if err == nil || !strings.Contains(stderr.String(), "--config-file") {
+			t.Fatalf("err=%v stderr=%q", err, stderr.String())
+		}
+	})
 }
 
 func TestRequestTimeoutDoesNotConflictWithPRWatchTimeout(t *testing.T) {
@@ -238,6 +317,19 @@ func TestRequestTimeoutDoesNotConflictWithPRWatchTimeout(t *testing.T) {
 	}
 	if flags.RequestTimeout != 45*time.Second || !flags.RequestTimeoutSet {
 		t.Fatalf("unexpected request-timeout settings: %+v", flags)
+	}
+}
+
+func TestStreamTimeoutAndPrettyFlagSettings(t *testing.T) {
+	flags, err := parseFlagSettings([]string{"stream", "--timeout", "10s", "--request-timeout", "45s", "--pretty"})
+	if err != nil {
+		t.Fatalf("parseFlagSettings() error = %v", err)
+	}
+	if flags.RequestTimeout != 45*time.Second || !flags.RequestTimeoutSet {
+		t.Fatalf("unexpected request-timeout settings: %+v", flags)
+	}
+	if !flags.StructuredOutput {
+		t.Fatal("StructuredOutput = false for stream --pretty, want true")
 	}
 }
 

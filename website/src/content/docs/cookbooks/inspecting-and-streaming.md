@@ -80,11 +80,12 @@ tg record history at://did:plc:g5uweck3xar3m745g43giuhr/org.tangled.track.ticket
 
 `tg stream` connects to Tangled's Jetstream firehose
 (`wss://index.tangled.network` by default) with optional repository, actor,
-ticket, collection, and cursor replay filters:
+ticket, collection, cursor replay, timeout, and reconnect controls:
 
 ```bash
-# Stream all org.tangled.* events as NDJSON
+# Stream all org.tangled.* events as compact NDJSON (or use --pretty for indented JSON)
 tg stream --json
+tg stream --pretty
 
 # Replay and follow events for a repository since a timestamp
 tg stream --repo aly.gg/tg --since 2026-12-13T00:00:00Z --limit 20 --json
@@ -92,8 +93,33 @@ tg stream --repo aly.gg/tg --since 2026-12-13T00:00:00Z --limit 20 --json
 # Follow a single issue or PR (ticket edits, patches, comments, reactions, attestations)
 tg stream --repo aly.gg/tg --pr 114 --since 2026-12-13T00:00:00Z
 
-# Stream events for one or more actors or custom collection prefixes
+# Filter by collection shorthands (refs, ticket, comment, reaction, artifact, patch)
+# or full NSIDs / prefix.* patterns (repeatable or comma-separated)
+tg stream --repo aly.gg/tg --collection refs,ticket --collection comment
 tg stream --actor aly.gg --collection 'org.tangled.graph.*'
+
+# Wait up to 30s for one event (exits with status 8 on timeout) without reconnecting on close
+tg stream --repo aly.gg/tg --collection comment,reaction --limit 1 --timeout 30s --no-reconnect --pretty
 ```
+
+Collection shorthands expand to their ATProto NSIDs:
+
+- `refs` → `org.tangled.git.refs`
+- `ticket` → `org.tangled.track.ticket`
+- `comment` → `org.tangled.feed.comment`
+- `reaction` → `org.tangled.feed.reaction`
+- `artifact` → `org.tangled.repo.artifact`
+- `patch` → `org.tangled.review.patch`
+
+`--pretty` emits a stream of indented multiline JSON objects (with syntax
+highlighting on interactive color terminals) and implies `--json`, so it cannot
+be combined with `--markdown`. `--timeout` bounds how long `tg stream` waits for
+the stream to finish (including repository resolution and handshake) and exits
+with status `8` if the deadline elapses first. `--no-reconnect` exits
+immediately when the server closes the connection instead of reconnecting with
+backoff. When combined with `--issue` or `--pr`, `--collection` narrows the
+subscription before ticket-scoped matching runs (for example,
+`--pr 114 --collection refs` matches no events because `org.tangled.git.refs`
+records are not ticket-scoped).
 
 Jetstream is public-only; `tg stream` rejects private repositories explicitly.

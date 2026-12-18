@@ -628,6 +628,7 @@ async def test_partial_merge_is_success_with_warning(
 ) -> None:
     payload = {
         "rkey": "key",
+        "style": "merge",
         "merged": True,
         "statusRecorded": False,
         "warnings": ["status write failed"],
@@ -638,6 +639,160 @@ async def test_partial_merge_is_success_with_warning(
     )
     assert result.structured_content == payload
     assert len(fake_tg.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "arguments, expected_args, expected_stdin",
+    [
+        (
+            {"repo": "alice.example/repo", "rkey": "key", "style": "merge"},
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--merge",
+                "--",
+                "key",
+            ],
+            "",
+        ),
+        (
+            {
+                "repo": "alice.example/repo",
+                "rkey": "key",
+                "style": "squash",
+                "message": "Squash title\n\nDetails",
+                "author": "Alice <alice@example.com>",
+            },
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--squash",
+                "--message=-",
+                "--author=Alice <alice@example.com>",
+                "--",
+                "key",
+            ],
+            "Squash title\n\nDetails",
+        ),
+        (
+            {"repo": "alice.example/repo", "rkey": "key", "style": "rebase"},
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--rebase",
+                "--",
+                "key",
+            ],
+            "",
+        ),
+        (
+            {
+                "repo": "alice.example/repo",
+                "rkey": "key",
+                "style": "squash",
+                "message": "-",
+            },
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--squash",
+                "--message=-",
+                "--",
+                "key",
+            ],
+            "-",
+        ),
+        (
+            {
+                "repo": "alice.example/repo",
+                "rkey": "key",
+                "style": "merge",
+                "message": "x" * 70_000,
+            },
+            [
+                "--json",
+                "pr",
+                "merge",
+                "--repo",
+                "alice.example/repo",
+                "--merge",
+                "--message=-",
+                "--",
+                "key",
+            ],
+            "x" * 70_000,
+        ),
+    ],
+)
+async def test_merge_pull_request_styles_and_options(
+    client: Client,
+    fake_tg: FakeTG,
+    arguments: dict[str, Any],
+    expected_args: list[str],
+    expected_stdin: str,
+) -> None:
+    payload = {
+        "rkey": "key",
+        "style": arguments.get("style", "merge"),
+        "merged": True,
+        "statusRecorded": True,
+        "warnings": [],
+    }
+    fake_tg.configure(stdout=json.dumps(payload))
+    result = await client.call_tool("merge_pull_request", arguments)
+    assert result.structured_content == payload
+    assert fake_tg.requests[0]["arguments"] == expected_args
+    assert fake_tg.requests[0]["stdin"] == expected_stdin
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"repo": "alice.example/repo", "rkey": "key", "style": "fast-forward"},
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "style": "rebase",
+            "message": "Custom",
+        },
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "style": "rebase",
+            "author": "Alice <alice@example.com>",
+        },
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "style": "squash",
+            "author": "not-an-author",
+        },
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "style": "merge",
+            "message": "bad\x00msg",
+        },
+    ],
+)
+async def test_merge_pull_request_invalid_options_do_not_launch_tg(
+    client: Client, fake_tg: FakeTG, arguments: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool("merge_pull_request", arguments)
+    assert not fake_tg.requests
 
 
 async def test_write_failure_is_not_retried(client: Client, fake_tg: FakeTG) -> None:
@@ -674,7 +829,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 68
+    assert len(tools) == 69
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -831,6 +986,102 @@ async def test_trigger_pipeline_preserves_all_scheduled_pipelines(
     assert result.structured_content["pipeline"] == "first"
     assert result.structured_content["pipelines"] == ["first", "second"]
     assert result.structured_content["message"] == "Started verification"
+
+
+async def test_trigger_pipeline_passes_explicit_ref_and_repeatable_inputs(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    commit = "a" * 40
+    inputs = [
+        {"key": "ENVIRONMENT", "value": "staging"},
+        {"key": "TAGS", "value": "alpha,beta=gamma"},
+        {"key": "ENVIRONMENT", "value": "production"},
+    ]
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "pipeline": "first",
+                "pipelines": ["first"],
+                "commit": commit,
+                "ref": "refs/tags/v1.0.0",
+                "workflows": ["deploy.yml"],
+                "inputs": inputs,
+            }
+        )
+    )
+    result = await client.call_tool(
+        "trigger_pipeline",
+        {
+            "repo": "alice.example/repo",
+            "revision": commit,
+            "ref": "refs/tags/v1.0.0",
+            "workflows": ["deploy.yml"],
+            "inputs": inputs,
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pipeline",
+        "trigger",
+        "--repo=alice.example/repo",
+        "--ref=refs/tags/v1.0.0",
+        "--workflow=deploy.yml",
+        "--input=ENVIRONMENT=staging",
+        "--input=TAGS=alpha,beta=gamma",
+        "--input=ENVIRONMENT=production",
+        "--",
+        commit,
+    ]
+    assert result.structured_content is not None
+    assert result.structured_content["ref"] == "refs/tags/v1.0.0"
+    assert result.structured_content["inputs"] == inputs
+
+
+async def test_trigger_pipeline_trims_explicit_ref(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    commit = "a" * 40
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "pipeline": "first",
+                "pipelines": ["first"],
+                "commit": commit,
+                "ref": "refs/heads/main",
+            }
+        )
+    )
+    await client.call_tool(
+        "trigger_pipeline",
+        {"repo": "alice.example/repo", "revision": commit, "ref": " main "},
+    )
+    assert "--ref=main" in fake_tg.requests[0]["arguments"]
+
+
+@pytest.mark.parametrize(
+    "bad_args",
+    [
+        {"ref": "   "},
+        {"ref": "bad ref"},
+        {"ref": "bad\u00a0ref"},
+        {"ref": "/main"},
+        {"ref": "refs/heads/"},
+        {"inputs": [{"key": "", "value": "x"}]},
+        {"inputs": [{"key": "A=B", "value": "x"}]},
+        {"inputs": [{"key": "BAD KEY", "value": "x"}]},
+        {"inputs": [{"key": "A\u00a0B", "value": "x"}]},
+        {"inputs": [{"key": "KEY", "value": "bad\x00val"}]},
+    ],
+)
+async def test_trigger_pipeline_rejects_invalid_ref_or_inputs(
+    client: Client, fake_tg: FakeTG, bad_args: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "trigger_pipeline",
+            {"repo": "alice.example/repo", "revision": "a" * 40, **bad_args},
+        )
+    assert fake_tg.requests == []
 
 
 async def test_record_manual_merge_updates_status(
@@ -1339,6 +1590,142 @@ async def test_ticket_search_comments_checks_and_replies(
     ]
 
 
+async def test_pr_comment_pin_tools(client: Client, fake_tg: FakeTG) -> None:
+    sha1 = "a" * 40
+    sha2 = "b" * 40
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "7",
+                "title": "Pinned PR",
+                "state": "open",
+                "author": {"did": "did:plc:alice", "handle": "alice.example"},
+                "createdAt": "2026-01-01T00:00:00Z",
+                "comments": [
+                    {
+                        "rkey": "c1",
+                        "uri": "at://did:plc:repo/org.tangled.feed.comment/c1",
+                        "author": {"did": "did:plc:bob", "handle": "bob.example"},
+                        "body": "Pinned note",
+                        "commit": {
+                            "repo": "did:plc:repo",
+                            "oid": sha1,
+                            "change": "qpvuntsmwlqt",
+                        },
+                        "createdAt": "2026-01-02T00:00:00Z",
+                    }
+                ],
+            }
+        )
+    )
+    viewed = await client.call_tool(
+        "view_pull_request",
+        {"repo": "alice.example/repo", "rkey": "7", "comments": True},
+    )
+    assert viewed.structured_content is not None
+    assert viewed.structured_content["comments"][0]["commit"] == {
+        "repo": "did:plc:repo",
+        "oid": sha1,
+        "change": "qpvuntsmwlqt",
+    }
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c2",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c2",
+            }
+        )
+    )
+    await client.call_tool(
+        "comment_on_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "7",
+            "body": "Pinned comment",
+            "commit": sha1,
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "comment",
+        "--repo",
+        "alice.example/repo",
+        "--body=Pinned comment",
+        f"--revision={sha1}",
+        "--",
+        "7",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c2",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c2",
+                "cid": "bafynew",
+            }
+        )
+    )
+    pinned = await client.call_tool(
+        "pin_pull_request_comment",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "c2",
+            "commit": sha2,
+            "expected_cid": "bafyold",
+        },
+    )
+    assert pinned.structured_content == {
+        "rkey": "c2",
+        "uri": "at://did:plc:repo/org.tangled.feed.comment/c2",
+        "cid": "bafynew",
+        "warnings": [],
+    }
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "pr",
+        "comment-pin",
+        "--repo",
+        "alice.example/repo",
+        "--expected-cid=bafyold",
+        f"--revision={sha2}",
+        "--",
+        "c2",
+    ]
+
+    await client.call_tool(
+        "pin_pull_request_comment",
+        {"repo": "alice.example/repo", "rkey": "c2", "unpin": True},
+    )
+    assert fake_tg.requests[3]["arguments"] == [
+        "--json",
+        "pr",
+        "comment-pin",
+        "--repo",
+        "alice.example/repo",
+        "--unpin",
+        "--",
+        "c2",
+    ]
+
+    with pytest.raises(ToolError, match="commit or unpin"):
+        await client.call_tool(
+            "pin_pull_request_comment",
+            {"repo": "alice.example/repo", "rkey": "c2"},
+        )
+    with pytest.raises(ToolError, match="not both"):
+        await client.call_tool(
+            "pin_pull_request_comment",
+            {
+                "repo": "alice.example/repo",
+                "rkey": "c2",
+                "commit": sha1,
+                "unpin": True,
+            },
+        )
+
+
 async def test_collaborators_permissions_bare_did_and_create_options(
     client: Client, fake_tg: FakeTG
 ) -> None:
@@ -1424,6 +1811,42 @@ async def test_collaborators_permissions_bare_did_and_create_options(
         "--remote=origin",
         "--",
         "demo",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "repoDid": "did:plc:meta",
+                "declared": True,
+                "handle": "alice.example",
+                "name": "meta",
+                "uri": "at://did:plc:meta/org.tangled.repo.manifest/self",
+                "knot": "knot1.tangled.sh",
+                "cloned": False,
+                "pushed": False,
+            }
+        )
+    )
+    await client.call_tool(
+        "create_repo",
+        {
+            "name": "meta",
+            "website": "https://example.com/meta",
+            "topics": ["go", "atproto", "a,b"],
+        },
+    )
+    assert fake_tg.requests[3]["arguments"] == [
+        "--json",
+        "repo",
+        "create",
+        "--description=",
+        "--website=https://example.com/meta",
+        "--remote=origin",
+        "--topic=go",
+        "--topic=atproto",
+        "--topic=a,b",
+        "--",
+        "meta",
     ]
 
 
@@ -1946,3 +2369,85 @@ async def test_auth_status_and_list_accounts_pinned(
         "credential.https://tangled.org.useHttpPath",
     ]
     assert parsed.warnings == ['remote "origin" pushes over SSH']
+
+
+async def test_create_pull_request_fill(
+    client: Client, fake_tg: FakeTG, tmp_path: Path
+) -> None:
+    response = json.dumps(
+        {
+            "uri": "at://did:plc:repo/org.tangled.track.ticket/key",
+            "cid": "bafy123",
+            "title": "From commit",
+            "base": "main",
+            "head": "feature",
+            "patchStatus": "submitted",
+        }
+    )
+    fake_tg.configure(stdout=response)
+    result = await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+        },
+    )
+    assert result.structured_content is not None
+    assert result.structured_content["title"] == "From commit"
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--fill",
+    ]
+    assert fake_tg.requests[0]["cwd"] == str(tmp_path)
+
+    fake_tg.configure(stdout=response)
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+            "title": "Override title",
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--title=Override title",
+        "--fill",
+    ]
+
+    fake_tg.configure(stdout=response)
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+            "body": "",
+        },
+    )
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--body=",
+        "--fill",
+    ]
+
+    with pytest.raises(ToolError, match="Provide title, or set fill=True"):
+        await client.call_tool(
+            "create_pull_request",
+            {
+                "repo": "alice.example/repo",
+                "working_directory": str(tmp_path),
+            },
+        )
+    assert len(fake_tg.requests) == 3

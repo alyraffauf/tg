@@ -89,6 +89,15 @@ func TestTriggerPipelineAuthenticatesAndReturnsPipeline(t *testing.T) {
 		if !ok || len(workflows) != 1 || workflows[0] != "test.yml" {
 			t.Fatalf("workflow selection = %+v", event["workflows"])
 		}
+		inputs, ok := event["inputs"].([]any)
+		if !ok || len(inputs) != 2 {
+			t.Fatalf("inputs = %+v", event["inputs"])
+		}
+		first, _ := inputs[0].(map[string]any)
+		second, _ := inputs[1].(map[string]any)
+		if first["key"] != "ENVIRONMENT" || first["value"] != "staging" || second["key"] != "TAGS" || second["value"] != "a,b=c" {
+			t.Fatalf("inputs = %+v", inputs)
+		}
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = writer.Write([]byte(`{"ci":{"pipelines":["3mrvk5dbnep22","3mrvk5dbnep23"],"message":"Started verification"}}`))
 	}))
@@ -99,8 +108,18 @@ func TestTriggerPipelineAuthenticatesAndReturnsPipeline(t *testing.T) {
 		t.Fatalf("NewWithToken() error = %v", err)
 	}
 	output, err := client.TriggerPipeline(context.Background(), TriggerPipelineInput{
-		Repo:  "did:plc:repo",
-		Event: ManualTrigger{LexiconTypeID: "org.tangled.ci.trigger.manual", Repo: "did:plc:repo", SHA: "0123456789abcdef0123456789abcdef01234567", Ref: "refs/heads/feature", Workflows: []string{"test.yml"}},
+		Repo: "did:plc:repo",
+		Event: ManualTrigger{
+			LexiconTypeID: "org.tangled.ci.trigger.manual",
+			Repo:          "did:plc:repo",
+			SHA:           "0123456789abcdef0123456789abcdef01234567",
+			Ref:           "refs/heads/feature",
+			Workflows:     []string{"test.yml"},
+			Inputs: []ManualTriggerInput{
+				{Key: "ENVIRONMENT", Value: "staging"},
+				{Key: "TAGS", Value: "a,b=c"},
+			},
+		},
 	})
 	if err != nil {
 		t.Fatalf("TriggerPipeline() error = %v", err)

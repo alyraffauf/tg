@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,6 +59,59 @@ func TestRepoCreateRendersReceiptBeforeReturningLocalFailure(t *testing.T) {
 				}
 			} else if !strings.Contains(stdout.String(), "owner.test/example") || !strings.Contains(stderr.String(), "indexing pending") {
 				t.Fatalf("stdout=%q stderr=%q", stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+func TestRepoCreateForwardsWebsiteAndRepeatedTopics(t *testing.T) {
+	var got app.CreateRepoInput
+	command := newRepoCreateCommand(func(_ context.Context, in app.CreateRepoInput) (*app.RepoCreateResult, error) {
+		got = in
+		return &app.RepoCreateResult{
+			Handle: "owner.test", Name: in.Name, URI: "at://did:plc:repo/org.tangled.repo.manifest/self",
+			RepoDID: "did:plc:repo", Declared: true,
+		}, nil
+	}, "", "22", "https")
+	var stdout, stderr bytes.Buffer
+	command.SetOut(&stdout)
+	command.SetErr(&stderr)
+	command.Flags().Bool("json", false, "")
+	command.SetArgs([]string{
+		"example",
+		"--website", "https://example.com/example",
+		"--topic", "go",
+		"--topic", "atproto",
+		"--topic", "a,b",
+	})
+	if err := command.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if got.Website != "https://example.com/example" {
+		t.Fatalf("CreateRepoInput.Website = %q", got.Website)
+	}
+	wantTopics := []string{"go", "atproto", "a,b"}
+	if !reflect.DeepEqual(got.Topics, wantTopics) {
+		t.Fatalf("CreateRepoInput.Topics = %v, want %v", got.Topics, wantTopics)
+	}
+}
+
+func TestRepoCreateRejectsExplicitEmptyWebsite(t *testing.T) {
+	for _, value := range []string{"", "   "} {
+		t.Run(strconv.Quote(value), func(t *testing.T) {
+			called := false
+			command := newRepoCreateCommand(func(context.Context, app.CreateRepoInput) (*app.RepoCreateResult, error) {
+				called = true
+				return nil, errors.New("unexpected createRepo call")
+			}, "", "22", "https")
+			command.Flags().Bool("json", false, "")
+			command.SetArgs([]string{"example", "--website=" + value})
+			command.SilenceErrors, command.SilenceUsage = true, true
+			if err := command.Execute(); err == nil {
+				t.Fatalf("Execute(--website=%q) succeeded, want error", value)
+			}
+			if called {
+				t.Fatalf("createRepo was called for --website=%q", value)
 			}
 		})
 	}

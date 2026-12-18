@@ -229,31 +229,35 @@ func (p *testPDS) GetServiceAuth(_ context.Context, audience, lexiconMethod stri
 }
 
 type testGit struct {
-	branch           string
-	branchErr        error
-	branchCalls      int
-	commit           string
-	commits          map[string]string
-	resolveCalls     []string
-	patch            []byte
-	patchErr         error
-	patchBase        string
-	patchHead        string
-	pullBases        map[string]gitutil.PullBase
-	pullBaseInputs   []string
-	cloneErr         error
-	pushErr          error
-	clones           []gitutil.CloneRepoParams
-	pushes           []gitutil.PushNewRepoParams
-	repoCandidates   []gitutil.RepoContext
-	detectErr        error
-	ensureRepoErr    error
-	configureAuthErr error
-	pinnedErr        error
-	configuredAuths  []gitutil.ConfigureGitAuthParams
-	pushRemoteStatus gitutil.PushRemoteStatus
-	checkPushErr     error
-	pinnedAccount    string
+	branch             string
+	branchErr          error
+	branchCalls        int
+	commit             string
+	commits            map[string]string
+	resolveCalls       []string
+	commitMessages     map[string]string
+	commitMessage      string
+	commitMessageErr   error
+	commitMessageCalls []string
+	patch              []byte
+	patchErr           error
+	patchBase          string
+	patchHead          string
+	pullBases          map[string]gitutil.PullBase
+	pullBaseInputs     []string
+	cloneErr           error
+	pushErr            error
+	clones             []gitutil.CloneRepoParams
+	pushes             []gitutil.PushNewRepoParams
+	repoCandidates     []gitutil.RepoContext
+	detectErr          error
+	ensureRepoErr      error
+	configureAuthErr   error
+	pinnedErr          error
+	configuredAuths    []gitutil.ConfigureGitAuthParams
+	pushRemoteStatus   gitutil.PushRemoteStatus
+	checkPushErr       error
+	pinnedAccount      string
 }
 
 func (g *testGit) CloneRepo(_ context.Context, input gitutil.CloneRepoParams) error {
@@ -892,6 +896,21 @@ func (p *testPDS) CreateRecord(ctx context.Context, in atproto.PutRecordInput) (
 
 func (g *testGit) MergeBase(context.Context, string, string, string) (string, error) {
 	return strings.Repeat("b", 40), nil
+}
+
+func (g *testGit) CommitMessage(_ context.Context, _, revision string) (string, error) {
+	g.commitMessageCalls = append(g.commitMessageCalls, revision)
+	if g.commitMessageErr != nil {
+		return "", g.commitMessageErr
+	}
+	if g.commitMessages != nil {
+		message, found := g.commitMessages[revision]
+		if !found {
+			return "", errors.New("commit message not found")
+		}
+		return message, nil
+	}
+	return g.commitMessage, nil
 }
 func (a testAppview) AwaitRecord(context.Context, string, string) error { return a.awaitErr }
 func (a testAppview) ListPatches(_ context.Context, ticket string) ([]tangled.Patch, error) {

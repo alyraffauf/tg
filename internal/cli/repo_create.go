@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -12,7 +13,8 @@ import (
 )
 
 func newRepoCreateCommand(createRepo func(context.Context, app.CreateRepoInput) (*app.RepoCreateResult, error), defaultKnot, defaultSSHPort, defaultProtocol string) *cobra.Command {
-	var description, knotHost, spindleHost, defaultBranch, pushPath, remote, sshPort, policy string
+	var description, website, knotHost, spindleHost, defaultBranch, pushPath, remote, sshPort, policy string
+	var topics []string
 	var clone, private bool
 
 	command := &cobra.Command{
@@ -32,12 +34,15 @@ Run "tg auth login" first.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			if cmd.Flags().Changed("website") && strings.TrimSpace(website) == "" {
+				return errors.New("website URI must not be empty")
+			}
 			parsedSSHPort, err := parseRepoCreateSSHPort(sshPort, knotHost, defaultProtocol, clone, pushPath)
 			if err != nil {
 				return err
 			}
 			result, err := createRepo(ctx, app.CreateRepoInput{
-				ContributionPolicy: policy, KnotHost: knotHost, Spindle: spindleHost, DefaultBranch: defaultBranch, SSHPort: parsedSSHPort, Name: args[0], Description: description,
+				ContributionPolicy: policy, KnotHost: knotHost, Spindle: spindleHost, DefaultBranch: defaultBranch, SSHPort: parsedSSHPort, Name: args[0], Description: description, Website: website, Topics: topics,
 				Private: private, Clone: clone, CloneProtocol: defaultProtocol, PushPath: pushPath, RemoteName: remote,
 			})
 			if result != nil {
@@ -50,6 +55,8 @@ Run "tg auth login" first.`,
 	}
 	command.Flags().StringVar(&policy, "contribution-policy", "", "Who may contribute: anyone, members or collaborators (default: knot policy)")
 	command.Flags().StringVar(&description, "description", "", "Repository description")
+	command.Flags().StringVar(&website, "website", "", "Repository website URL")
+	command.Flags().StringArrayVar(&topics, "topic", nil, "Repository topic (repeatable)")
 	command.Flags().StringVar(&knotHost, "knot", defaultKnot, "Knot host")
 	command.Flags().StringVar(&spindleHost, "spindle", "", "Spindle hostname or DID for CI")
 	command.Flags().StringVar(&defaultBranch, "default-branch", "", "Default branch name for the new repository")

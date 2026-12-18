@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from tgmcp.models import (
     ActorActivityResult,
@@ -122,6 +122,13 @@ type TopicName = Annotated[
     Field(
         description="Repository topic name (1-50 UTF-8 bytes)",
         pattern=r"^[^\x00]*\S[^\x00]*$",
+    ),
+]
+type CommitSHA = Annotated[
+    str,
+    Field(
+        description="Full 40- or 64-character hex commit SHA",
+        pattern=r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$",
     ),
 ]
 
@@ -495,12 +502,47 @@ async def comment_on_pull_request(
     rkey: RecordKey,
     body: CommentBody,
     reply_to: Annotated[str, Field(min_length=1)] | None = None,
+    commit: CommitSHA | None = None,
 ) -> CreatedRecordResult:
-    """Add a Markdown comment to a pull request. Pass reply_to with a comment rkey or AT-URI to reply."""
+    """Add a Markdown comment to a pull request.
+
+    Pass reply_to with a comment rkey or AT-URI to reply, or pass commit with a
+    full 40- or 64-character hex SHA to pin the comment to a commit.
+    """
     arguments = ["pr", "comment", "--repo", repo, f"--body={body}"]
     if reply_to is not None:
         arguments.append(f"--reply-to={reply_to}")
+    if commit is not None:
+        arguments.append(f"--revision={commit}")
     return await runner.run_json([*arguments, "--", rkey], CreatedRecordResult)
+
+
+@mcp.tool(annotations={**WRITE, "idempotentHint": True})
+async def pin_pull_request_comment(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    commit: CommitSHA | None = None,
+    unpin: bool = False,
+    expected_cid: str | None = None,
+) -> UpdatedRecordResult:
+    """Pin a pull request comment to a commit, move its pin, or remove its pin.
+
+    Provide either commit (a full 40- or 64-character hex SHA) or unpin=true,
+    not both. Pass the comment's record key (rkey), e.g. from view_pull_request
+    with comments=true.
+    """
+    if commit is not None and unpin:
+        raise ToolError("Provide either commit or unpin=true, not both")
+    if commit is None and not unpin:
+        raise ToolError("Provide commit or unpin=true")
+    arguments = ["pr", "comment-pin", "--repo", repo]
+    if expected_cid is not None:
+        arguments.append(f"--expected-cid={expected_cid}")
+    if unpin:
+        arguments.append("--unpin")
+    elif commit is not None:
+        arguments.append(f"--revision={commit}")
+    return await runner.run_json([*arguments, "--", rkey], UpdatedRecordResult)
 
 
 @mcp.tool(annotations=WRITE)
@@ -566,15 +608,71 @@ async def mark_pull_request_merged(
     )
 
 
+type MergeStyle = Literal["merge", "squash", "rebase"]
+
+
+def _validate_merge_author(raw: str) -> str:
+    if any(ch in {"\r", "\n", "\x00"} for ch in raw):
+        raise ToolError('author must use "Name <email>" format')
+    trimmed = raw.strip()
+    name, sep, rest = trimmed.partition("<")
+    if not sep or not rest.endswith(">"):
+        raise ToolError('author must use "Name <email>" format')
+    name = name.strip()
+    email = rest[:-1].strip()
+    if not name or not email or any(ch in {"<", ">"} for ch in name + email):
+        raise ToolError('author must use "Name <email>" format')
+    return f"{name} <{email}>"
+
+
 @mcp.tool(annotations={**WRITE, "destructiveHint": True})
-async def merge_pull_request(repo: RepoTarget, rkey: RecordKey) -> MergePullResult:
+async def merge_pull_request(
+    repo: RepoTarget,
+    rkey: RecordKey,
+    style: MergeStyle | None = None,
+    message: Annotated[
+        str,
+        Field(
+            description="Custom commit message for merge or squash commits (not supported with rebase)"
+        ),
+    ]
+    | None = None,
+    author: Annotated[
+        str,
+        Field(
+            min_length=1,
+            description='Custom commit author in "Name <email>" format for merge or squash commits (not supported with rebase)',
+        ),
+    ]
+    | None = None,
+) -> MergePullResult:
     """Merge a pull request into its target branch.
+
+    style defaults to "merge" (merge commit, previously rebase); pass "squash"
+    or "rebase" to choose another strategy. message and author are only
+    supported for "merge" and "squash" (not "rebase").
 
     merged=true means the code landed, even if statusRecorded=false.
     Check warnings for a status error. Check the branch after a timeout.
     """
+    if style == "rebase" and (message is not None or author is not None):
+        raise ToolError("message and author are not supported with style='rebase'")
+    arguments = ["pr", "merge", "--repo", repo]
+    if style is not None:
+        arguments.append(f"--{style}")
+    input_data: bytes | None = None
+    if message is not None:
+        if "\x00" in message:
+            raise ToolError("commit message must not contain NUL bytes")
+        encoded = message.encode("utf-8")
+        if len(encoded) > 1_000_000:
+            raise ToolError("commit message exceeds 1000000 bytes")
+        arguments.append("--message=-")
+        input_data = encoded
+    if author is not None:
+        arguments.append(f"--author={_validate_merge_author(author)}")
     return await runner.run_json(
-        ["pr", "merge", "--repo", repo, "--", rkey], MergePullResult
+        [*arguments, "--", rkey], MergePullResult, input_data=input_data
     )
 
 
@@ -618,13 +716,6 @@ type PipelineTriggerKind = Literal[
     "org.tangled.event.pullRequest",
     "org.tangled.ci.trigger.manual",
     "org.tangled.ci.trigger.schedule",
-]
-type CommitSHA = Annotated[
-    str,
-    Field(
-        description="Full 40- or 64-character hex commit SHA",
-        pattern=r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$",
-    ),
 ]
 
 
@@ -890,6 +981,8 @@ async def clone_repo(repo: RepoTarget, destination: AbsolutePath) -> RepoCloneRe
 async def create_repo(
     name: RecordKey,
     description: str = "",
+    website: NonEmptyText | None = None,
+    topics: list[NonEmptyText] | None = None,
     knot: NonEmptyText | None = None,
     spindle: NonEmptyText | None = None,
     default_branch: NonEmptyText | None = None,
@@ -903,6 +996,8 @@ async def create_repo(
 ) -> RepoCreateResult:
     """Create a repository under the tg account.
 
+    website sets the repository website URI.
+    topics sets up to 50 repository topics (each up to 50 bytes).
     private creates a private repository on a Knot that supports private repositories.
     clone creates a checkout inside working_directory.
     push_path uploads an existing local repository.
@@ -917,6 +1012,7 @@ async def create_repo(
         "create",
         *optional_flags(
             description=description,
+            website=website,
             knot=knot,
             spindle=spindle,
             default_branch=default_branch,
@@ -925,6 +1021,7 @@ async def create_repo(
             ssh_port=ssh_port,
             contribution_policy=contribution_policy,
         ),
+        *repeated_flags("topic", topics),
     ]
     if private:
         arguments.append("--private")
@@ -1042,22 +1139,30 @@ async def set_repo_default_branch(
 async def create_pull_request(
     repo: RepoTarget,
     working_directory: AbsolutePath,
-    title: RecordTitle,
-    body: str = "",
+    title: RecordTitle | None = None,
+    body: str | None = None,
+    fill: bool = False,
     base: NonEmptyText | None = None,
     head: NonEmptyText | None = None,
     source_repo: RepoTarget | None = None,
 ) -> PRCreateResult:
     """Create a pull request using published commits from a local checkout.
 
-    head defaults to the current branch. For a fork, provide source_repo and base.
-    base selects the target branch using a local or remote-tracking ref.
-    Fetch the target remote first; tg uses the target's published tip.
-    Use an existing checkout as working_directory. Unservable patches are rejected
-    before the PR is created. If patch submission fails after the ticket exists,
-    the error includes the partial result; patch_status reports whether the
-    patch was rejected or may have been saved.
+    Provide title, or set fill=True to populate title and body from the last
+    commit on the source branch. Explicit title or body values override the
+    filled commit message. Commit-derived bodies from fill=True are not scanned
+    for local Markdown images. head defaults to the current branch. For a fork,
+    provide source_repo and base. base selects the target branch using a local
+    or remote-tracking ref. Fetch the target remote first; tg uses the target's
+    published tip. Use an existing checkout as working_directory. Unservable
+    patches are rejected before the PR is created. If patch submission fails
+    after the ticket exists, the error includes the partial result;
+    patch_status reports whether the patch was rejected or may have been saved.
     """
+    if not fill and title is None:
+        raise ToolError(
+            "Provide title, or set fill=True to populate from the last commit."
+        )
     arguments = [
         "pr",
         "create",
@@ -1070,6 +1175,8 @@ async def create_pull_request(
             source_repo=source_repo,
         ),
     ]
+    if fill:
+        arguments.append("--fill")
     return await runner.run_json(
         arguments, PRCreateResult, working_directory=working_directory
     )
@@ -1150,14 +1257,68 @@ async def checkout_pull_request(
     )
 
 
+type PipelineRef = Annotated[
+    str,
+    Field(
+        description="Explicit branch or tag ref the commit came from, such as main or refs/tags/v1",
+        min_length=1,
+    ),
+]
+
+
+def normalize_pipeline_ref(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    trimmed = raw.strip()
+    if (
+        not trimmed
+        or trimmed.startswith("/")
+        or trimmed.endswith("/")
+        or any(ch.isspace() or ch == "\x00" for ch in trimmed)
+    ):
+        raise ToolError(f"Invalid ref {raw!r}")
+    return trimmed
+
+
+class PipelineInputArg(BaseModel):
+    """One repeatable key/value workflow input for trigger_pipeline."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    key: Annotated[
+        str,
+        Field(
+            description="Input name exposed to workflows as TANGLED_INPUT_<KEY>",
+            min_length=1,
+            pattern=r"^[^\s=\x00]+$",
+        ),
+    ]
+    value: Annotated[str, Field(description="Input value")]
+
+    @field_validator("value")
+    @classmethod
+    def _reject_nul(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("Input value cannot contain NUL bytes")
+        return value
+
+
 @mcp.tool(annotations=WRITE)
 async def trigger_pipeline(
     repo: RepoTarget,
     revision: NonEmptyText,
+    ref: PipelineRef | None = None,
     workflows: list[NonEmptyText] | None = None,
+    inputs: list[PipelineInputArg] | None = None,
     working_directory: AbsolutePath | None = None,
 ) -> PipelineTriggerResult:
-    """Start CI for a commit or branch. Branch names need a local checkout."""
+    """Start CI for a commit or branch. Branch names need a local checkout.
+
+    Pass ref (such as main or refs/tags/v1) to attach an explicit branch or tag
+    ref. Pass inputs as repeatable {key, value} entries exposed to workflows as
+    TANGLED_INPUT_<KEY>.
+    """
+    normalized_ref = normalize_pipeline_ref(ref)
     if (
         working_directory is None
         and re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", revision) is None
@@ -1169,8 +1330,12 @@ async def trigger_pipeline(
     arguments = [
         "pipeline",
         "trigger",
-        *optional_flags(repo=repo),
+        *optional_flags(repo=repo, ref=normalized_ref),
         *list_flag("workflow", workflows),
+        *repeated_flags(
+            "input",
+            [f"{entry.key}={entry.value}" for entry in inputs] if inputs else None,
+        ),
         "--",
         revision,
     ]

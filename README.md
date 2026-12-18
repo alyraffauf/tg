@@ -51,7 +51,7 @@ tg repo clone did:plc:example
 tg issue list
 tg issue create --body "Details" "Bug report"
 tg pr create --title "Add feature" --base main
-tg pr merge <rkey>
+tg pr merge <rkey>                  # merge commit (default; pass --rebase for previous rebase default or --squash)
 ```
 
 Inside a cloned Tangled repository, `tg` detects the target from Git remotes, checking `origin` first. It recognizes remotes that identify a repository by `handle/repo` or by repository DID. Hosted Tangled remotes support SSH, Git, HTTP, and HTTPS URLs. Custom Knot remotes support SSH and HTTPS URLs, and `tg` verifies a custom Knot against the repository record before accepting it.

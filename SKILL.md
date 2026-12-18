@@ -34,7 +34,7 @@ tg repo archive alice.example.com/project --ref main --format tar.gz --output /t
 
 Pass `--via knot` with a bare repository DID (`did:plc:...`) to read manifests, trees, commits, branches, archives, collaborators, issues, and PRs directly from the Knot without Bobbin (`repo blob` requires Bobbin).
 
-When creating a repository, configure CI or default branch at creation time with `--spindle <host|did>` and `--default-branch <name>`.
+When creating a repository, set metadata, CI, or the default branch at creation time with `--website <url>`, repeatable `--topic <topic>`, `--spindle <host|did>`, and `--default-branch <name>`.
 
 When editing a repository with `tg repo edit`, use `--topic` (repeatable) to replace all topics, `--no-topics` to remove all topics, or `--add-topic`/`--remove-topic` to update topics incrementally.
 
@@ -85,13 +85,17 @@ tg pr list --state open --json
 tg pr view <key> --comments --checks --json
 tg pr checks <key> --json
 tg pr diff <key>
+tg pr comment <key> --body 'Check this commit.' --revision HEAD --json
+tg pr comment-pin <comment-key> --revision <sha-or-rev> --json
+tg pr comment-pin <comment-key> --unpin --json
 tg pr watch <key> --batch --timeout 20s --json
 ```
 
-Push your source branch, write the description to `body.md`, then create the PR:
+Push your source branch, write the description to `body.md`, then create the PR (or pass `--fill` to populate the title and body from the last commit on the source branch):
 
 ```bash
 tg pr create --title 'Fix clone failure' --body-file body.md --json
+tg pr create --fill --json
 ```
 
 tg submits a published commit range. For forks, set `--repo` to the target and `--source-repo` to the fork. Fetch the target branch, then pass that remote-tracking branch as `--base`.
@@ -100,9 +104,16 @@ To submit revised commits, push first and run `tg pr update <key>`. By default i
 
 Issue edits, PR edits, and PR updates accept `--repo` or detect the repository from the checkout. For edits, use `--title` or `--body`.
 
+Merge an open PR with a merge commit (default, previously rebase), `--squash`, or `--rebase`. Pass `--rebase` to preserve linear rebase merges. Merge and squash commits accept `-m`/`--message` (pass `-` to read from stdin) and `--author "Name <email>"`:
+
+```bash
+tg pr merge <key> --squash -m 'Add feature' --author 'Alice <alice@example.com>' --json
+tg pr merge <key> --rebase --json
+```
+
 ## Inspect CI and Spindles
 
-Filter pipelines, batch-check commits, inspect the configured Spindle, or stream logs:
+Filter pipelines, batch-check commits, inspect the configured Spindle, stream logs, or trigger manual runs:
 
 ```bash
 tg pipeline list --revision HEAD --trigger push --limit 10 --json
@@ -112,6 +123,7 @@ tg pipeline status --commit <sha1> --commit <sha2> --json
 tg pipeline spindle --json
 tg pipeline view <id> --json
 tg pipeline logs <id> --json
+tg pipeline trigger <revision> --ref main -w deploy.yml -i ENVIRONMENT=staging --json
 ```
 
 Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Without `--branch`, `tg pipeline status` checks the checked-out branch in a local checkout and falls back to the repository's default branch (or uses the default branch when a repository is passed explicitly). Failed or timed-out workflows produce output and an unsuccessful exit.
@@ -133,6 +145,9 @@ tg record list alice.example.com org.tangled.repo.declaration --limit 50 --json
 tg record history at://did:plc:example/org.tangled.track.ticket/1 --values --json
 
 tg stream --repo alice.example.com/project --pr <key> --since 2026-12-01T00:00:00Z --limit 20 --json
+tg stream --repo alice.example.com/project --collection refs,ticket,comment --timeout 30s --no-reconnect --pretty
 ```
+
+`tg stream --collection` accepts shorthands (`refs`, `ticket`, `comment`, `reaction`, `artifact`, `patch`), full NSIDs, or `prefix.*` patterns (repeatable or comma-separated). `--timeout` exits with status 8 if the stream does not finish in time; `--no-reconnect` exits when the connection closes; `--pretty` prints indented JSON (and implies `--json`).
 
 If a write loses its connection, inspect remote state before retrying. The server may have accepted the request.

@@ -19,6 +19,7 @@ type prCreateOptions struct {
 	title            string
 	bodyText         string
 	bodyFile         string
+	fill             bool
 	base             string
 	head             string
 	repository       string
@@ -39,12 +40,18 @@ Push the source branch first. tg submits published commits without pushing.
 The base selects the target branch by name. tg uses its published tip; fetch
 the target remote first so that commit is available locally.
 
-Without title or body flags, tg opens $EDITOR. Write the title on the first line,
-leave the second line blank, and write the body below it.
+Use --fill to populate the title and body from the last commit on the source
+branch. Explicit --title, --body, or --body-file flags override the filled
+values.
 
-Local Markdown images are uploaded automatically (maximum 1,000,000 bytes each).
-Image paths are relative to the body file, or the current directory when using
---body or the editor. Remote image URLs are left unchanged.`,
+Without title, body, or --fill flags, tg opens $EDITOR. Write the title on the
+first line, leave the second line blank, and write the body below it.
+
+Local Markdown images are uploaded automatically (maximum 1,000,000 bytes each)
+when the body is supplied via --body, --body-file, or the editor. Image paths
+are relative to the body file, or the current directory when using --body or
+the editor. Commit messages adopted via --fill are not scanned for local files,
+and remote image URLs are left unchanged.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runPRCreate(cmd, service, opts)
@@ -54,6 +61,7 @@ Image paths are relative to the body file, or the current directory when using
 	command.Flags().StringVarP(&opts.bodyText, "body", "b", "", "Pull request body")
 	command.Flags().StringVarP(&opts.bodyFile, "body-file", "F", "", "Read pull request body from file")
 	command.MarkFlagsMutuallyExclusive("body", "body-file")
+	command.Flags().BoolVar(&opts.fill, "fill", false, "Populate title and body from the last commit")
 	command.Flags().StringVarP(&opts.base, "base", "B", "", "Local or remote-tracking ref selecting the target branch; uses its published tip (required for forks)")
 	command.Flags().StringVarP(&opts.head, "head", "H", "", "Source branch (default: current branch)")
 	command.Flags().StringVarP(&opts.repository, "repo", "R", "", "Target repository as handle/repo")
@@ -67,9 +75,11 @@ func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOpt
 	if err != nil {
 		return err
 	}
-	openEditor := !cmd.Flags().Changed("title") && !cmd.Flags().Changed("body") && !cmd.Flags().Changed("body-file")
-	if !cmd.Flags().Changed("title") && !openEditor {
-		return errors.New("provide --title when --body or --body-file is used")
+	titleChanged := cmd.Flags().Changed("title")
+	bodyChanged := cmd.Flags().Changed("body") || cmd.Flags().Changed("body-file")
+	openEditor := !titleChanged && !bodyChanged && !opts.fill
+	if !titleChanged && !opts.fill && !openEditor {
+		return errors.New("provide --title or --fill when --body or --body-file is used")
 	}
 	repoDir, err := getwd()
 	if err != nil {
@@ -100,7 +110,10 @@ func runPRCreate(cmd *cobra.Command, service pullCreateService, opts prCreateOpt
 		RepoDir:  repoDir,
 		ImageDir: bodyImageDir(opts.bodyFile),
 		Title:    title,
+		TitleSet: titleChanged,
 		Body:     body,
+		BodySet:  bodyChanged,
+		Fill:     opts.fill,
 		Base:     opts.base,
 		Head:     opts.head,
 		Target:   target,

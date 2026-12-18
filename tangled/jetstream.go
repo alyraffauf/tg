@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -48,8 +49,9 @@ type JetstreamOptions struct {
 	Collections []string
 	DIDs        []string
 	// Cursor replays events starting at this Unix microsecond timestamp when > 0.
-	Cursor    int64
-	OnConnect func()
+	Cursor      int64
+	NoReconnect bool
+	OnConnect   func()
 }
 
 // JetstreamEvent is one decoded event from an ATProto Jetstream firehose.
@@ -188,6 +190,15 @@ func BuildJetstreamURL(endpoint string, opts JetstreamOptions) (string, error) {
 	return parsed.String(), nil
 }
 
+// IsValidJetstreamCollection reports whether value is a valid Jetstream
+// collection filter: either a full ATProto NSID or a prefix.* wildcard.
+func IsValidJetstreamCollection(value string) bool {
+	if _, err := syntax.ParseNSID(value); err == nil {
+		return true
+	}
+	return jetstreamPrefixPattern.MatchString(value)
+}
+
 func validateJetstreamCollections(raw []string) ([]string, error) {
 	seen := make(map[string]bool, len(raw))
 	out := make([]string, 0, len(raw))
@@ -195,7 +206,7 @@ func validateJetstreamCollections(raw []string) ([]string, error) {
 		if seen[value] {
 			continue
 		}
-		if _, err := syntax.ParseNSID(value); err != nil && !jetstreamPrefixPattern.MatchString(value) {
+		if !IsValidJetstreamCollection(value) {
 			return nil, fmt.Errorf("invalid jetstream collection filter %q", value)
 		}
 		seen[value] = true
@@ -230,8 +241,8 @@ func validateJetstreamDIDs(raw []string) ([]string, error) {
 // ErrJetstreamStop or another error, or the stream terminates.
 //
 // If an established stream drops transiently, Subscribe reconnects with backoff
-// using the latest observed cursor. An initial handshake failure or permanent
-// WebSocket close returns immediately.
+// using the latest observed cursor unless opts.NoReconnect is true. An initial
+// handshake failure or permanent WebSocket close returns immediately.
 func (c *JetstreamClient) Subscribe(ctx context.Context, opts JetstreamOptions, onEvent func(JetstreamEvent) error) error {
 	cursor := opts.Cursor
 	openedOnce := false
@@ -250,7 +261,7 @@ func (c *JetstreamClient) Subscribe(ctx context.Context, opts JetstreamOptions, 
 				retries = 0
 			}
 		}
-		if ctx.Err() != nil || !openedOnce || !isRetryableJetstreamError(err) || retries >= maxJetstreamRetries {
+		if opts.NoReconnect || ctx.Err() != nil || !openedOnce || !isRetryableJetstreamError(err) || retries >= maxJetstreamRetries {
 			return err
 		}
 		if waitErr := waitJetstreamBackoff(ctx, c.backoffFor(retries)); waitErr != nil {
@@ -281,13 +292,15 @@ func (c *JetstreamClient) subscribeOnce(
 	if dialer == nil {
 		dialer = &websocket.Dialer{Proxy: http.ProxyFromEnvironment, HandshakeTimeout: 10 * time.Second}
 	}
+	ctxDeadline, hasCtxDeadline := ctx.Deadline()
+	ctxWonDeadline := hasCtxDeadline && (dialer.HandshakeTimeout <= 0 || ctxDeadline.Before(time.Now().Add(dialer.HandshakeTimeout)))
 	conn, resp, err := dialer.DialContext(ctx, subscribeURL, nil)
 	if resp != nil && resp.Body != nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 	}
 	if err != nil {
-		return false, 0, fmt.Errorf("connect jetstream: %w", err)
+		return false, 0, dialJetstreamError(ctx, err, ctxDeadline, ctxWonDeadline)
 	}
 	connectedAt := time.Now()
 	if opts.OnConnect != nil {
@@ -295,6 +308,24 @@ func (c *JetstreamClient) subscribeOnce(
 	}
 	readErr := readJetstreamLoop(ctx, conn, cursor, onEvent)
 	return true, time.Since(connectedAt), readErr
+}
+
+func dialJetstreamError(ctx context.Context, err error, ctxDeadline time.Time, ctxWonDeadline bool) error {
+	if ctxWonDeadline && errors.Is(err, os.ErrDeadlineExceeded) && ctx.Err() == nil {
+		// gorilla/websocket applies ctx's deadline to the socket, so netpoll
+		// can return i/o timeout microseconds before ctx's timer fires.
+		wait := max(time.Until(ctxDeadline), 0) + 50*time.Millisecond
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+	if ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded)) {
+		return fmt.Errorf("connect jetstream: %w", ctx.Err())
+	}
+	return fmt.Errorf("connect jetstream: %w", err)
 }
 
 func readJetstreamLoop(
