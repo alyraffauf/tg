@@ -19,7 +19,7 @@ in
     version = "dev";
     src = ../.;
     proxyVendor = true;
-    vendorHash = "sha256-eIEenoT6woXw9p5J7r5/rojvqp+AOV3CWkJy+4oiSJU=";
+    vendorHash = "sha256-J6cQXYq2vsbjd1yrlFV4bdW6aEE9henQCnOWSD4pcH4=";
     subPackages = ["cmd/${name}"];
 
     nativeBuildInputs =
