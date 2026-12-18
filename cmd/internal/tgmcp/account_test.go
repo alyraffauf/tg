@@ -38,6 +38,7 @@ func testCheckout(t *testing.T, handle string) string {
 func setupAccounts(t *testing.T) (*atproto.KeyringStore, map[string]string) {
 	t.Helper()
 	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
 	t.Cleanup(keyring.MockInit)
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

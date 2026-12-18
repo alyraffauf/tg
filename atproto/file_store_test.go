@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
@@ -828,6 +829,58 @@ func TestLateRefreshPreservesReplacementFileLogin(t *testing.T) {
 	auth.RefreshCallback(t.Context(), rotated)
 	if got, err := m.CurrentDID(t.Context()); err != nil || got != second {
 		t.Fatalf("active account = %q, %v, want %q", got, err, second)
+	}
+}
+
+// Start the callback while a different writer holds the store lock. A refresh
+// that reads before locking can still overwrite the writer after it commits.
+func refreshDuringUpdate(t *testing.T, unlock func(), update, refresh func() error) {
+	t.Helper()
+	done := make(chan error, 1)
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		done <- refresh()
+	}()
+	<-started
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("refresh finished during a competing write: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	err := update()
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestRefreshDuringFileReplacement(t *testing.T) {
+	cli := newTestInsecureFileStore(t)
+	server := &insecureFileStore{path: cli.path}
+	previous := samplePasswordSession(mustDID(t, "did:example:alice"), "https://pds.example")
+	if err := cli.SavePasswordSession("alice.example", previous); err != nil {
+		t.Fatal(err)
+	}
+	next := previous
+	next.AccessToken = "rotated"
+	replacement := samplePasswordSession(mustDID(t, "did:example:bob"), "https://pds.example")
+	unlock, err := cli.lockForUpdate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshDuringUpdate(t, unlock, func() error {
+		return cli.saveLocked(credentialRecord{Handle: "bob.example", Session: &replacement})
+	}, func() error {
+		return server.refreshPassword(previous, next)
+	})
+	got, _, err := cli.GetPasswordSession()
+	if err != nil || *got != replacement {
+		t.Fatalf("replacement login lost: %v", err)
 	}
 }
 

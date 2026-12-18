@@ -977,6 +977,7 @@ func TestSetupGitConfiguresHelperWithoutPinning(t *testing.T) {
 
 func TestSetupGitPinsStoredAccountAndRejectsUnknown(t *testing.T) {
 	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	ctx := context.Background()
 
@@ -1218,6 +1219,7 @@ func TestSetupGitFailsOutsideGitRepository(t *testing.T) {
 
 func TestPinnedAccountInAuthStatusListAndSwitch(t *testing.T) {
 	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	ctx := context.Background()
 

@@ -18,9 +18,15 @@ import (
 )
 
 type fakeKeyring struct {
+	writer    sync.Mutex
 	secrets   map[string]string
 	deleteErr error
 	getErr    error
+}
+
+func (f *fakeKeyring) lock() (func(), error) {
+	f.writer.Lock()
+	return f.writer.Unlock, nil
 }
 
 func newFakeKeyring() *fakeKeyring {
@@ -278,15 +284,24 @@ func TestKeyringStore_SwitchDuringRefresh(t *testing.T) {
 	if err := cli.SaveSession(t.Context(), sampleSession(second)); err != nil {
 		t.Fatal(err)
 	}
-	// Switch after the refresh has read the index but before it saves the token.
+	// Request the switch during the refresh. It must wait for the writer.
+	switched := make(chan error, 1)
 	server := testKeyringStore(switchDuringRefresh{keys, sync.OnceFunc(func() {
-		if _, err := cli.SelectAccount(second.String()); err != nil {
-			t.Fatal(err)
+		if keys.writer.TryLock() {
+			keys.writer.Unlock()
+			t.Fatal("session write did not hold the shared lock")
 		}
+		go func() {
+			_, err := cli.SelectAccount(second.String())
+			switched <- err
+		}()
 	})})
 	refreshed := sampleSession(first)
 	refreshed.AccessToken = "rotated"
-	if err := server.SaveSession(t.Context(), refreshed); err != nil {
+	if err := server.refreshOAuth(refreshed); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-switched; err != nil {
 		t.Fatal(err)
 	}
 	if _, active, err := cli.Accounts(); err != nil || active != second.String() {
@@ -320,6 +335,29 @@ func TestKeyringStore_MethodReplacementIsPerAccount(t *testing.T) {
 	}
 	if _, err := store.GetSession(ctx, second, ""); err != nil {
 		t.Fatalf("other account was affected: %v", err)
+	}
+}
+
+func TestRefreshDuringKeyringLogout(t *testing.T) {
+	keys := newFakeKeyring()
+	cli, server := testKeyringStore(keys), testKeyringStore(keys)
+	session := sampleSession(mustDID(t, "did:example:alice"))
+	if err := cli.SaveSession(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	session.AccessToken = "rotated"
+	key := sessionKey(session.AccountDID.String())
+	unlock, err := cli.backend.lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshDuringUpdate(t, unlock, func() error {
+		return cli.deleteSecret(key)
+	}, func() error {
+		return server.refreshOAuth(session)
+	})
+	if _, err := cli.backend.Get(cli.service, key); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("session restored after logout: %v", err)
 	}
 }
 

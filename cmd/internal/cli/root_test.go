@@ -477,6 +477,7 @@ func TestAuthSetupGitCommandRegistrationAndValidation(t *testing.T) {
 
 func TestPinnedAccountPrecedenceEndToEnd(t *testing.T) {
 	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	cfgDir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfgDir)
@@ -621,6 +622,7 @@ func TestGitCredentialEmitsQuitOnErrorAndDrainsStore(t *testing.T) {
 
 func TestAuthTokenOutputModes(t *testing.T) {
 	keyring.MockInit()
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	const token = "test-access-token"
 	store := atproto.NewKeyringStore()
