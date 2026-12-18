@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"strconv"
@@ -12,14 +13,26 @@ import (
 	"github.com/alyraffauf/tg/internal/app"
 )
 
-func newPipelineListCommand(service *app.Service) *cobra.Command {
+type pipelineListService interface {
+	TargetFromCWD(context.Context) (app.Target, error)
+	ListPipelines(context.Context, app.Target, ...app.PipelineListOptions) ([]app.Pipeline, error)
+}
+
+func newPipelineListCommand(service pipelineListService) *cobra.Command {
 	var commits []string
+	var revisions []string
 	var triggers []string
 	var limit int
 	command := &cobra.Command{
 		Use:   "list [handle/repo]",
 		Short: "List pipelines",
 		Long: `List pipelines for a repository.
+
+Use --revision (-r) to filter by a commit SHA, branch, tag, or Git revision
+(such as HEAD or HEAD~1). Inside a checkout without an explicit repository,
+revisions follow standard Git revision resolution with fallback to remote refs.
+With an explicit repository, full commit SHAs and remote branch or tag refs are
+resolved directly (pass refs/heads/<name> or refs/tags/<name> if ambiguous).
 
 Without a repository, tg uses the origin remote in the current directory.`,
 		Args: cobra.MaximumNArgs(1),
@@ -32,9 +45,11 @@ Without a repository, tg uses the origin remote in the current directory.`,
 				return err
 			}
 			pipelines, err := service.ListPipelines(cmd.Context(), target, app.PipelineListOptions{
-				Commits:  commits,
-				Triggers: triggers,
-				Limit:    limit,
+				Commits:     commits,
+				Revisions:   revisions,
+				UseLocalGit: len(args) == 0,
+				Triggers:    triggers,
+				Limit:       limit,
 			})
 			if err != nil {
 				return err
@@ -44,7 +59,8 @@ Without a repository, tg uses the origin remote in the current directory.`,
 			})
 		},
 	}
-	command.Flags().StringArrayVar(&commits, "commit", nil, "Filter by commit SHA (repeat for multiple commits)")
+	command.Flags().StringArrayVar(&commits, "commit", nil, "Filter by full commit SHA (repeat for multiple commits)")
+	command.Flags().StringArrayVarP(&revisions, "revision", "r", nil, "Filter by commit-ish revision: hash, branch, tag, or HEAD (repeat for multiple)")
 	command.Flags().StringArrayVar(&triggers, "trigger", nil, "Filter by trigger kind: push, pr, manual, schedule, or NSID (repeat for multiple)")
 	command.Flags().IntVar(&limit, "limit", 0, "Maximum number of pipelines to return")
 	return command

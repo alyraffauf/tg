@@ -17,7 +17,7 @@ import (
 
 type pipelineLogsService interface {
 	TargetFromCWD(context.Context) (app.Target, error)
-	PipelineStatus(context.Context, app.Target) (*app.PipelineStatusResult, error)
+	PipelineStatus(context.Context, app.Target, ...app.PipelineStatusOptions) (*app.PipelineStatusResult, error)
 	PipelineLogs(context.Context, app.Target, string, []string, func(app.PipelineLogEvent) error, ...app.PipelineLogsOptions) (app.PipelineLogsResult, error)
 }
 

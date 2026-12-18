@@ -6,13 +6,31 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/alyraffauf/tg/knot"
 	"github.com/alyraffauf/tg/spindle"
 )
 
-var errNoDefaultBranchPipeline = errors.New("no default branch pipeline found")
+var errNoBranchPipeline = errors.New("no branch pipeline found")
 
-// PipelineStatus returns the most recent pipeline for a repository.
-func (s *Service) PipelineStatus(ctx context.Context, target Target) (*PipelineStatusResult, error) {
+// PipelineStatusOptions configures which branch PipelineStatus inspects.
+type PipelineStatusOptions struct {
+	Branch           string
+	UseCurrentBranch bool
+}
+
+// PipelineStatus returns the most recent pipeline for a repository branch.
+// When Branch is empty and UseCurrentBranch is true, tg checks the current
+// checkout branch and falls back to the repository's default branch if no
+// local branch is checked out.
+func (s *Service) PipelineStatus(ctx context.Context, target Target, opts ...PipelineStatusOptions) (*PipelineStatusResult, error) {
+	var options PipelineStatusOptions
+	if len(opts) > 0 {
+		options = opts[0]
+	}
+	requestedBranch, explicitBranch, err := s.requestedStatusBranch(ctx, options)
+	if err != nil {
+		return nil, err
+	}
 	repo, err := s.resolveRepo(ctx, target)
 	if err != nil {
 		return nil, err
@@ -25,7 +43,11 @@ func (s *Service) PipelineStatus(ctx context.Context, target Target) (*PipelineS
 	if err != nil {
 		return nil, err
 	}
-	defaultBranch, err := reader.GetDefaultBranch(ctx, repoDID)
+	refs, err := reader.GetGitRefs(ctx, repoDID)
+	if err != nil {
+		return nil, err
+	}
+	branchName, branchHash, usedDefaultFallback, err := selectStatusBranch(target, refs, requestedBranch, explicitBranch)
 	if err != nil {
 		return nil, err
 	}
@@ -33,19 +55,82 @@ func (s *Service) PipelineStatus(ctx context.Context, target Target) (*PipelineS
 	if err != nil {
 		return nil, err
 	}
-	pipeline, err := findDefaultBranchPipeline(ctx, client, repoDID, defaultBranch.Name, defaultBranch.Hash)
-	if errors.Is(err, errNoDefaultBranchPipeline) {
-		return nil, fmt.Errorf("no pipeline found for the latest %s commit on the default branch", target.String())
+	pipeline, err := findBranchPipeline(ctx, client, repoDID, branchName, branchHash)
+	if errors.Is(err, errNoBranchPipeline) {
+		return nil, missingBranchPipelineError(target, branchName, usedDefaultFallback)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return &PipelineStatusResult{
+		Branch:      branchName,
 		Commit:      pipeline.Commit,
 		Pipeline:    pipeline,
 		HasFailures: pipelineHasFailures(*pipeline),
 		Succeeded:   pipelineSucceeded(pipeline.Workflows),
 	}, nil
+}
+
+func (s *Service) requestedStatusBranch(ctx context.Context, options PipelineStatusOptions) (branch string, explicit bool, err error) {
+	branch, err = normalizeBranchOption(options.Branch)
+	if err != nil {
+		return "", false, err
+	}
+	if branch != "" {
+		return branch, true, nil
+	}
+	if !options.UseCurrentBranch {
+		return "", false, nil
+	}
+	if current, branchErr := s.git.CurrentBranch(ctx, ""); branchErr == nil {
+		return strings.TrimSpace(current), false, nil
+	}
+	return "", false, nil
+}
+
+func selectStatusBranch(target Target, refs *knot.GitRefs, requestedBranch string, explicitBranch bool) (branchName, branchHash string, usedDefaultFallback bool, err error) {
+	if requestedBranch == "" {
+		branchName = refs.DefaultBranch
+		if branchName == "" {
+			return "", "", true, fmt.Errorf("repository %s has no default branch", target.String())
+		}
+		hash, found := refs.BranchHash(branchName)
+		if !found {
+			return "", "", true, fmt.Errorf("default branch %q has no head commit in %s", branchName, target.String())
+		}
+		return branchName, hash, true, nil
+	}
+	branchName = requestedBranch
+	hash, found := refs.BranchHash(branchName)
+	if !found {
+		if explicitBranch {
+			return "", "", false, fmt.Errorf("branch %q not found in %s", branchName, target.String())
+		}
+		return "", "", false, fmt.Errorf("branch %q not found in %s; push the branch first or pass --branch", branchName, target.String())
+	}
+	return branchName, hash, false, nil
+}
+
+func missingBranchPipelineError(target Target, branchName string, usedDefaultFallback bool) error {
+	if !usedDefaultFallback {
+		return fmt.Errorf("no pipeline found for the latest %s commit on branch %q", target.String(), branchName)
+	}
+	if branchName != "" {
+		return fmt.Errorf("no pipeline found for the latest %s commit on the default branch (%s)", target.String(), branchName)
+	}
+	return fmt.Errorf("no pipeline found for the latest %s commit on the default branch", target.String())
+}
+
+func normalizeBranchOption(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	trimmed := strings.TrimSpace(raw)
+	trimmed = strings.TrimPrefix(trimmed, "refs/heads/")
+	if trimmed == "" {
+		return "", fmt.Errorf("invalid branch name %q", raw)
+	}
+	return trimmed, nil
 }
 
 // PipelineStatuses returns the latest pipeline status for each requested commit
@@ -99,13 +184,10 @@ func (s *Service) PipelineStatuses(ctx context.Context, target Target, commits [
 	return &PipelineStatusesResult{Items: items, HasFailures: hasFailures, Succeeded: allSucceeded}, nil
 }
 
-func findDefaultBranchPipeline(ctx context.Context, client pipelineClient, repoDID, branchName, branchHash string) (*Pipeline, error) {
+func findBranchPipeline(ctx context.Context, client pipelineClient, repoDID, branchName, branchHash string) (*Pipeline, error) {
 	cursor := ""
 	seenCursors := make(map[string]bool)
-	var commits []string
-	if branchHash != "" {
-		commits = []string{branchHash}
-	}
+	commits := []string{strings.ToLower(branchHash)}
 	for range maxPipelinePages {
 		response, err := client.QueryPipelinesWithOptions(ctx, spindle.QueryPipelinesInput{
 			Repo:    repoDID,
@@ -115,11 +197,11 @@ func findDefaultBranchPipeline(ctx context.Context, client pipelineClient, repoD
 		if err != nil {
 			return nil, err
 		}
-		if pipeline := latestDefaultBranchPipeline(pipelineItems(response.Pipelines), branchName, branchHash); pipeline != nil {
+		if pipeline := latestBranchPipeline(pipelineItems(response.Pipelines), branchHash); pipeline != nil {
 			return pipeline, nil
 		}
 		if response.Cursor == "" {
-			return nil, errNoDefaultBranchPipeline
+			return nil, errNoBranchPipeline
 		}
 		if seenCursors[response.Cursor] {
 			return nil, fmt.Errorf("pipeline pagination repeated cursor %q", response.Cursor)
@@ -127,30 +209,17 @@ func findDefaultBranchPipeline(ctx context.Context, client pipelineClient, repoD
 		seenCursors[response.Cursor] = true
 		cursor = response.Cursor
 	}
-	return nil, fmt.Errorf("exceeded %d pipeline pages while searching for the latest default-branch commit", maxPipelinePages)
+	return nil, fmt.Errorf("exceeded %d pipeline pages while searching for branch %q", maxPipelinePages, branchName)
 }
 
-func latestDefaultBranchPipeline(pipelines []Pipeline, branchName, branchHash string) *Pipeline {
+func latestBranchPipeline(pipelines []Pipeline, branchHash string) *Pipeline {
 	for index := range pipelines {
 		pipeline := &pipelines[index]
-		if branchHash != "" && pipeline.Commit == branchHash {
-			return pipeline
-		}
-		if branchHash == "" && pipelineTargetsBranch(*pipeline, branchName) {
+		if strings.EqualFold(pipeline.Commit, branchHash) {
 			return pipeline
 		}
 	}
 	return nil
-}
-
-func pipelineTargetsBranch(pipeline Pipeline, branchName string) bool {
-	triggerType, _ := pipeline.Trigger["$type"].(string)
-	if triggerType == "org.tangled.event.pullRequest" {
-		targetBranch, _ := pipeline.Trigger["targetBranch"].(string)
-		return targetBranch == branchName
-	}
-	ref, _ := pipeline.Trigger["ref"].(string)
-	return strings.TrimPrefix(ref, "refs/heads/") == branchName
 }
 
 func pipelineHasFailures(pipeline Pipeline) bool {

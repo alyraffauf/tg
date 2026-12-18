@@ -13,7 +13,7 @@ import (
 
 type repoViewService interface {
 	ViewRepo(context.Context, app.Target) (*app.RepoItem, error)
-	PipelineStatus(context.Context, app.Target) (*app.PipelineStatusResult, error)
+	PipelineStatus(context.Context, app.Target, ...app.PipelineStatusOptions) (*app.PipelineStatusResult, error)
 	RepoReadme(context.Context, app.Target) (string, error)
 	ResolveRepoWebURL(context.Context, app.Target) (string, error)
 }

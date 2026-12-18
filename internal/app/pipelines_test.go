@@ -920,6 +920,400 @@ func TestSpindleInfoPublicOnlyBlocksLoopbackAndAllowsApproved(t *testing.T) {
 	}
 }
 
+func TestPipelineStatusBranchSelectionAndFallbacks(t *testing.T) {
+	mainSHA := strings.Repeat("1", 40)
+	featSHA := strings.Repeat("2", 40)
+	target := Target{Handle: "owner.test", Repo: "example"}
+
+	newService := func(git *testGit, client *testPipelineClient) *Service {
+		service := testService(&testPDS{}, git, &testKnot{
+			gitRefs: &knot.GitRefs{
+				DefaultBranch: "main",
+				Refs: map[string]string{
+					"refs/heads/main":    mainSHA,
+					"refs/heads/feature": featSHA,
+				},
+			},
+		})
+		service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+			Knot: "knot.example", Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+		}}}
+		service.spindle = testSpindleFactory{client: client}
+		return service
+	}
+
+	t.Run("explicit branch checks remote branch tip", func(t *testing.T) {
+		git := &testGit{branch: "main"}
+		client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{
+			Pipelines: []spindle.Pipeline{{ID: "p-feat", Commit: featSHA}},
+		}}}
+		service := newService(git, client)
+
+		status, err := service.PipelineStatus(context.Background(), target, PipelineStatusOptions{Branch: "refs/heads/feature"})
+		if err != nil {
+			t.Fatalf("PipelineStatus() error = %v", err)
+		}
+		if status.Branch != "feature" || status.Commit != featSHA || status.Pipeline.ID != "p-feat" {
+			t.Fatalf("status = %+v", status)
+		}
+		if git.branchCalls != 0 {
+			t.Fatalf("CurrentBranch() calls = %d, want 0", git.branchCalls)
+		}
+		if len(client.queryInputs) != 1 || !slices.Equal(client.queryInputs[0].Commits, []string{featSHA}) {
+			t.Fatalf("queryInputs = %+v", client.queryInputs)
+		}
+	})
+
+	t.Run("current branch detection checks checked-out branch", func(t *testing.T) {
+		git := &testGit{branch: "feature"}
+		client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{
+			Pipelines: []spindle.Pipeline{{ID: "p-feat", Commit: featSHA}},
+		}}}
+		service := newService(git, client)
+
+		status, err := service.PipelineStatus(context.Background(), target, PipelineStatusOptions{UseCurrentBranch: true})
+		if err != nil {
+			t.Fatalf("PipelineStatus() error = %v", err)
+		}
+		if status.Branch != "feature" || status.Pipeline.ID != "p-feat" || git.branchCalls != 1 {
+			t.Fatalf("status = %+v branchCalls = %d", status, git.branchCalls)
+		}
+	})
+
+	t.Run("detached HEAD falls back to default branch", func(t *testing.T) {
+		git := &testGit{branchErr: errors.New("no current branch (detached HEAD)")}
+		client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{
+			Pipelines: []spindle.Pipeline{{ID: "p-main", Commit: mainSHA}},
+		}}}
+		service := newService(git, client)
+
+		status, err := service.PipelineStatus(context.Background(), target, PipelineStatusOptions{UseCurrentBranch: true})
+		if err != nil {
+			t.Fatalf("PipelineStatus() error = %v", err)
+		}
+		if status.Branch != "main" || status.Pipeline.ID != "p-main" {
+			t.Fatalf("status = %+v", status)
+		}
+	})
+
+	t.Run("explicit target skips current branch detection", func(t *testing.T) {
+		git := &testGit{branch: "feature"}
+		client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{
+			Pipelines: []spindle.Pipeline{{ID: "p-main", Commit: mainSHA}},
+		}}}
+		service := newService(git, client)
+
+		status, err := service.PipelineStatus(context.Background(), target)
+		if err != nil {
+			t.Fatalf("PipelineStatus() error = %v", err)
+		}
+		if status.Branch != "main" || status.Pipeline.ID != "p-main" || git.branchCalls != 0 {
+			t.Fatalf("status = %+v branchCalls = %d", status, git.branchCalls)
+		}
+	})
+
+	t.Run("unpushed current branch errors instead of showing default branch", func(t *testing.T) {
+		git := &testGit{branch: "local-only"}
+		client := &testPipelineClient{}
+		service := newService(git, client)
+
+		_, err := service.PipelineStatus(context.Background(), target, PipelineStatusOptions{UseCurrentBranch: true})
+		if err == nil || !strings.Contains(err.Error(), `branch "local-only" not found`) || !strings.Contains(err.Error(), "push the branch first") {
+			t.Fatalf("error = %v", err)
+		}
+		if len(client.queryInputs) != 0 {
+			t.Fatalf("unexpected spindle queries: %+v", client.queryInputs)
+		}
+	})
+
+	t.Run("missing explicit branch errors", func(t *testing.T) {
+		service := newService(&testGit{}, &testPipelineClient{})
+		_, err := service.PipelineStatus(context.Background(), target, PipelineStatusOptions{Branch: "missing"})
+		if err == nil || !strings.Contains(err.Error(), `branch "missing" not found`) {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("invalid branch name errors before network calls", func(t *testing.T) {
+		service := newService(&testGit{}, &testPipelineClient{})
+		for _, bad := range []string{"   ", "refs/heads/"} {
+			if _, err := service.PipelineStatus(context.Background(), target, PipelineStatusOptions{Branch: bad}); err == nil {
+				t.Fatalf("Branch=%q succeeded, want error", bad)
+			}
+		}
+	})
+
+	t.Run("missing pipeline on named branch includes branch name", func(t *testing.T) {
+		client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{Pipelines: nil}}}
+		service := newService(&testGit{}, client)
+		_, err := service.PipelineStatus(context.Background(), target, PipelineStatusOptions{Branch: "feature"})
+		if err == nil || !strings.Contains(err.Error(), `branch "feature"`) {
+			t.Fatalf("error = %v", err)
+		}
+	})
+
+	t.Run("default branch without head commit errors before querying spindle", func(t *testing.T) {
+		client := &testPipelineClient{}
+		service := testService(&testPDS{}, &testGit{}, &testKnot{
+			gitRefs: &knot.GitRefs{
+				DefaultBranch: "main",
+				Refs:          map[string]string{},
+			},
+		})
+		service.appview = testAppview{repo: &tangled.Repo{Value: tangled.RepoMetadata{
+			Knot: "knot.example", Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+		}}}
+		service.spindle = testSpindleFactory{client: client}
+
+		_, err := service.PipelineStatus(context.Background(), target)
+		if err == nil || !strings.Contains(err.Error(), `default branch "main" has no head commit`) {
+			t.Fatalf("error = %v", err)
+		}
+		if len(client.queryInputs) != 0 {
+			t.Fatalf("unexpected spindle queries: %+v", client.queryInputs)
+		}
+	})
+}
+
+func TestListPipelinesResolvesLocalAndRemoteRevisions(t *testing.T) {
+	mainSHA := strings.Repeat("a", 40)
+	headSHA := strings.Repeat("b", 40)
+	remoteOnlySHA := strings.Repeat("c", 40)
+	tagObjectSHA := strings.Repeat("9", 40)
+	tagCommitSHA := strings.Repeat("d", 40)
+	fullSHA := strings.Repeat("e", 64)
+	target := Target{Handle: "owner.test", Repo: "example"}
+
+	newService := func(git *testGit, knotClient *testKnot, client *testPipelineClient) *Service {
+		service := testService(&testPDS{}, git, knotClient)
+		service.appview = testAppview{
+			repo: &tangled.Repo{Value: tangled.RepoMetadata{
+				Knot: "knot.example", Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+			}},
+			refs: map[string]map[string]string{
+				"did:plc:repo": {
+					"refs/tags/v1.0": tagCommitSHA,
+				},
+			},
+		}
+		service.spindle = testSpindleFactory{client: client}
+		return service
+	}
+
+	t.Run("local checkout resolves revisions locally, deduplicates, and falls back to remote refs", func(t *testing.T) {
+		git := &testGit{commits: map[string]string{
+			"HEAD":    headSHA,
+			"bbbbbbb": headSHA,
+		}}
+		knotClient := &testKnot{gitRefs: &knot.GitRefs{
+			DefaultBranch: "main",
+			Refs: map[string]string{
+				"refs/heads/main":        mainSHA,
+				"refs/heads/remote-only": remoteOnlySHA,
+			},
+		}}
+		client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{
+			Pipelines: []spindle.Pipeline{{ID: "p1", Commit: headSHA}},
+		}}}
+		service := newService(git, knotClient, client)
+
+		got, err := service.ListPipelines(context.Background(), target, PipelineListOptions{
+			Commits:     []string{strings.ToUpper(headSHA)},
+			Revisions:   []string{"HEAD", "bbbbbbb", "remote-only", strings.ToUpper(fullSHA)},
+			UseLocalGit: true,
+		})
+		if err != nil {
+			t.Fatalf("ListPipelines() error = %v", err)
+		}
+		if len(got) != 1 || got[0].ID != "p1" {
+			t.Fatalf("got = %+v", got)
+		}
+		wantCommits := []string{headSHA, remoteOnlySHA, fullSHA}
+		if len(client.queryInputs) != 1 || !slices.Equal(client.queryInputs[0].Commits, wantCommits) {
+			t.Fatalf("commits = %q, want %q", client.queryInputs[0].Commits, wantCommits)
+		}
+		if knotClient.gitRefsCalls != 1 {
+			t.Fatalf("GetGitRefs() calls = %d, want 1", knotClient.gitRefsCalls)
+		}
+	})
+
+	t.Run("explicit target resolves branches and peels annotated tags in both spellings without touching local git", func(t *testing.T) {
+		git := &testGit{commits: map[string]string{"HEAD": headSHA, "main": headSHA}}
+		knotClient := &testKnot{gitRefs: &knot.GitRefs{
+			DefaultBranch: "main",
+			Refs: map[string]string{
+				"refs/heads/main": mainSHA,
+				"refs/tags/v1.0":  tagObjectSHA,
+			},
+		}}
+		client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{Pipelines: nil}}}
+		service := newService(git, knotClient, client)
+
+		_, err := service.ListPipelines(context.Background(), target, PipelineListOptions{
+			Revisions:   []string{"HEAD", "main", "v1.0", "refs/tags/v1.0", "refs/heads/main"},
+			UseLocalGit: false,
+		})
+		if err != nil {
+			t.Fatalf("ListPipelines() error = %v", err)
+		}
+		if len(git.resolveCalls) != 0 {
+			t.Fatalf("unexpected local git calls: %q", git.resolveCalls)
+		}
+		if knotClient.gitRefsCalls != 1 {
+			t.Fatalf("GetGitRefs() calls = %d, want 1", knotClient.gitRefsCalls)
+		}
+		wantCommits := []string{mainSHA, tagCommitSHA}
+		if !slices.Equal(client.queryInputs[0].Commits, wantCommits) {
+			t.Fatalf("commits = %q, want %q", client.queryInputs[0].Commits, wantCommits)
+		}
+	})
+
+	t.Run("direct knot mode peels remote annotated tags via ListCommits", func(t *testing.T) {
+		knotClient := &testKnot{
+			records: map[string]*atproto.GetRecordOutput{
+				tangled.RepoCollection + "/self": {
+					URI: "at://did:plc:repo/org.tangled.repo.manifest/self",
+					Value: map[string]any{
+						"$type":   tangled.RepoCollection,
+						"name":    "example",
+						"spindle": "spindle.example",
+						"declaration": map[string]any{
+							"owner": "did:plc:owner",
+							"name":  "example",
+						},
+					},
+				},
+			},
+			gitRefs: &knot.GitRefs{
+				DefaultBranch: "main",
+				Refs: map[string]string{
+					"refs/heads/main": mainSHA,
+					"refs/tags/v1.0":  tagObjectSHA,
+				},
+			},
+			gitCommits: &knot.GitCommitList{
+				Commits: []knot.GitCommit{{Hash: tagCommitSHA}},
+			},
+		}
+		client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{Pipelines: nil}}}
+		service := newService(&testGit{}, knotClient, client)
+		service.readVia = "knot"
+
+		_, err := service.ListPipelines(context.Background(), Target{RepoDID: "did:plc:repo"}, PipelineListOptions{
+			Revisions: []string{"v1.0", "refs/tags/v1.0"},
+		})
+		if err != nil {
+			t.Fatalf("ListPipelines() error = %v", err)
+		}
+		if !slices.Equal(client.queryInputs[0].Commits, []string{tagCommitSHA}) {
+			t.Fatalf("commits = %q, want [%s]", client.queryInputs[0].Commits, tagCommitSHA)
+		}
+	})
+
+	t.Run("tag peeling failure returns an actionable error instead of querying tag object ID", func(t *testing.T) {
+		knotClient := &testKnot{gitRefs: &knot.GitRefs{
+			DefaultBranch: "main",
+			Refs: map[string]string{
+				"refs/heads/main": mainSHA,
+				"refs/tags/v1.0":  tagObjectSHA,
+			},
+		}}
+		client := &testPipelineClient{}
+		service := newService(&testGit{}, knotClient, client)
+		service.appview = testAppview{
+			repo: &tangled.Repo{Value: tangled.RepoMetadata{
+				Knot: "knot.example", Spindle: optionalString("spindle.example"), RepoDid: optionalString("did:plc:repo"),
+			}},
+			refErr: errors.New("appview unavailable"),
+		}
+
+		for _, rev := range []string{"v1.0", "refs/tags/v1.0"} {
+			_, err := service.ListPipelines(context.Background(), target, PipelineListOptions{Revisions: []string{rev}})
+			if err == nil || !strings.Contains(err.Error(), "resolve tag") || !strings.Contains(err.Error(), "appview unavailable") {
+				t.Fatalf("rev=%q error = %v", rev, err)
+			}
+		}
+		if len(client.queryInputs) != 0 {
+			t.Fatalf("unexpected spindle queries: %+v", client.queryInputs)
+		}
+	})
+
+	t.Run("checkout fallback preserves Knot/auth error for unauthorized private repository", func(t *testing.T) {
+		git := &testGit{commits: map[string]string{}}
+		knotClient := &testKnot{}
+		service := newService(git, knotClient, &testPipelineClient{})
+		service.sessions = &peekingTestSessions{}
+		service.appview = testAppview{repo: &tangled.Repo{
+			Value: tangled.RepoMetadata{
+				Knot:    "knot.example",
+				Spindle: optionalString("spindle.example"),
+				RepoDid: optionalString("did:plc:repo"),
+			},
+			Manifest: tangled.Manifest{Visibility: "private"},
+		}}
+
+		_, err := service.ListPipelines(context.Background(), target, PipelineListOptions{
+			Revisions:   []string{"remote-only"},
+			UseLocalGit: true,
+		})
+		if err == nil || !errors.Is(err, ErrNotAuthenticated) {
+			t.Fatalf("error = %v, want wrapped ErrNotAuthenticated", err)
+		}
+	})
+
+	t.Run("full SHA revision skips both local git and remote refs", func(t *testing.T) {
+		git := &testGit{}
+		knotClient := &testKnot{}
+		client := &testPipelineClient{responses: []*spindle.QueryPipelinesOutput{{Pipelines: nil}}}
+		service := newService(git, knotClient, client)
+
+		_, err := service.ListPipelines(context.Background(), target, PipelineListOptions{
+			Revisions: []string{strings.ToUpper(fullSHA)},
+		})
+		if err != nil {
+			t.Fatalf("ListPipelines() error = %v", err)
+		}
+		if len(git.resolveCalls) != 0 || knotClient.gitRefsCalls != 0 {
+			t.Fatalf("resolveCalls=%q gitRefsCalls=%d, want 0", git.resolveCalls, knotClient.gitRefsCalls)
+		}
+		if !slices.Equal(client.queryInputs[0].Commits, []string{fullSHA}) {
+			t.Fatalf("commits = %q", client.queryInputs[0].Commits)
+		}
+	})
+
+	t.Run("ambiguous remote branch and tag requires full ref", func(t *testing.T) {
+		knotClient := &testKnot{gitRefs: &knot.GitRefs{
+			DefaultBranch: "main",
+			Refs: map[string]string{
+				"refs/heads/release": mainSHA,
+				"refs/tags/release":  tagObjectSHA,
+			},
+		}}
+		service := newService(&testGit{}, knotClient, &testPipelineClient{})
+		_, err := service.ListPipelines(context.Background(), target, PipelineListOptions{
+			Revisions: []string{"release"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "ambiguous") {
+			t.Fatalf("error = %v, want ambiguous error", err)
+		}
+	})
+
+	t.Run("unknown remote revision and empty revision fail clearly", func(t *testing.T) {
+		knotClient := &testKnot{gitRefs: &knot.GitRefs{
+			DefaultBranch: "main",
+			Refs:          map[string]string{"refs/heads/main": mainSHA},
+		}}
+		service := newService(&testGit{}, knotClient, &testPipelineClient{})
+		if _, err := service.ListPipelines(context.Background(), target, PipelineListOptions{Revisions: []string{"  "}}); err == nil {
+			t.Fatal("blank revision succeeded, want error")
+		}
+		_, err := service.ListPipelines(context.Background(), target, PipelineListOptions{Revisions: []string{"HEAD~1"}})
+		if err == nil || !strings.Contains(err.Error(), "not found in remote refs") {
+			t.Fatalf("error = %v", err)
+		}
+	})
+}
+
 func TestPipelineSucceeded(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -14,24 +15,32 @@ var errPipelineFailed = errors.New("pipeline failed")
 
 type pipelineStatusService interface {
 	TargetFromCWD(context.Context) (app.Target, error)
-	PipelineStatus(context.Context, app.Target) (*app.PipelineStatusResult, error)
+	PipelineStatus(context.Context, app.Target, ...app.PipelineStatusOptions) (*app.PipelineStatusResult, error)
 	PipelineStatuses(context.Context, app.Target, []string) (*app.PipelineStatusesResult, error)
 }
 
 func newPipelineStatusCommand(service pipelineStatusService) *cobra.Command {
 	var commits []string
+	var branch string
 	var exitStatus bool
 	command := &cobra.Command{
 		Use:   "status [handle/repo]",
-		Short: "Show the latest pipeline status",
-		Long: `Show the pipeline for the latest commit on a repository's default branch,
-or batch-query the latest pipeline status for one or more commits with --commit.
+		Short: "Show the latest pipeline status on a branch",
+		Long: `Show the latest pipeline for the tip commit of a branch, or batch-query
+the latest pipeline status for one or more commits with --commit.
 
-Without a repository, tg uses the origin remote in the current directory.
+Without --branch, tg checks the branch currently checked out when the
+repository is detected from the current directory, falling back to the
+repository's default branch when HEAD is detached or when a repository is
+passed explicitly. The pipeline is the newest one on the pushed tip commit.
 With --exit-status, tg exits with status 1 if the pipeline did not succeed
 (or, with --commit, if any requested commit has no succeeding pipeline).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			branchChanged := cmd.Flags().Changed("branch")
+			if err := validatePipelineStatusFlags(branchChanged, branch, commits); err != nil {
+				return err
+			}
 			target, err := resolveTarget(cmd.Context(), args, service)
 			if err != nil {
 				return err
@@ -39,12 +48,26 @@ With --exit-status, tg exits with status 1 if the pipeline did not succeed
 			if len(commits) > 0 {
 				return runPipelineStatuses(cmd, service, target, commits, exitStatus)
 			}
-			return runPipelineStatus(cmd, service, target, exitStatus)
+			return runPipelineBranchStatus(cmd, service, target, app.PipelineStatusOptions{
+				Branch:           branch,
+				UseCurrentBranch: len(args) == 0 && !branchChanged,
+			}, exitStatus)
 		},
 	}
+	command.Flags().StringVarP(&branch, "branch", "b", "", "Branch to check (defaults to current checkout branch, or repository default branch)")
 	command.Flags().StringArrayVar(&commits, "commit", nil, "Check latest pipeline status for a commit SHA (repeat for multiple commits)")
 	command.Flags().BoolVar(&exitStatus, "exit-status", false, "Exit with status 1 if the pipeline did not succeed")
 	return command
+}
+
+func validatePipelineStatusFlags(branchChanged bool, branch string, commits []string) error {
+	if branchChanged && len(commits) > 0 {
+		return errors.New("cannot combine --branch with --commit")
+	}
+	if branchChanged && strings.TrimSpace(branch) == "" {
+		return errors.New("branch name cannot be empty")
+	}
+	return nil
 }
 
 func runPipelineStatuses(cmd *cobra.Command, service pipelineStatusService, target app.Target, commits []string, exitStatus bool) error {
@@ -63,8 +86,8 @@ func runPipelineStatuses(cmd *cobra.Command, service pipelineStatusService, targ
 	return nil
 }
 
-func runPipelineStatus(cmd *cobra.Command, service pipelineStatusService, target app.Target, exitStatus bool) error {
-	status, err := service.PipelineStatus(cmd.Context(), target)
+func runPipelineBranchStatus(cmd *cobra.Command, service pipelineStatusService, target app.Target, opts app.PipelineStatusOptions, exitStatus bool) error {
+	status, err := service.PipelineStatus(cmd.Context(), target, opts)
 	if err != nil {
 		return err
 	}

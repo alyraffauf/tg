@@ -85,7 +85,7 @@ func (f *fakeWebService) ViewRepo(context.Context, app.Target) (*app.RepoItem, e
 	return nil, errors.New("unexpected ViewRepo call")
 }
 
-func (f *fakeWebService) PipelineStatus(context.Context, app.Target) (*app.PipelineStatusResult, error) {
+func (f *fakeWebService) PipelineStatus(context.Context, app.Target, ...app.PipelineStatusOptions) (*app.PipelineStatusResult, error) {
 	return nil, errors.New("unexpected PipelineStatus call")
 }
 

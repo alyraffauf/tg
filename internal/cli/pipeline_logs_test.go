@@ -26,7 +26,7 @@ func (service *recordingPipelineLogsService) TargetFromCWD(context.Context) (app
 	return app.Target{}, errors.New("unexpected target detection")
 }
 
-func (service *recordingPipelineLogsService) PipelineStatus(context.Context, app.Target) (*app.PipelineStatusResult, error) {
+func (service *recordingPipelineLogsService) PipelineStatus(context.Context, app.Target, ...app.PipelineStatusOptions) (*app.PipelineStatusResult, error) {
 	if service.statusResult != nil || service.statusErr != nil {
 		return service.statusResult, service.statusErr
 	}

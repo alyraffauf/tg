@@ -40,7 +40,7 @@ func (c *Client) ResolveCommit(ctx context.Context, dir, revision string) (strin
 	if strings.TrimSpace(revision) == "" || strings.HasPrefix(revision, "-") {
 		return "", fmt.Errorf("invalid revision %q", revision)
 	}
-	commit, err := c.gitOutput(ctx, dir, "rev-parse", "--verify", "--end-of-options", revision+"^{commit}")
+	commit, err := c.gitOutput(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", revision+"^{commit}")
 	if err != nil {
 		return "", fmt.Errorf("resolve commit %q in %q: %w", revision, dir, err)
 	}

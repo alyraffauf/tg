@@ -2,12 +2,61 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/alyraffauf/tg/internal/app"
 )
+
+type recordingPipelineListService struct {
+	cwdTarget app.Target
+	target    app.Target
+	opts      app.PipelineListOptions
+}
+
+func (s *recordingPipelineListService) TargetFromCWD(context.Context) (app.Target, error) {
+	return s.cwdTarget, nil
+}
+
+func (s *recordingPipelineListService) ListPipelines(_ context.Context, target app.Target, opts ...app.PipelineListOptions) ([]app.Pipeline, error) {
+	s.target = target
+	if len(opts) > 0 {
+		s.opts = opts[0]
+	}
+	return nil, nil
+}
+
+func TestPipelineListRevisionFlagRouting(t *testing.T) {
+	t.Run("CWD target enables local git resolution", func(t *testing.T) {
+		service := &recordingPipelineListService{cwdTarget: app.Target{Handle: "aly.gg", Repo: "tg"}}
+		command := newPipelineListCommand(service)
+		command.SetOut(&bytes.Buffer{})
+		command.SetArgs([]string{"-r", "HEAD", "--revision", "main"})
+		if err := command.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if service.target.String() != "aly.gg/tg" || !service.opts.UseLocalGit || !slices.Equal(service.opts.Revisions, []string{"HEAD", "main"}) {
+			t.Fatalf("target=%s opts=%+v", service.target, service.opts)
+		}
+	})
+
+	t.Run("explicit target disables local git resolution", func(t *testing.T) {
+		commit := strings.Repeat("a", 40)
+		service := &recordingPipelineListService{}
+		command := newPipelineListCommand(service)
+		command.SetOut(&bytes.Buffer{})
+		command.SetArgs([]string{"aly.gg/tg", "--revision", "master", "--commit", commit})
+		if err := command.Execute(); err != nil {
+			t.Fatalf("Execute() error = %v", err)
+		}
+		if service.target.String() != "aly.gg/tg" || service.opts.UseLocalGit || !slices.Equal(service.opts.Revisions, []string{"master"}) || !slices.Equal(service.opts.Commits, []string{commit}) {
+			t.Fatalf("target=%s opts=%+v", service.target, service.opts)
+		}
+	})
+}
 
 func TestRenderPipelineList(t *testing.T) {
 	var output bytes.Buffer

@@ -120,7 +120,9 @@ tg pr merge <key> --rebase --json
 Filter pipelines, batch-check commits, inspect the configured Spindle, stream logs, or trigger manual runs:
 
 ```bash
-tg pipeline list --commit <40-char-sha> --trigger push --limit 10 --json
+tg pipeline list --revision HEAD --trigger push --limit 10 --json
+tg pipeline list --commit <40-char-sha> --json
+tg pipeline status --branch main --json
 tg pipeline status --commit <sha1> --commit <sha2> --json
 tg pipeline status --exit-status
 tg pipeline status --commit <sha1> --commit <sha2> --exit-status
@@ -132,7 +134,7 @@ tg pipeline trigger <revision> --ref main -w deploy.yml -i ENVIRONMENT=staging -
 tg pipeline retry <id> --failed --json
 ```
 
-Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Use `tg pipeline status --json` for that pipeline. Both `tg pipeline status` and `tg pipeline logs` exit 0 by default; pass `--exit-status` (in either default-branch or `--commit` mode) to exit with status 1 when a pipeline or any selected workflow did not succeed.
+Parse logs as one JSON event per line. Without an ID, logs select the default branch's latest pipeline. Without `--branch`, `tg pipeline status` checks the checked-out branch in a local checkout and falls back to the repository's default branch (or uses the default branch when a repository is passed explicitly). Both `tg pipeline status` and `tg pipeline logs` exit 0 by default; pass `--exit-status` (in branch or `--commit` mode) to exit with status 1 when a pipeline or any selected workflow did not succeed.
 
 ## Inspect actors, knots, identities, records, and live streams
 

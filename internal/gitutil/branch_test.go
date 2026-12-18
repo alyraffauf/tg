@@ -114,6 +114,10 @@ func TestResolveCommitHandlesRevisionsAndRejectsOptions(t *testing.T) {
 	if err != nil || gotHead != secondCommit {
 		t.Fatalf("ResolveCommit(HEAD) = (%q, %v), want %q", gotHead, err, secondCommit)
 	}
+	gotShort, err := client.ResolveCommit(t.Context(), repoDir, secondCommit[:7])
+	if err != nil || gotShort != secondCommit {
+		t.Fatalf("ResolveCommit(short) = (%q, %v), want %q", gotShort, err, secondCommit)
+	}
 	gotParent, err := client.ResolveCommit(t.Context(), repoDir, "HEAD~1")
 	if err != nil || gotParent != rootCommit {
 		t.Fatalf("ResolveCommit(HEAD~1) = (%q, %v), want %q", gotParent, err, rootCommit)

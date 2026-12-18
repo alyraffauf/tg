@@ -298,6 +298,8 @@ async def test_label_edit_without_a_change_does_not_launch_tg(
             },
         ),
         ("trigger_pipeline", {"repo": "alice.example/repo", "revision": "main"}),
+        ("pipeline_status", {"repo": "alice.example/repo", "branch": "   "}),
+        ("list_pipelines", {"repo": "alice.example/repo", "revisions": ["  "]}),
     ],
 )
 async def test_invalid_inputs_do_not_launch_tg(
@@ -1496,6 +1498,7 @@ async def test_pipeline_filters_statuses_and_spindle_info(
         {
             "repo": "alice.example/repo",
             "commits": [commit],
+            "revisions": ["main", "v0.12.0"],
             "triggers": ["pr", "manual"],
             "limit": 5,
         },
@@ -1505,10 +1508,33 @@ async def test_pipeline_filters_statuses_and_spindle_info(
         "pipeline",
         "list",
         f"--commit={commit}",
+        "--revision=main",
+        "--revision=v0.12.0",
         "--trigger=pr",
         "--trigger=manual",
         "--limit",
         "5",
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(
+        stdout=json.dumps(
+            {"id": "p-branch", "commit": commit, "trigger": {}, "workflows": []}
+        ),
+        exit_code=0,
+    )
+    branch_status = await client.call_tool(
+        "pipeline_status",
+        {"repo": "alice.example/repo", "branch": "feat/ci"},
+    )
+    assert branch_status.structured_content is not None
+    assert branch_status.structured_content["id"] == "p-branch"
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pipeline",
+        "status",
+        "--branch=feat/ci",
         "--",
         "alice.example/repo",
     ]
@@ -1522,7 +1548,7 @@ async def test_pipeline_filters_statuses_and_spindle_info(
         {"repo": "alice.example/repo", "commits": [commit]},
     )
     assert statuses.structured_content == {"items": [], "hasFailures": False}
-    assert fake_tg.requests[1]["arguments"] == [
+    assert fake_tg.requests[2]["arguments"] == [
         "--json",
         "pipeline",
         "status",
@@ -1547,7 +1573,7 @@ async def test_pipeline_filters_statuses_and_spindle_info(
     info = await client.call_tool("spindle_info", {"host": "spindle.example"})
     assert info.structured_content is not None
     assert info.structured_content["healthy"] is True
-    assert fake_tg.requests[2]["arguments"] == [
+    assert fake_tg.requests[3]["arguments"] == [
         "--json",
         "pipeline",
         "spindle",
