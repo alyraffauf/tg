@@ -95,13 +95,17 @@ func (t *Tangled) ListReactions(ctx context.Context, subject string) ([]Reaction
 	})
 }
 
-// CountStars returns the number of stars for a repository DID.
+// CountStars counts distinct accounts, as Tangled's repository view does.
 func (t *Tangled) CountStars(ctx context.Context, subject string) (int64, error) {
 	var result struct {
-		Count int64 `json:"count"`
+		Count           int64  `json:"count"`
+		DistinctAuthors *int64 `json:"distinctAuthors"`
 	}
 	if err := t.Client.Get(ctx, syntax.NSID("org.tangled.feed.countStars"), map[string]any{"subject": subject}, &result); err != nil {
 		return 0, fmt.Errorf("count stars for %q: %w", subject, err)
+	}
+	if result.DistinctAuthors != nil {
+		return *result.DistinctAuthors, nil
 	}
 	return result.Count, nil
 }

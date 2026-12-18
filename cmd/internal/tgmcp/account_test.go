@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -292,13 +293,27 @@ func TestListReposByAccountDID(t *testing.T) {
 	setupAccounts(t)
 	t.Chdir(t.TempDir())
 	appview := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/xrpc/org.tangled.feed.countStars" {
+			switch r.URL.Query().Get("subject") {
+			case "did:example:repo":
+				_, _ = w.Write([]byte(`{"count":405,"distinctAuthors":401}`))
+			case "did:example:other":
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			default:
+				t.Errorf("unexpected star query %s", r.URL)
+			}
+			return
+		}
 		if r.URL.Path != "/xrpc/org.tangled.repo.listRepos" || r.URL.Query().Get("subject") != "did:example:bob" {
 			t.Errorf("unexpected repo query %s", r.URL)
 		}
-		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"items":[{
 			"uri":"at://did:example:repo/org.tangled.repo.manifest/self",
 			"value":{"$type":"org.tangled.repo.manifest","declaration":{"owner":"did:example:bob","name":"demo"}}
+		},{
+			"uri":"at://did:example:other/org.tangled.repo.manifest/self",
+			"value":{"$type":"org.tangled.repo.manifest","declaration":{"owner":"did:example:bob","name":"other"}}
 		}]}`))
 	}))
 	defer appview.Close()
@@ -314,9 +329,20 @@ func TestListReposByAccountDID(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		items := result.StructuredContent.(map[string]any)["items"].([]any)
-		if len(items) != 1 || items[0].(map[string]any)["author"] != "did:example:bob" {
+		output := result.StructuredContent.(map[string]any)
+		items := output["items"].([]any)
+		if len(items) != 2 || items[0].(map[string]any)["author"] != "did:example:bob" || items[0].(map[string]any)["stars"] != int64(401) {
 			t.Fatalf("unexpected repositories %v", items)
+		}
+		var warned bool
+		for _, value := range output["warnings"].([]any) {
+			warning := value.(map[string]any)
+			if warning["uri"] == items[1].(map[string]any)["uri"] && strings.Contains(warning["error"].(string), "count stars") {
+				warned = true
+			}
+		}
+		if !warned {
+			t.Fatalf("missing star count warning for second repository: %v", output["warnings"])
 		}
 	}
 }

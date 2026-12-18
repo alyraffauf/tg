@@ -729,6 +729,7 @@ func TestDeleteRepoRejectsChangedDeclarationBeforeDeletingAnything(t *testing.T)
 func TestViewRepoExposesMetadataAndSource(t *testing.T) {
 	service, _, _ := migrationService(t)
 	view := service.Appview.(testAppview)
+	view.stars = 73
 	view.repo = &tangled.Repo{
 		URI:      "at://did:plc:repo/org.tangled.repo.manifest/self",
 		OwnerDID: "did:plc:owner",
@@ -756,7 +757,7 @@ func TestViewRepoExposesMetadataAndSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ViewRepo() error = %v", err)
 	}
-	if item.Website != "https://tg.example" || item.Spindle != "did:web:spindle.example" || item.ContributionPolicy != "members" {
+	if item.Stars != 73 || item.Website != "https://tg.example" || item.Spindle != "did:web:spindle.example" || item.ContributionPolicy != "members" {
 		t.Fatalf("item = %+v", item)
 	}
 	if !reflect.DeepEqual(item.Topics, []string{"go", "cli"}) {
