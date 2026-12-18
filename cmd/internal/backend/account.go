@@ -14,6 +14,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/alyraffauf/tg"
 	"github.com/alyraffauf/tg/atproto"
@@ -615,6 +616,15 @@ func (s *Client) AddSSHKeyFile(ctx context.Context, keyPath, title string) (*SSH
 
 // AddSSHKey writes a new org.tangled.key.sshKey record.
 func (s *Client) AddSSHKey(ctx context.Context, name, key string) (*SSHKeyAddResult, error) {
+	// ParseAuthorizedKey skips invalid lines, so require a single line first.
+	key = strings.TrimSpace(key)
+	if strings.ContainsAny(key, "\r\n") {
+		return nil, errors.New("expected one SSH public key")
+	}
+	public, _, options, _, err := ssh.ParseAuthorizedKey([]byte(key))
+	if err != nil || len(options) != 0 {
+		return nil, errors.New("expected one SSH public key without options")
+	}
 	atClient, did, err := s.AuthenticatedPDS(ctx)
 	if err != nil {
 		return nil, err
@@ -625,7 +635,7 @@ func (s *Client) AddSSHKey(ctx context.Context, name, key string) (*SSHKeyAddRes
 		Rkey:       string(syntax.NewTIDNow(0)),
 		Record: currentlex.KeySshKey{
 			LexiconTypeID: sshKeyCollection,
-			PublicKey:     key,
+			PublicKey:     strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))),
 			Name:          name,
 			CreatedAt:     time.Now().UTC().Format(time.RFC3339),
 		},

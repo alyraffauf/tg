@@ -966,7 +966,8 @@ func newSSHKeyAddCommand(service *app.Service) *cobra.Command {
 		Short: "Add an SSH key",
 		Long: `Add an SSH public key to your Tangled account.
 
-The key file defaults to ~/.ssh/id_ed25519.pub. Run "tg auth login" first.`,
+The file must contain one OpenSSH public key without options. The key comment
+stays local. The file defaults to ~/.ssh/id_ed25519.pub. Run "tg auth login" first.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := termui.PreflightWriteTemplate(cmd, termui.SlotCreated); err != nil {
