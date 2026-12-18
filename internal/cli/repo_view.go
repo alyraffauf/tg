@@ -11,17 +11,38 @@ import (
 	"github.com/alyraffauf/tg/internal/app"
 )
 
-func newRepoViewCommand(service *app.Service) *cobra.Command {
+type repoViewService interface {
+	ViewRepo(context.Context, app.Target) (*app.RepoItem, error)
+	PipelineStatus(context.Context, app.Target, ...app.PipelineStatusOptions) (*app.PipelineStatusResult, error)
+	RepoReadme(context.Context, app.Target) (string, error)
+	ResolveRepoWebURL(context.Context, app.Target) (string, error)
+}
+
+func newRepoViewCommand(service repoViewService) *cobra.Command {
+	var openWeb bool
+
 	command := &cobra.Command{
 		Use:   "view <handle/repo | repo-did>",
 		Short: "View a repository",
-		Long:  `View a repository and its latest pipeline status, when available.`,
+		Long:  `View a repository and its latest pipeline status, when available. Pass --web to open the repository in your browser instead of printing it.`,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if openWeb {
+				if err := rejectWebOutputConflict(cmd); err != nil {
+					return err
+				}
+			}
 			ctx := cmd.Context()
 			target, err := app.ParseTarget(args[0])
 			if err != nil {
 				return err
+			}
+			if openWeb {
+				targetURL, urlErr := service.ResolveRepoWebURL(ctx, target)
+				if urlErr != nil {
+					return urlErr
+				}
+				return openInBrowser(cmd, targetURL)
 			}
 			item, err := service.ViewRepo(ctx, target)
 			if err != nil {
@@ -41,10 +62,11 @@ func newRepoViewCommand(service *app.Service) *cobra.Command {
 			})
 		},
 	}
+	command.Flags().BoolVarP(&openWeb, "web", "w", false, "Open the repository in your browser")
 	return command
 }
 
-func loadRepoReadme(ctx context.Context, service *app.Service, target app.Target, errOut io.Writer) string {
+func loadRepoReadme(ctx context.Context, service repoViewService, target app.Target, errOut io.Writer) string {
 	readme, err := service.RepoReadme(ctx, target)
 	if err != nil {
 		renderWarning(errOut, fmt.Sprintf("readme unavailable: %v", err))

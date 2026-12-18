@@ -76,6 +76,29 @@ tg record list aly.gg org.tangled.repo.declaration --limit 25
 tg record history at://did:plc:g5uweck3xar3m745g43giuhr/org.tangled.track.ticket/114 --values
 ```
 
+## Generic appview XRPC calls (`tg api`)
+
+Call Bobbin XRPC GET queries and unauthenticated POST procedures directly with `tg api` (alias `tg xrpc`):
+
+```bash
+# Unparameterized GET
+tg api org.tangled.bobbin.getCoverage
+
+# GET with repeatable query fields (repeat a key for array parameters)
+tg api org.tangled.repo.listIssues -f subject=did:plc:g5uweck3xar3m745g43giuhr -f state=open -f limit=10
+tg api org.tangled.repo.getReposByRepoDids -f dids=did:plc:g5uweck3xar3m745g43giuhr -f dids=did:plc:j5hmlfdrwkvtxm7cjmu7j2is
+
+# Unauthenticated POST with JSON body fields (valid JSON values stay typed; other values become strings)
+tg api -X post org.tangled.query.enrichResponse \
+  -f xrpc=org.tangled.bobbin.getCoverage \
+  -f enrich='[]'
+
+# Wrap the response with HTTP status and content type metadata
+tg api org.tangled.bobbin.getCoverage --json
+```
+
+GET requests honor `--read-auth` and `--anonymous`. POST requests are sent without viewer or service auth, so authenticated procedures (such as viewer-scoped enrichment or Pocket writes) require a dedicated command or authenticated client.
+
 ## Live Jetstream streaming
 
 `tg stream` connects to Tangled's Jetstream firehose
@@ -123,3 +146,34 @@ subscription before ticket-scoped matching runs (for example,
 records are not ticket-scoped).
 
 Jetstream is public-only; `tg stream` rejects private repositories explicitly.
+
+## Opening resources in a browser
+
+Open repositories, issues, pull requests, individual comments, or CI pipelines
+on `tangled.org` with `--web` (`-w`) or `tg browse`:
+
+```bash
+# Open a repository, issue, pull request, or pipeline workflow directly
+tg repo view aly.gg/tg --web
+tg issue view 109 -R aly.gg/tg --web
+tg pr view 123 -R aly.gg/tg --web
+tg pipeline view 3n4vbepgd4m22 -R aly.gg/tg --web
+tg pipeline view 3n4vbepgd4m22 -R aly.gg/tg --web --workflow test.yml
+
+# Open any resource (including an individual comment) via tg browse
+tg browse aly.gg/tg
+tg browse aly.gg/tg --issue 109
+tg browse aly.gg/tg --pr 123
+tg browse aly.gg/tg --comment 3n45dvaryg4uu
+tg browse --comment at://did:plc:g5uweck3xar3m745g43giuhr/org.tangled.feed.comment/3n45dvaryg4uu
+tg browse aly.gg/tg --pipeline 3n4vbepgd4m22 --workflow test.yml
+
+# Print the resolved URL instead of launching a browser (supports --json)
+tg browse aly.gg/tg --comment 3n45dvaryg4uu --no-browser
+tg browse aly.gg/tg --comment 3n45dvaryg4uu --no-browser --json
+```
+
+Comment links resolve the comment record on the repository's Knot and anchor to
+`#comment-<rkey>` on its parent issue or pull request. Pipeline links open the
+selected workflow (or the first workflow by default, falling back to
+`/<owner>/<repo>/pipelines` when a pipeline has no workflows).

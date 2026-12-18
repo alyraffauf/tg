@@ -72,6 +72,9 @@ func renderViewMarkdownValue(writer io.Writer, data any) (bool, error) {
 	case app.PullDiffResult:
 		_, err := io.WriteString(writer, markdownCodeBlock("diff", v.Patch))
 		return true, err
+	case *app.BrowseResult:
+		_, err := fmt.Fprintln(writer, v.URL)
+		return true, err
 	default:
 		return false, nil
 	}
@@ -1364,6 +1367,8 @@ func renderInspectMarkdownValue(writer io.Writer, data any) (bool, error) {
 	case *app.SkillPathResult:
 		_, err := io.WriteString(writer, markdownCode(v.Path)+"\n")
 		return true, err
+	case *app.APIResult:
+		return true, renderAPIResultMarkdown(writer, v)
 	default:
 		return false, nil
 	}
@@ -1631,4 +1636,32 @@ func renderGitArchiveMarkdown(writer io.Writer, res *app.GitArchiveResult) error
 		{"Source", escapeMarkdownInline(res.Source)},
 		{"Bytes", strconv.FormatInt(res.Bytes, 10)},
 	})
+}
+
+func renderAPIResultMarkdown(writer io.Writer, res *app.APIResult) error {
+	fields := []detailField{
+		{"NSID", markdownCode(res.NSID)},
+		{"Method", markdownCode(res.Method)},
+		{"Status", strconv.Itoa(res.Status)},
+	}
+	if res.ContentType != "" {
+		fields = append(fields, detailField{"Content Type", markdownCode(sanitizeTerminalText(res.ContentType))})
+	}
+	if res.Encoding != "" {
+		fields = append(fields, detailField{"Encoding", escapeMarkdownInline(res.Encoding)})
+	}
+	if err := renderMarkdownFields(writer, "XRPC Response", fields); err != nil {
+		return err
+	}
+	if len(res.Data) > 0 {
+		body := escapeJSONTerminalControls(formatBoundedJSON(res.Data))
+		_, err := io.WriteString(writer, "\n"+markdownCodeBlock("json", body))
+		return err
+	}
+	if res.Body != "" {
+		body := escapeTerminalControls([]byte(res.Body))
+		_, err := io.WriteString(writer, "\n"+markdownCodeBlock("", body))
+		return err
+	}
+	return nil
 }

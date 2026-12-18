@@ -685,6 +685,7 @@ type testAppview struct {
 	actorMatches         []tangled.ActorMatch
 	actorMatchesErr      error
 	labelDefinitionsHook func(repoDID string) (*tangled.LabelDefinitionList, error)
+	xrpcHook             func(tangled.XRPCRequest) (*tangled.XRPCResponse, error)
 }
 
 func (a testAppview) GetRepo(_ context.Context, uri string) (*tangled.Repo, error) {
@@ -885,6 +886,13 @@ func (a testAppview) DeletePocketRecord(_ context.Context, _, collection, rkey s
 		delete(a.pocket, collection+"/"+rkey)
 	}
 	return nil
+}
+
+func (a testAppview) DoXRPC(_ context.Context, req tangled.XRPCRequest) (*tangled.XRPCResponse, error) {
+	if a.xrpcHook != nil {
+		return a.xrpcHook(req)
+	}
+	return nil, errors.New("not implemented")
 }
 
 const testCID = "bafybeigdyrzt5m6b5nkn55vsgzzfw5cfs2tidw6zqugycdkyybf2z7kz4q"

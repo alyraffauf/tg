@@ -13,6 +13,7 @@ from tgmcp.models import (
     ActorActivityResult,
     ActorProfileResult,
     ActorSearchResult,
+    APIResult,
     AttestationListResult,
     AttestationRetryResult,
     AuthAccountListResult,
@@ -962,6 +963,21 @@ type AbsolutePath = Annotated[
     str, Field(description="Absolute path on the server's filesystem", pattern=r"^/")
 ]
 type NonEmptyText = Annotated[str, Field(min_length=1)]
+type XRPCNSID = Annotated[
+    str,
+    Field(
+        description="ATProto XRPC NSID, such as org.tangled.repo.listIssues",
+        max_length=317,
+        pattern=r"^[a-zA-Z](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+\.[a-zA-Z][a-zA-Z0-9]{0,62}$",
+    ),
+]
+type APIField = Annotated[
+    str,
+    Field(
+        description="Query parameter for GET or top-level JSON field for POST as KEY=VALUE",
+        pattern=r"^[^=]+=[\s\S]*$",
+    ),
+]
 
 
 def optional_flags(**values: str | int | None) -> list[str]:
@@ -1605,3 +1621,20 @@ async def repo_branches(
         ["repo", "branches", *optional_flags(limit=limit), "--", repo],
         GitBranchListResult,
     )
+
+
+@mcp.tool(annotations=WRITE)
+async def appview_xrpc(
+    nsid: XRPCNSID,
+    method: Literal["get", "post"] = "get",
+    fields: list[APIField] | None = None,
+) -> APIResult:
+    """Call a generic GET or POST XRPC method on the configured Tangled appview."""
+    arguments = [
+        "api",
+        f"--method={method}",
+        *repeated_flags("field", fields),
+        "--",
+        nsid,
+    ]
+    return await runner.run_json(arguments, APIResult)

@@ -11,7 +11,7 @@ import (
 	"github.com/alyraffauf/tg/tangled"
 )
 
-func decodeTicket(raw json.RawMessage, pull bool) (tangled.Ticket, error) {
+func decodeAnyTicket(raw json.RawMessage) (tangled.Ticket, error) {
 	var ticket tangled.Ticket
 	if err := json.Unmarshal(raw, &ticket); err != nil {
 		return tangled.Ticket{}, err
@@ -19,19 +19,27 @@ func decodeTicket(raw json.RawMessage, pull bool) (tangled.Ticket, error) {
 	if ticket.Type != tangled.IssueCollection {
 		return tangled.Ticket{}, fmt.Errorf("unexpected ticket type %q", ticket.Type)
 	}
+	return ticket, nil
+}
+
+func decodeTicket(raw json.RawMessage, pull bool) (tangled.Ticket, error) {
+	ticket, err := decodeAnyTicket(raw)
+	if err != nil {
+		return tangled.Ticket{}, err
+	}
 	if (ticket.TargetBranch != "") != pull {
 		return tangled.Ticket{}, errors.New("ticket is not the requested resource kind")
 	}
 	return ticket, nil
 }
 
-func (s *Service) readTicket(ctx context.Context, repo *tangled.Repo, rkey string, pull bool) (*tangled.ListItem, tangled.Ticket, error) {
+func (s *Service) readTicketRecord(ctx context.Context, repo *tangled.Repo, rkey string) (*tangled.ListItem, tangled.Ticket, error) {
 	if _, err := syntax.ParseRecordKey(rkey); err != nil {
 		return nil, tangled.Ticket{}, err
 	}
 	uri := "at://" + stringValue(repo.Value.RepoDid) + "/" + tangled.IssueCollection + "/" + rkey
 	if s.readVia == "knot" {
-		return s.readTicketDirectViaKnot(ctx, repo, uri, rkey, pull)
+		return s.readTicketRecordDirectViaKnot(ctx, repo, uri, rkey)
 	}
 	item, err := s.appview.GetTicket(ctx, uri)
 	if err != nil {
@@ -46,12 +54,23 @@ func (s *Service) readTicket(ctx context.Context, repo *tangled.Repo, rkey strin
 			return nil, tangled.Ticket{}, err
 		}
 	}
-	ticket, err := decodeTicket(result.Value, pull)
+	ticket, err := decodeAnyTicket(result.Value)
 	if err != nil {
 		return nil, tangled.Ticket{}, err
 	}
 	result.State = ticket.State
 	return &result, ticket, nil
+}
+
+func (s *Service) readTicket(ctx context.Context, repo *tangled.Repo, rkey string, pull bool) (*tangled.ListItem, tangled.Ticket, error) {
+	item, ticket, err := s.readTicketRecord(ctx, repo, rkey)
+	if err != nil {
+		return nil, tangled.Ticket{}, err
+	}
+	if (ticket.TargetBranch != "") != pull {
+		return nil, tangled.Ticket{}, errors.New("ticket is not the requested resource kind")
+	}
+	return item, ticket, nil
 }
 
 func (s *Service) applyFosterTicketOverride(ctx context.Context, repo *tangled.Repo, uri, rkey string, result *tangled.ListItem) error {

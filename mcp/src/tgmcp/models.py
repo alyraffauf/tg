@@ -841,3 +841,18 @@ class GitBranchListResult(TGOutput):
     source: str
     default_branch: str = ""
     branches: list[GitBranch] = Field(default_factory=list)
+
+
+class APIResult(TGOutput):
+    nsid: str
+    method: str
+    status: int
+    content_type: str = ""
+    data: Annotated[
+        JsonValue,
+        WithJsonSchema(
+            {"description": "Parsed JSON response payload, when applicable"}
+        ),
+    ] = None
+    encoding: str = ""
+    body: str = ""
