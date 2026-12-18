@@ -2,7 +2,6 @@ package tgmcp
 
 import (
 	"context"
-	"strings"
 
 	"github.com/alyraffauf/tg/cmd/internal/backend"
 )
@@ -126,27 +125,27 @@ func accountTools() []tool {
 }
 
 func (c *call) listStrings(ctx context.Context) (*backend.StringListResult, error) {
-	handle, err := c.accountHandle(ctx)
+	target, err := c.service.AccountOrSelf(ctx, c.str("account"))
 	if err != nil {
 		return nil, err
 	}
-	return c.service.ListStrings(ctx, handle)
+	return c.service.ListStrings(ctx, target)
 }
 
 func (c *call) viewString(ctx context.Context) (*backend.StringViewResult, error) {
-	handle, err := c.accountHandle(ctx)
+	target, err := c.service.AccountOrSelf(ctx, c.str("account"))
 	if err != nil {
 		return nil, err
 	}
-	return c.service.ViewString(ctx, handle, c.str("rkey"))
+	return c.service.ViewString(ctx, target, c.str("rkey"))
 }
 
 func (c *call) listSSHKeys(ctx context.Context) (*backend.SSHKeyListResult, error) {
-	handle, err := c.accountHandle(ctx)
+	target, err := c.service.AccountOrSelf(ctx, c.str("account"))
 	if err != nil {
 		return nil, err
 	}
-	return c.service.ListSSHKeys(ctx, handle)
+	return c.service.ListSSHKeys(ctx, target)
 }
 
 func (c *call) authStatus(ctx context.Context) (*backend.AuthStatusResult, error) {
@@ -247,11 +246,4 @@ func (c *call) retryPendingAttestations(ctx context.Context) (*backend.Attestati
 
 func (c *call) appviewXRPC(ctx context.Context) (*backend.APIResult, error) {
 	return c.service.CallAPI(ctx, backend.APIOptions{NSID: c.str("nsid"), Method: c.str("method"), Fields: c.list("fields")})
-}
-
-func (c *call) accountHandle(ctx context.Context) (string, error) {
-	if c.has("account") {
-		return strings.TrimPrefix(c.str("account"), "@"), nil
-	}
-	return c.service.HandleOrSelf(ctx, "")
 }

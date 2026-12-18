@@ -243,11 +243,11 @@ func (c *call) repoPermissions(ctx context.Context) (*backend.RepoPermissionsRes
 }
 
 func (c *call) listRepos(ctx context.Context) (*backend.RepoListResult, error) {
-	handle, err := c.accountHandle(ctx)
+	target, err := c.service.AccountOrSelf(ctx, c.str("account"))
 	if err != nil {
 		return nil, err
 	}
-	return c.service.ListRepos(ctx, handle)
+	return c.service.ListRepos(ctx, target)
 }
 
 func (c *call) searchRepos(ctx context.Context) (*backend.RepoListResult, error) {

@@ -607,20 +607,33 @@ func (s *Client) CurrentDID(ctx context.Context) (string, error) {
 	return did.String(), nil
 }
 
-// HandleOrSelf returns handle when non-empty, otherwise the authenticated
-// user's handle.
-func (s *Client) HandleOrSelf(ctx context.Context, handle string) (string, error) {
-	if handle != "" {
-		return handle, nil
+// AccountOrSelf keeps an explicit target or returns the selected DID. A
+// self-read does not require the account to have a verified public handle.
+func (s *Client) AccountOrSelf(ctx context.Context, account string) (string, error) {
+	if account != "" {
+		return strings.TrimPrefix(account, "@"), nil
 	}
-	did, err := s.Auth.CurrentDID(ctx)
+	did, err := s.CurrentDID(ctx)
 	if err != nil {
 		if errors.Is(err, atproto.ErrNotAuthenticated) {
 			return "", errors.New("not logged in; provide a handle or run \"tg auth login\"")
 		}
 		return "", fmt.Errorf("resume OAuth session: %w", err)
 	}
-	ident, err := s.Resolver.ResolveDID(ctx, did.String())
+	return did, nil
+}
+
+// HandleOrSelf returns handle when non-empty, otherwise the authenticated
+// user's handle.
+func (s *Client) HandleOrSelf(ctx context.Context, handle string) (string, error) {
+	if handle != "" {
+		return handle, nil
+	}
+	did, err := s.AccountOrSelf(ctx, "")
+	if err != nil {
+		return "", err
+	}
+	ident, err := s.Resolver.ResolveDID(ctx, did)
 	if err != nil {
 		return "", fmt.Errorf("resolve your DID: %w", err)
 	}

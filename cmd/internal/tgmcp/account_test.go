@@ -103,7 +103,7 @@ func TestPerCallAccount(t *testing.T) {
 			if got, actorErr := c.service.CurrentDID(t.Context()); actorErr != nil || got != accounts[tc.want] {
 				t.Errorf("actor %q, want %q, %v", got, tc.want, actorErr)
 			}
-			if got, targetErr := c.accountHandle(t.Context()); targetErr != nil || got != "carol.example" {
+			if got, targetErr := c.service.AccountOrSelf(t.Context(), c.str("account")); targetErr != nil || got != "carol.example" {
 				t.Errorf("target %q, %v", got, targetErr)
 			}
 		})
@@ -289,6 +289,8 @@ func TestCheckoutAccountIsolation(t *testing.T) {
 }
 
 func TestListReposByAccountDID(t *testing.T) {
+	setupAccounts(t)
+	t.Chdir(t.TempDir())
 	appview := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/xrpc/org.tangled.repo.listRepos" || r.URL.Query().Get("subject") != "did:example:bob" {
 			t.Errorf("unexpected repo query %s", r.URL)
@@ -303,13 +305,18 @@ func TestListReposByAccountDID(t *testing.T) {
 	cfg := localSettings(t)
 	cfg.flags.Appview, cfg.flags.AppviewSet = appview.URL, true
 	cfg.flags.Anonymous, cfg.flags.AnonymousSet = true, true
-	args := json.RawMessage(`{"as_account":"alice.example","account":"did:example:bob"}`)
-	result, err := catalog(t)["list_repos"].invoke(t.Context(), cfg, args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	items := result.StructuredContent.(map[string]any)["items"].([]any)
-	if len(items) != 1 || items[0].(map[string]any)["author"] != "did:example:bob" {
-		t.Fatalf("unexpected repositories %v", items)
+	entry := catalog(t)["list_repos"]
+	for _, args := range []string{
+		`{"as_account":"alice.example","account":"did:example:bob"}`,
+		`{"as_account":"did:example:bob"}`,
+	} {
+		result, err := entry.invoke(t.Context(), cfg, json.RawMessage(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := result.StructuredContent.(map[string]any)["items"].([]any)
+		if len(items) != 1 || items[0].(map[string]any)["author"] != "did:example:bob" {
+			t.Fatalf("unexpected repositories %v", items)
+		}
 	}
 }
