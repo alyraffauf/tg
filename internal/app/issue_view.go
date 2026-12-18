@@ -66,7 +66,8 @@ func (s *Service) viewResolvedTicket(ctx context.Context, t Target, repo *tangle
 		URI: item.URI, CID: item.CID, Rkey: rkey, Title: ticket.Title.Text, Body: body,
 		State: state, Author: s.resolveAuthor(ctx, item.Author), CreatedAt: ticket.CreatedAt,
 		TargetBranch: ticket.TargetBranch, SourceBranch: patchMeta.sourceBranch, Base: patchMeta.base, Head: patchMeta.head,
-		RoundCID: patchMeta.roundCID, RoundCount: len(patches), Rounds: patchMeta.rounds, Labels: labels, Warnings: warnings,
+		RoundCID: patchMeta.roundCID, RoundCount: len(patches), Rounds: patchMeta.rounds, Labels: labels,
+		Assignees: s.resolveAuthors(ctx, ticket.Assignees), Warnings: warnings,
 	}
 	if options.Comments {
 		comments, err := s.loadTicketComments(ctx, item.URI)

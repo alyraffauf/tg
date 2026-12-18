@@ -138,23 +138,13 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 	case *app.DeletedRecordResult:
 		return true, renderMarkdownFields(writer, "", []detailField{{"Deleted", markdownCode(v.Rkey)}})
 	case *app.TicketDeleteResult:
-		fields := []detailField{{"Deleted", markdownCode(v.Rkey)}}
-		if v.URI != "" {
-			fields = append(fields, detailField{"URI", markdownCode(v.URI)})
-		}
-		return true, renderMarkdownFields(writer, "", fields)
+		return true, renderTicketDeleteMarkdown(writer, v)
 	case *app.StateResult:
 		return true, renderStateResultMarkdown(writer, v)
+	case *app.AssignResult:
+		return true, renderAssignResultMarkdown(writer, v)
 	case *app.MergePullResult:
-		fields := []detailField{{"Rkey", markdownCode(v.Rkey)}}
-		if v.Style != "" {
-			fields = append(fields, detailField{"Style", escapeMarkdownInline(v.Style)})
-		}
-		fields = append(fields,
-			detailField{"Merged", strconv.FormatBool(v.Merged)},
-			detailField{"Status Recorded", strconv.FormatBool(v.StatusRecorded)},
-		)
-		return true, renderMarkdownFields(writer, "", fields)
+		return true, renderMergePullMarkdown(writer, v)
 	case *app.SSHKeyAddResult:
 		return true, renderMarkdownFields(writer, "", []detailField{
 			{"Name", escapeMarkdownInline(v.Name)},
@@ -167,6 +157,26 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 	default:
 		return false, nil
 	}
+}
+
+func renderTicketDeleteMarkdown(writer io.Writer, result *app.TicketDeleteResult) error {
+	fields := []detailField{{"Deleted", markdownCode(result.Rkey)}}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderMergePullMarkdown(writer io.Writer, result *app.MergePullResult) error {
+	fields := []detailField{{"Rkey", markdownCode(result.Rkey)}}
+	if result.Style != "" {
+		fields = append(fields, detailField{"Style", escapeMarkdownInline(result.Style)})
+	}
+	fields = append(fields,
+		detailField{"Merged", strconv.FormatBool(result.Merged)},
+		detailField{"Status Recorded", strconv.FormatBool(result.StatusRecorded)},
+	)
+	return renderMarkdownFields(writer, "", fields)
 }
 
 //nolint:forbidigo // type-switched Markdown renderer for repository and pull request results
@@ -290,6 +300,24 @@ func renderStateResultMarkdown(writer io.Writer, result *app.StateResult) error 
 	}
 	if result.URI != "" {
 		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderAssignResultMarkdown(writer io.Writer, result *app.AssignResult) error {
+	assignees := "none"
+	if names := assigneeNames(result.Assignees); names != "" {
+		assignees = escapeMarkdownInline(names)
+	}
+	fields := []detailField{
+		{"Rkey", markdownCode(result.Rkey)},
+		{"Assignees", assignees},
+	}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	if result.CID != "" {
+		fields = append(fields, detailField{"CID", markdownCode(result.CID)})
 	}
 	return renderMarkdownFields(writer, "", fields)
 }
@@ -586,6 +614,8 @@ func (column listColumn) markdownHeader() string {
 		return "Title"
 	case columnAuthor:
 		return "Author"
+	case columnAssignees:
+		return "Assignees"
 	case columnUpdated:
 		return "Updated"
 	case columnCreated:
@@ -609,7 +639,7 @@ func (column listColumn) markdownTableCell(item app.Item) string {
 		return markdownLabelTableCell(item.Labels)
 	case columnBranch:
 		return markdownBranchTableCell(item.SourceBranch, item.TargetBranch)
-	case columnState, columnTitle, columnAuthor, columnUpdated, columnCreated, columnComments:
+	case columnState, columnTitle, columnAuthor, columnAssignees, columnUpdated, columnCreated, columnComments:
 		return escapeMarkdownTableProse(column.plainValue(item))
 	default:
 		return escapeMarkdownTableProse(column.plainValue(item))
@@ -668,6 +698,9 @@ func renderTicketViewMarkdown(writer io.Writer, view *app.ViewResult) error {
 			round += fmt.Sprintf(" (head %s)", markdownCode(shortCommit(view.Head)))
 		}
 		fields = append(fields, detailField{"Round", round})
+	}
+	if assignees := assigneeNames(view.Assignees); assignees != "" {
+		fields = append(fields, detailField{"Assignees", escapeMarkdownInline(assignees)})
 	}
 	if len(view.Labels) > 0 {
 		fields = append(fields, detailField{"Labels", markdownLabelList(view.Labels)})

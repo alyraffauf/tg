@@ -51,6 +51,33 @@ func completeHandleFlagWith(searcher handleSearcher) func(*cobra.Command, []stri
 	}
 }
 
+func completeAssigneeFlagWith(searcher handleSearcher) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	searcher = nonNilHandleSearcher(searcher)
+	return func(cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		return completeAssignees(cmd, searcher, toComplete)
+	}
+}
+
+func nonNilHandleSearcher(searcher handleSearcher) handleSearcher {
+	if s, ok := searcher.(*app.Service); ok && s == nil {
+		return nil
+	}
+	return searcher
+}
+
+func completeAssignees(cmd *cobra.Command, searcher handleSearcher, toComplete string) ([]string, cobra.ShellCompDirective) {
+	searcher = nonNilHandleSearcher(searcher)
+	trimmed := strings.TrimSpace(toComplete)
+	var completions []string
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(trimmed, "@") && (lower == "" || lower == "m" || lower == "me") {
+		completions = append(completions, "me")
+	}
+	handles, directive := completeHandles(cmd, searcher, toComplete)
+	completions = append(completions, handles...)
+	return completions, directive
+}
+
 func completeHandles(cmd *cobra.Command, searcher handleSearcher, toComplete string) ([]string, cobra.ShellCompDirective) {
 	if searcher == nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp

@@ -14,6 +14,7 @@ from tgmcp.models import (
     ActorProfileResult,
     ActorSearchResult,
     APIResult,
+    AssignResult,
     AttestationListResult,
     AttestationRetryResult,
     AuthAccountListResult,
@@ -22,6 +23,10 @@ from tgmcp.models import (
     CollaboratorListResult,
     CreatedRecordResult,
     DeletedRecordResult,
+    GitBlobResult,
+    GitBranchListResult,
+    GitCommitListResult,
+    GitTreeResult,
     IdentityResult,
     ItemListResult,
     KnotInfoResult,
@@ -45,10 +50,6 @@ from tgmcp.models import (
     PullDiffResult,
     PullWatchResult,
     RecordHistoryResult,
-    GitBlobResult,
-    GitBranchListResult,
-    GitCommitListResult,
-    GitTreeResult,
     RecordListResult,
     RecordResult,
     RepoCloneResult,
@@ -114,6 +115,13 @@ type TicketRef = Annotated[
     ),
 ]
 type Account = Annotated[str, Field(description="Account handle or DID", min_length=1)]
+type Assignee = Annotated[
+    str,
+    Field(
+        description='Account handle, DID, or "me" for the active account',
+        min_length=1,
+    ),
+]
 type ResultLimit = Annotated[int, Field(gt=0, le=2**63 - 1)]
 type PatchVersion = Annotated[
     StrictInt,
@@ -312,6 +320,7 @@ async def create_issue(
     body: str = "",
     attachments: list[AbsolutePath] | None = None,
     labels: list[LabelRef] | None = None,
+    assignees: list[Assignee] | None = None,
 ) -> CreatedRecordResult:
     """Create an issue. The body supports Markdown.
 
@@ -319,8 +328,9 @@ async def create_issue(
     or MP4 videos (up to 5,000,000 bytes). Attached files may be referenced in
     the body with ![alt](path) or are appended to the end of the body.
     Pass labels to apply repository labels by exact name, definition key, or
-    definition AT-URI. After a timeout, check whether the issue exists before
-    retrying.
+    definition AT-URI. Pass assignees as handles, DIDs, or "me" to assign
+    accounts at creation time. After a timeout, check whether the issue exists
+    before retrying.
     """
     return await runner.run_json(
         [
@@ -331,11 +341,41 @@ async def create_issue(
             f"--body={body}",
             *repeated_flags("attach", attachments),
             *repeated_flags("label", labels),
+            *repeated_flags("assign", assignees),
             "--",
             title,
         ],
         CreatedRecordResult,
     )
+
+
+@mcp.tool(annotations={**WRITE, "idempotentHint": True})
+async def assign_issue(
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
+    add: list[Assignee] | None = None,
+    remove: list[Assignee] | None = None,
+    clear: bool = False,
+    expected_cid: str | None = None,
+) -> AssignResult:
+    """Assign, unassign, or clear assignees on an issue.
+
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
+    Each entry in add or remove may be a handle, DID, or "me". Set clear=True
+    to remove all existing assignees before adding any listed in add. clear
+    cannot be combined with remove. Only the repository owner and collaborators
+    can change assignees.
+    """
+    arguments = assign_ticket_arguments(
+        "issue",
+        repo,
+        rkey,
+        add=add,
+        remove=remove,
+        clear=clear,
+        expected_cid=expected_cid,
+    )
+    return await runner.run_json(arguments, AssignResult)
 
 
 @mcp.tool(annotations={**WRITE, "idempotentHint": True})
@@ -633,6 +673,35 @@ async def edit_pull_request(
     arguments.extend(attach_flags)
     arguments.extend(label_flags)
     return await runner.run_json([*arguments, "--", rkey], UpdatedRecordResult)
+
+
+@mcp.tool(annotations={**WRITE, "idempotentHint": True})
+async def assign_pull_request(
+    rkey: TicketRef,
+    repo: RepoTarget | None = None,
+    add: list[Assignee] | None = None,
+    remove: list[Assignee] | None = None,
+    clear: bool = False,
+    expected_cid: str | None = None,
+) -> AssignResult:
+    """Assign, unassign, or clear assignees on a pull request.
+
+    Pass rkey as a record key (with repo), Tangled web URL, or at:// URI.
+    Each entry in add or remove may be a handle, DID, or "me". Set clear=True
+    to remove all existing assignees before adding any listed in add. clear
+    cannot be combined with remove. Only the repository owner and collaborators
+    can change assignees.
+    """
+    arguments = assign_ticket_arguments(
+        "pr",
+        repo,
+        rkey,
+        add=add,
+        remove=remove,
+        clear=clear,
+        expected_cid=expected_cid,
+    )
+    return await runner.run_json(arguments, AssignResult)
 
 
 @mcp.tool(annotations=WRITE)
@@ -1155,6 +1224,29 @@ def repeated_flags(name: str, values: list[str] | None) -> list[str]:
     return [f"--{name}={value}" for value in values or []]
 
 
+def assign_ticket_arguments(
+    kind: Literal["issue", "pr"],
+    repo: str | None,
+    rkey: str,
+    *,
+    add: list[str] | None,
+    remove: list[str] | None,
+    clear: bool,
+    expected_cid: str | None,
+) -> list[str]:
+    if clear and remove:
+        raise ToolError("Cannot combine clear with remove")
+    if not clear and not add and not remove:
+        raise ToolError("Provide add, remove, or clear to update assignees")
+    arguments = [kind, "assign", *ticket_repo_flags(repo, rkey)]
+    if expected_cid is not None:
+        arguments.append(f"--expected-cid={expected_cid}")
+    if clear:
+        arguments.append("--clear")
+    arguments.extend(repeated_flags("remove", remove))
+    return [*arguments, "--", rkey, *(add or [])]
+
+
 def label_edit_flags(
     add_labels: list[str] | None,
     remove_labels: list[str] | None,
@@ -1421,6 +1513,7 @@ async def create_pull_request(
     source_repo: RepoTarget | None = None,
     attachments: list[AbsolutePath] | None = None,
     labels: list[LabelRef] | None = None,
+    assignees: list[Assignee] | None = None,
 ) -> PRCreateResult:
     """Create a pull request using published commits from a local Git or jj checkout.
 
@@ -1435,7 +1528,8 @@ async def create_pull_request(
     local or remote-tracking branch or bookmark (including bookmark@remote in
     jj). Fetch the target remote first; tg uses the target's published tip.
     Pass labels to apply repository labels by exact name, definition key, or
-    definition AT-URI. Use an existing checkout as working_directory.
+    definition AT-URI. Pass assignees as handles, DIDs, or "me" to assign
+    accounts at creation time. Use an existing checkout as working_directory.
     Unservable patches are rejected before the PR is created. If patch
     submission fails after the ticket exists, the error includes the partial
     result; patch_status reports whether the patch was rejected or may have
@@ -1458,6 +1552,7 @@ async def create_pull_request(
         ),
         *repeated_flags("attach", attachments),
         *repeated_flags("label", labels),
+        *repeated_flags("assign", assignees),
     ]
     if fill:
         arguments.append("--fill")

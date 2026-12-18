@@ -26,6 +26,7 @@ type CreatePullInput struct {
 	Labels      []string
 	Target      Target
 	Source      *Target
+	Assignees   []string
 }
 
 var errForkPullBaseRequired = errors.New("fork pull requests require --base; pass the target remote branch, for example --base upstream/main")
@@ -335,6 +336,10 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 	if (!in.Fill || hasTitle) && strings.TrimSpace(in.Title) == "" {
 		return nil, errors.New("title must not be empty")
 	}
+	assignees, err := s.resolveAssignees(ctx, in.Assignees)
+	if err != nil {
+		return nil, err
+	}
 	repo, err := s.resolveRepo(ctx, in.Target)
 	if err != nil {
 		return nil, err
@@ -356,6 +361,7 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 	}
 	record := ticketRecord(title, body, change.Branch)
 	record.TangledLabels = labelTokens
+	record.Assignees = assignees
 	record.Body, err = s.uploadMarkdownMedia(ctx, repo, record.Body, markdownMediaOptions{
 		ImageDir:     in.ImageDir,
 		Attachments:  in.Attachments,

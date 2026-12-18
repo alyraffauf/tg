@@ -262,6 +262,7 @@ type testIssueCreateService struct {
 	imageDir    string
 	attachments []string
 	input       app.CreateIssueInput
+	assignees   []string
 }
 
 func (service *testIssueCreateService) CreateIssueWithInput(_ context.Context, in app.CreateIssueInput) (*app.CreatedRecordResult, error) {
@@ -270,6 +271,7 @@ func (service *testIssueCreateService) CreateIssueWithInput(_ context.Context, i
 	service.imageDir = in.ImageDir
 	service.attachments = in.Attachments
 	service.input = in
+	service.assignees = in.Assignees
 	if service.createError != nil {
 		return nil, service.createError
 	}
