@@ -5,6 +5,7 @@ org/tangled/git/oid.json
 org/tangled/git/refs.json
 org/tangled/graph/attestation.json
 org/tangled/key/sshKey.json
+org/tangled/label/definition.json
 org/tangled/label/defs.json
 org/tangled/markup/embed/image.json
 org/tangled/markup/embed/video.json

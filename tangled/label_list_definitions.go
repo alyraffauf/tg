@@ -11,31 +11,56 @@ import (
 
 // labelDefinitionPageSize keeps definition listings to one request for
 // typical repositories while staying under the lexicon's maximum of 1000.
-const labelDefinitionPageSize = 100
+const labelDefinitionPageSize int64 = 100
 
 // LabelDefinition is one org.tangled.label.definition record owned by a
 // repository. Names are not unique and Color is optional.
 type LabelDefinition struct {
-	URI   string
-	CID   string
-	Key   string
-	Name  string
-	Color string
+	URI       string
+	CID       string
+	Key       string
+	Name      string
+	Color     string
+	CreatedAt string
 }
 
-// LabelDefinitionList is every label definition of a repository, in creation
-// order, plus records the appview returned but tg could not decode.
+// LabelDefinitionList is every label definition of a repository matching the
+// query, plus records the appview returned but tg could not decode.
 type LabelDefinitionList struct {
 	Items    []LabelDefinition
+	Total    *int64
 	Warnings []RecordWarning
 }
 
+// LabelDefinitionListOpts configures org.tangled.label.listDefinitions queries.
+type LabelDefinitionListOpts struct {
+	MaxItems int64  // maximum items to return; zero returns every item
+	Order    string // "asc" or "desc"; empty uses the server default
+}
+
+func (o LabelDefinitionListOpts) pageLimit() int64 {
+	if o.MaxItems > 0 && o.MaxItems < labelDefinitionPageSize {
+		return o.MaxItems
+	}
+	return labelDefinitionPageSize
+}
+
 // ListLabelDefinitions follows every page of org.tangled.label.listDefinitions
-// for repoDID.
+// for repoDID in creation order.
 func (t *Tangled) ListLabelDefinitions(ctx context.Context, repoDID string) (*LabelDefinitionList, error) {
+	return t.ListLabelDefinitionsWithOptions(ctx, repoDID, LabelDefinitionListOpts{Order: "asc"})
+}
+
+// ListLabelDefinitionsWithOptions follows pages of org.tangled.label.listDefinitions
+// for repoDID according to opts.
+func (t *Tangled) ListLabelDefinitionsWithOptions(ctx context.Context, repoDID string, opts LabelDefinitionListOpts) (*LabelDefinitionList, error) {
 	var warnings []RecordWarning
-	items, err := fetchAllPages(ctx, 0, func(ctx context.Context, cursor string) ([]LabelDefinition, *string, error) {
-		params := map[string]any{"subject": repoDID, "limit": labelDefinitionPageSize, "order": "asc"}
+	var total *int64
+	items, err := fetchAllPages(ctx, opts.MaxItems, func(ctx context.Context, cursor string) ([]LabelDefinition, *string, error) {
+		params := map[string]any{"subject": repoDID, "limit": opts.pageLimit()}
+		if opts.Order != "" {
+			params["order"] = opts.Order
+		}
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
@@ -46,9 +71,14 @@ func (t *Tangled) ListLabelDefinitions(ctx context.Context, repoDID string) (*La
 				Value json.RawMessage `json:"value"`
 			} `json:"items"`
 			Cursor *string `json:"cursor"`
+			Total  *int64  `json:"total"`
 		}
 		if err := t.Client.Get(ctx, syntax.NSID("org.tangled.label.listDefinitions"), params, &page); err != nil {
 			return nil, nil, err
+		}
+		if total == nil && page.Total != nil {
+			v := *page.Total
+			total = &v
 		}
 		definitions := make([]LabelDefinition, 0, len(page.Items))
 		for _, item := range page.Items {
@@ -65,7 +95,7 @@ func (t *Tangled) ListLabelDefinitions(ctx context.Context, repoDID string) (*La
 	if err != nil {
 		return nil, fmt.Errorf("list label definitions: %w", err)
 	}
-	return &LabelDefinitionList{Items: items, Warnings: warnings}, nil
+	return &LabelDefinitionList{Items: items, Total: total, Warnings: warnings}, nil
 }
 
 func decodeLabelDefinition(repoDID, uri string, raw json.RawMessage) (LabelDefinition, error) {
@@ -77,9 +107,10 @@ func decodeLabelDefinition(repoDID, uri string, raw json.RawMessage) (LabelDefin
 		return LabelDefinition{}, fmt.Errorf("URI is not a definition in repository %s", repoDID)
 	}
 	var value struct {
-		Type  string `json:"$type"`
-		Name  string `json:"name"`
-		Color string `json:"color"`
+		Type      string `json:"$type"`
+		Name      string `json:"name"`
+		Color     string `json:"color"`
+		CreatedAt string `json:"createdAt"`
 	}
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return LabelDefinition{}, err
@@ -90,5 +121,11 @@ func decodeLabelDefinition(repoDID, uri string, raw json.RawMessage) (LabelDefin
 	if value.Name == "" {
 		return LabelDefinition{}, errors.New("definition has no name")
 	}
-	return LabelDefinition{URI: uri, Key: parsed.RecordKey().String(), Name: value.Name, Color: value.Color}, nil
+	return LabelDefinition{
+		URI:       uri,
+		Key:       parsed.RecordKey().String(),
+		Name:      value.Name,
+		Color:     value.Color,
+		CreatedAt: value.CreatedAt,
+	}, nil
 }

@@ -152,6 +152,10 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 			{"Name", escapeMarkdownInline(v.Name)},
 			{"URI", markdownCode(v.URI)},
 		})
+	case *app.LabelMutationResult:
+		return true, renderLabelMutationMarkdown(writer, v)
+	case *app.LabelDeleteResult:
+		return true, renderLabelDeleteMarkdown(writer, v)
 	default:
 		return false, nil
 	}
@@ -850,6 +854,55 @@ func renderCollaboratorChangeMarkdown(writer io.Writer, res *app.CollaboratorCha
 		{"Collaborator", escapeMarkdownInline(res.Subject.Handle)},
 		{"Collaborator DID", markdownCode(res.Subject.DID)},
 		{"URI", markdownCode(res.URI)},
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderLabelListMarkdown(writer io.Writer, items []app.LabelDefinition) error {
+	if len(items) == 0 {
+		_, err := io.WriteString(writer, "_No labels found._\n")
+		return err
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		colorCell := ""
+		if item.Color != "" {
+			colorCell = markdownCodeTableCell(item.Color)
+		}
+		rows = append(rows, []string{
+			escapeMarkdownTableProse(item.Name),
+			markdownCodeTableCell(item.Key),
+			colorCell,
+			escapeMarkdownTableProse(shortDate(item.CreatedAt)),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Name", "Key", "Color", "Created"}, rows)
+}
+
+func renderLabelMutationMarkdown(writer io.Writer, result *app.LabelMutationResult) error {
+	fields := []detailField{
+		{"Name", escapeMarkdownInline(result.Name)},
+		{"Key", markdownCode(result.Key)},
+	}
+	if result.Color != "" {
+		fields = append(fields, detailField{"Color", markdownCode(result.Color)})
+	}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	if result.CID != "" {
+		fields = append(fields, detailField{"CID", markdownCode(result.CID)})
+	}
+	return renderMarkdownFields(writer, "", fields)
+}
+
+func renderLabelDeleteMarkdown(writer io.Writer, result *app.LabelDeleteResult) error {
+	fields := []detailField{{"Deleted", markdownCode(result.Key)}}
+	if result.Name != "" {
+		fields = append(fields, detailField{"Name", escapeMarkdownInline(result.Name)})
+	}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
 	}
 	return renderMarkdownFields(writer, "", fields)
 }

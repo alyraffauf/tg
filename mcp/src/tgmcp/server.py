@@ -26,6 +26,9 @@ from tgmcp.models import (
     ItemListResult,
     KnotInfoResult,
     KnotMemberListResult,
+    LabelDeleteResult,
+    LabelListResult,
+    LabelMutationResult,
     LatestCommitResult,
     MergePullResult,
     Pipeline,
@@ -1718,6 +1721,89 @@ async def add_ssh_key(
 async def delete_ssh_key(rkey: RecordKey) -> DeletedRecordResult:
     """Remove a public SSH key from the tg account."""
     return await runner.run_json(["ssh-key", "delete", "--", rkey], DeletedRecordResult)
+
+
+@mcp.tool(annotations=READ_ONLY)
+async def list_labels(
+    repo: RepoTarget,
+    limit: ResultLimit | None = None,
+    order: SortOrder | None = None,
+) -> LabelListResult:
+    """List label definitions on a repository."""
+    arguments = ["label", "list"]
+    if limit is not None:
+        arguments.extend(["--limit", str(limit)])
+    if order is not None:
+        arguments.extend(["--order", order])
+    return await runner.run_json([*arguments, "--", repo], LabelListResult)
+
+
+@mcp.tool(annotations=WRITE)
+async def create_label(
+    repo: RepoTarget,
+    name: NonEmptyText,
+    key: NonEmptyText | None = None,
+    color: NonEmptyText | None = None,
+) -> LabelMutationResult:
+    """Create a repository label definition.
+
+    When key is omitted, tg derives a lowercase slug from name. Keys are
+    immutable and cannot be reclaimed once deleted. Color is a hex value such
+    as a855f7 or #a855f7.
+    """
+    arguments = ["label", "create", "--repo", repo]
+    if key is not None:
+        arguments.append(f"--key={key}")
+    if color is not None:
+        arguments.append(f"--color={color}")
+    return await runner.run_json([*arguments, "--", name], LabelMutationResult)
+
+
+@mcp.tool(annotations=WRITE)
+async def edit_label(
+    repo: RepoTarget,
+    label: NonEmptyText,
+    name: NonEmptyText | None = None,
+    color: str | None = None,
+    clear_color: bool = False,
+    expected_cid: NonEmptyText | None = None,
+) -> LabelMutationResult:
+    """Modify a repository label definition's display name or background color.
+
+    Select the label by its display name, key, or AT-URI. Pass clear_color=True
+    or color="" to remove the background color. Label keys are immutable.
+    """
+    if name is None and color is None and not clear_color:
+        raise ToolError("Provide name, color, or clear_color to edit a label")
+    if color is not None and clear_color:
+        raise ToolError("Cannot combine color and clear_color")
+    arguments = ["label", "edit", "--repo", repo]
+    if expected_cid is not None:
+        arguments.append(f"--expected-cid={expected_cid}")
+    if name is not None:
+        arguments.append(f"--name={name}")
+    if color is not None:
+        arguments.append(f"--color={color}")
+    if clear_color:
+        arguments.append("--clear-color")
+    return await runner.run_json([*arguments, "--", label], LabelMutationResult)
+
+
+@mcp.tool(annotations={**WRITE, "destructiveHint": True})
+async def delete_label(
+    repo: RepoTarget,
+    label: NonEmptyText,
+    expected_cid: NonEmptyText | None = None,
+) -> LabelDeleteResult:
+    """Delete a repository label definition by name, key, or AT-URI.
+
+    Tickets carrying the label retain its key reference, and deleted keys are
+    permanently retired and cannot be reused.
+    """
+    arguments = ["label", "delete", "--repo", repo]
+    if expected_cid is not None:
+        arguments.append(f"--expected-cid={expected_cid}")
+    return await runner.run_json([*arguments, "--", label], LabelDeleteResult)
 
 
 @mcp.tool(annotations=READ_ONLY)

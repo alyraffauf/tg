@@ -127,6 +127,42 @@ type CollaboratorChangeResult struct {
 	Action  string `json:"action"`
 }
 
+// LabelDefinition is a repository label definition with its record key,
+// display name, optional hex background color, AT-URI, CID, and creation time.
+type LabelDefinition struct {
+	Key       string `json:"key"`
+	Name      string `json:"name"`
+	Color     string `json:"color,omitempty"`
+	URI       string `json:"uri"`
+	CID       string `json:"cid,omitempty"`
+	CreatedAt string `json:"createdAt,omitempty"`
+}
+
+// LabelListResult lists a repository's label definitions.
+type LabelListResult struct {
+	Items    []LabelDefinition `json:"items"`
+	Total    *int64            `json:"total,omitempty"`
+	Warnings []RecordWarning   `json:"warnings,omitempty"`
+}
+
+// LabelMutationResult is returned when creating or editing a label definition.
+type LabelMutationResult struct {
+	Key       string   `json:"key"`
+	Name      string   `json:"name"`
+	Color     string   `json:"color,omitempty"`
+	URI       string   `json:"uri"`
+	CID       string   `json:"cid,omitempty"`
+	CreatedAt string   `json:"createdAt,omitempty"`
+	Warnings  []string `json:"warnings,omitempty"`
+}
+
+// LabelDeleteResult is returned when deleting a label definition.
+type LabelDeleteResult struct {
+	Key  string `json:"key"`
+	Name string `json:"name,omitempty"`
+	URI  string `json:"uri"`
+}
+
 // RepoPermissionsResult reports the active viewer's advisory permissions on a repository.
 type RepoPermissionsResult struct {
 	RepoDID            string `json:"repoDid"`
@@ -646,6 +682,8 @@ func (r *PRCreateResult) MutationWarnings() []string { return r.Warnings }
 func (r *AuthAccountResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *AuthSetupGitResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *LabelMutationResult) MutationWarnings() []string { return r.Warnings }
 
 // MutationWarnings lets the CLI print read degradations, such as label
 // definitions that could not be resolved, with the same warning path.

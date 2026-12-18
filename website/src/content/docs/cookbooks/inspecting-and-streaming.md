@@ -41,6 +41,7 @@ tg --via knot repo commits did:plc:g5uweck3xar3m745g43giuhr --limit 5
 tg --via knot repo branches did:plc:g5uweck3xar3m745g43giuhr
 tg --via knot repo archive did:plc:g5uweck3xar3m745g43giuhr --output repo.tar.gz
 tg --via knot repo collaborators did:plc:g5uweck3xar3m745g43giuhr
+tg --via knot label list did:plc:g5uweck3xar3m745g43giuhr
 tg --via knot issue list did:plc:g5uweck3xar3m745g43giuhr --state open
 tg --via knot pr view 114 -R did:plc:g5uweck3xar3m745g43giuhr
 ```
