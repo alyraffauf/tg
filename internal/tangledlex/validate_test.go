@@ -12,6 +12,9 @@ func TestValidatePinnedRecords(t *testing.T) {
 		valid                    bool
 	}{
 		{"declaration", "org.tangled.repo.declaration", `{"$type":"org.tangled.repo.declaration","repo":"did:plc:repository","createdAt":"2026-10-01T00:00:00Z"}`, true},
+		{"artifact", "org.tangled.repo.artifact", `{"$type":"org.tangled.repo.artifact","subject":{"$type":"org.tangled.git.oid","oid":"7e33ce7236f3f68ac20374d8d3be9416cff8dc1f"},"name":"tg-v0.12.0.tar.gz","artifact":{"$type":"blob","ref":{"$link":"bafkreiatcc4ist442yjshe5thhuuyjtirmk5c45otkpjqafzlbitlwks4q"},"mimeType":"application/gzip","size":1024},"createdAt":"2026-12-17T00:00:00Z"}`, true},
+		{"artifact missing blob", "org.tangled.repo.artifact", `{"$type":"org.tangled.repo.artifact","subject":{"$type":"org.tangled.git.oid","oid":"7e33ce7236f3f68ac20374d8d3be9416cff8dc1f"},"name":"tg-v0.12.0.tar.gz","createdAt":"2026-12-17T00:00:00Z"}`, false},
+		{"artifact oversize blob", "org.tangled.repo.artifact", `{"$type":"org.tangled.repo.artifact","subject":{"$type":"org.tangled.git.oid","oid":"7e33ce7236f3f68ac20374d8d3be9416cff8dc1f"},"name":"huge.bin","artifact":{"$type":"blob","ref":{"$link":"bafkreiatcc4ist442yjshe5thhuuyjtirmk5c45otkpjqafzlbitlwks4q"},"mimeType":"application/octet-stream","size":52428801},"createdAt":"2026-12-17T00:00:00Z"}`, false},
 		{"missing repo", "org.tangled.repo.declaration", `{"$type":"org.tangled.repo.declaration","createdAt":"2026-10-01T00:00:00Z"}`, false},
 		{"ticket", "org.tangled.track.ticket", `{"$type":"org.tangled.track.ticket","title":{"$type":"org.tangled.markup.markdown#inline","text":"Hello"},"state":"open","createdAt":"2026-10-01T00:00:00Z"}`, true},
 		{"plain title", "org.tangled.track.ticket", `{"$type":"org.tangled.track.ticket","title":"Hello","state":"open","createdAt":"2026-10-01T00:00:00Z"}`, false},

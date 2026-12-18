@@ -1297,7 +1297,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 86
+    assert len(tools) == 89
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")

@@ -153,6 +153,10 @@ func renderRecordMarkdownValue(writer io.Writer, data any) (bool, error) {
 		})
 	case *app.LabelMutationResult:
 		return true, renderLabelMutationMarkdown(writer, v)
+	case *app.ArtifactUploadResult:
+		return true, renderArtifactUploadMarkdown(writer, v)
+	case *app.ArtifactDeleteResult:
+		return true, renderArtifactDeleteMarkdown(writer, v)
 	default:
 		return false, nil
 	}
@@ -1130,6 +1134,58 @@ func renderSSHKeyListMarkdown(writer io.Writer, items []app.SSHKeyItem) error {
 		})
 	}
 	return renderMarkdownRawTable(writer, []string{"Name", "Key", "Added"}, rows)
+}
+
+func renderArtifactListMarkdown(writer io.Writer, items []app.Artifact, emptyMessage string) error {
+	if len(items) == 0 {
+		_, err := io.WriteString(writer, "_"+emptyMessage+"_\n")
+		return err
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, []string{
+			markdownCodeTableCell(item.Rkey),
+			escapeMarkdownTableProse(item.Name),
+			escapeMarkdownTableProse(artifactTagDisplay(item.Tags)),
+			markdownCodeTableCell(shortCommit(item.Commit)),
+			escapeMarkdownTableProse(formatByteSize(item.Size)),
+			escapeMarkdownTableProse(artifactAuthorDisplay(item.Author)),
+			escapeMarkdownTableProse(shortDate(item.CreatedAt)),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"ID", "Name", "Tag", "Commit", "Size", "Author", "Created"}, rows)
+}
+
+func renderArtifactUploadMarkdown(writer io.Writer, result *app.ArtifactUploadResult) error {
+	if len(result.Items) == 0 {
+		_, err := io.WriteString(writer, "_No artifacts uploaded._\n")
+		return err
+	}
+	rows := make([][]string, 0, len(result.Items))
+	for _, item := range result.Items {
+		rows = append(rows, []string{
+			markdownCodeTableCell(item.Rkey),
+			escapeMarkdownTableProse(item.Name),
+			escapeMarkdownTableProse(item.Tag),
+			escapeMarkdownTableProse(formatByteSize(item.Size)),
+			markdownCodeTableCell(item.URI),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"ID", "Name", "Tag", "Size", "URI"}, rows)
+}
+
+func renderArtifactDeleteMarkdown(writer io.Writer, result *app.ArtifactDeleteResult) error {
+	fields := []detailField{{"Deleted", markdownCode(result.Rkey)}}
+	if result.Name != "" {
+		fields = append(fields, detailField{"Name", escapeMarkdownInline(result.Name)})
+	}
+	if result.Tag != "" {
+		fields = append(fields, detailField{"Tag", markdownCode(result.Tag)})
+	}
+	if result.URI != "" {
+		fields = append(fields, detailField{"URI", markdownCode(result.URI)})
+	}
+	return renderMarkdownFields(writer, "", fields)
 }
 
 func renderAuthListMarkdown(writer io.Writer, items []app.AuthAccountResult) error {

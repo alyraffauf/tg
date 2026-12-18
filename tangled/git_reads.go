@@ -82,6 +82,30 @@ type GitBranchList struct {
 	Cursor        string      `json:"cursor,omitempty"`
 }
 
+// GitTagAnnotation is optional tagger metadata for an annotated git tag.
+type GitTagAnnotation struct {
+	Tagger  *GitSignature `json:"tagger,omitempty"`
+	Message string        `json:"message"`
+	OID     string        `json:"oid,omitempty"`
+}
+
+// GitTag is one tag entry from org.tangled.temp.git.listTags.
+type GitTag struct {
+	Name       string             `json:"name"`
+	OID        string             `json:"oid"`
+	Message    string             `json:"message,omitempty"`
+	Author     GitSignature       `json:"author"`
+	Annotation *GitTagAnnotation  `json:"annotation,omitempty"`
+	Artifacts  []ArtifactListItem `json:"artifacts,omitempty"`
+}
+
+// GitTagList is the output of org.tangled.temp.git.listTags.
+type GitTagList struct {
+	Tags   []GitTag `json:"tags"`
+	Total  int      `json:"total,omitempty"`
+	Cursor string   `json:"cursor,omitempty"`
+}
+
 // GetTree lists a directory tree in a repository via Bobbin's git mirror.
 func (t *Tangled) GetTree(ctx context.Context, repoDID, ref, path string) (*GitTree, error) {
 	if ref == "" {
@@ -136,6 +160,25 @@ func (t *Tangled) ListBranches(ctx context.Context, repoDID string, limit int) (
 		"limit": limit,
 	}, &out); err != nil {
 		return nil, fmt.Errorf("list branches: %w", err)
+	}
+	return &out, nil
+}
+
+// ListTags lists one page of git tags in a repository via Bobbin's git mirror.
+func (t *Tangled) ListTags(ctx context.Context, repoDID string, limit int, cursor string) (*GitTagList, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	params := map[string]any{
+		"repo":  repoDID,
+		"limit": limit,
+	}
+	if cursor != "" {
+		params["cursor"] = cursor
+	}
+	var out GitTagList
+	if err := t.Client.Get(ctx, syntax.NSID("org.tangled.temp.git.listTags"), params, &out); err != nil {
+		return nil, fmt.Errorf("list tags: %w", err)
 	}
 	return &out, nil
 }

@@ -432,6 +432,7 @@ type testKnot struct {
 	uploadErr               error
 	uploadCIDs              []string
 	uploadMimes             []string
+	uploadHook              func(call int) error
 	importStatus            *knot.ImportStatus
 	importErr               error
 	importCalls             int
@@ -475,6 +476,9 @@ type testKnot struct {
 	gitCommitsErr           error
 	gitBranches             *knot.GitBranchList
 	gitBranchesErr          error
+	gitTags                 *knot.GitTagList
+	gitTagsHook             func(repoDID string, limit int, cursor string) (*knot.GitTagList, error)
+	gitTagsErr              error
 	gitArchive              []byte
 	gitArchiveErr           error
 	listRecords             []atproto.RecordItem
@@ -538,6 +542,19 @@ func (k *testKnot) ListBranches(context.Context, string, int) (*knot.GitBranchLi
 		return k.gitBranches, nil
 	}
 	return &knot.GitBranchList{}, nil
+}
+
+func (k *testKnot) ListTags(_ context.Context, repoDID string, limit int, cursor string) (*knot.GitTagList, error) {
+	if k.gitTagsHook != nil {
+		return k.gitTagsHook(repoDID, limit, cursor)
+	}
+	if k.gitTagsErr != nil {
+		return nil, k.gitTagsErr
+	}
+	if k.gitTags != nil {
+		return k.gitTags, nil
+	}
+	return &knot.GitTagList{}, nil
 }
 
 func (k *testKnot) GetArchive(context.Context, string, string, string, string) (io.ReadCloser, error) {
@@ -733,6 +750,12 @@ type testAppview struct {
 	gitCommitsErr    error
 	gitBranches      *tangled.GitBranchList
 	gitBranchesErr   error
+	gitTags          *tangled.GitTagList
+	gitTagsHook      func(repoDID string, limit int, cursor string) (*tangled.GitTagList, error)
+	gitTagsErr       error
+	artifacts        *tangled.ArtifactList
+	artifactsHook    func(subject string, opts tangled.ArtifactListOpts) (*tangled.ArtifactList, error)
+	artifactsErr     error
 	gitArchive       []byte
 	gitArchiveErr    error
 
@@ -814,6 +837,32 @@ func (a testAppview) ListBranches(context.Context, string, int) (*tangled.GitBra
 		return a.gitBranches, nil
 	}
 	return &tangled.GitBranchList{}, nil
+}
+
+func (a testAppview) ListTags(_ context.Context, repoDID string, limit int, cursor string) (*tangled.GitTagList, error) {
+	if a.gitTagsHook != nil {
+		return a.gitTagsHook(repoDID, limit, cursor)
+	}
+	if a.gitTagsErr != nil {
+		return nil, a.gitTagsErr
+	}
+	if a.gitTags != nil {
+		return a.gitTags, nil
+	}
+	return &tangled.GitTagList{}, nil
+}
+
+func (a testAppview) ListArtifacts(_ context.Context, subject string, opts tangled.ArtifactListOpts) (*tangled.ArtifactList, error) {
+	if a.artifactsHook != nil {
+		return a.artifactsHook(subject, opts)
+	}
+	if a.artifactsErr != nil {
+		return nil, a.artifactsErr
+	}
+	if a.artifacts != nil {
+		return a.artifacts, nil
+	}
+	return &tangled.ArtifactList{}, nil
 }
 
 func (a testAppview) GetArchive(context.Context, string, string, string, string) (io.ReadCloser, error) {
@@ -1121,6 +1170,11 @@ func (k *testKnot) UploadBlob(_ context.Context, data []byte, mimeType string) (
 	idx := k.uploadCalls
 	k.uploadCalls++
 	k.uploadMimes = append(k.uploadMimes, mimeType)
+	if k.uploadHook != nil {
+		if err := k.uploadHook(k.uploadCalls); err != nil {
+			return nil, err
+		}
+	}
 	if k.uploadErr != nil {
 		return nil, k.uploadErr
 	}

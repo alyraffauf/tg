@@ -165,6 +165,61 @@ type LabelDeleteResult struct {
 	URI  string `json:"uri"`
 }
 
+// Artifact is one release artifact attached to a repository commit/tag.
+type Artifact struct {
+	Rkey        string   `json:"rkey"`
+	URI         string   `json:"uri"`
+	CID         string   `json:"cid,omitempty"`
+	Name        string   `json:"name"`
+	Commit      string   `json:"commit"`
+	Tags        []string `json:"tags,omitempty"`
+	BlobCID     string   `json:"blobCid"`
+	Size        int64    `json:"size"`
+	MimeType    string   `json:"mimeType"`
+	Author      Author   `json:"author"`
+	CreatedAt   string   `json:"createdAt"`
+	DownloadURL string   `json:"downloadUrl,omitempty"`
+}
+
+// ArtifactListResult lists release artifacts on a repository or tag.
+type ArtifactListResult struct {
+	Items    []Artifact      `json:"items"`
+	Total    *int64          `json:"total,omitempty"`
+	Warnings []RecordWarning `json:"warnings,omitempty"`
+}
+
+// ArtifactUploadItem describes one uploaded release artifact.
+type ArtifactUploadItem struct {
+	Rkey        string   `json:"rkey"`
+	URI         string   `json:"uri"`
+	CID         string   `json:"cid,omitempty"`
+	Name        string   `json:"name"`
+	Tag         string   `json:"tag"`
+	Commit      string   `json:"commit"`
+	BlobCID     string   `json:"blobCid"`
+	Size        int64    `json:"size"`
+	MimeType    string   `json:"mimeType"`
+	DownloadURL string   `json:"downloadUrl,omitempty"`
+	Warnings    []string `json:"warnings,omitempty"`
+}
+
+// ArtifactUploadResult describes the release artifacts created by an upload.
+type ArtifactUploadResult struct {
+	Tag      string               `json:"tag"`
+	Commit   string               `json:"commit"`
+	Items    []ArtifactUploadItem `json:"items"`
+	Warnings []string             `json:"warnings,omitempty"`
+}
+
+// ArtifactDeleteResult describes a deleted release artifact.
+type ArtifactDeleteResult struct {
+	Rkey     string   `json:"rkey"`
+	URI      string   `json:"uri"`
+	Name     string   `json:"name,omitempty"`
+	Tag      string   `json:"tag,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
 // RepoPermissionsResult reports the active viewer's advisory permissions on a repository.
 type RepoPermissionsResult struct {
 	RepoDID            string `json:"repoDid"`
@@ -732,6 +787,10 @@ func (r *LabelMutationResult) MutationWarnings() []string { return r.Warnings }
 func (r *ViewResult) MutationWarnings() []string { return r.Warnings }
 
 func (r *RepoItem) MutationWarnings() []string { return r.Warnings }
+
+func (r *ArtifactUploadResult) MutationWarnings() []string { return r.Warnings }
+
+func (r *ArtifactDeleteResult) MutationWarnings() []string { return r.Warnings }
 
 // PullWatchEvent is one journal entry. Order is observation order across sources,
 // not a claim of a globally ordered upstream history.

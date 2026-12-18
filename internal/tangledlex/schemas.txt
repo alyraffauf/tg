@@ -10,6 +10,7 @@ org/tangled/label/defs.json
 org/tangled/markup/embed/image.json
 org/tangled/markup/embed/video.json
 org/tangled/markup/markdown.json
+org/tangled/repo/artifact.json
 org/tangled/repo/declaration.json
 org/tangled/repo/defs.json
 org/tangled/repo/manifest.json

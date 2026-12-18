@@ -34,6 +34,14 @@ func TestKnotGitReads(t *testing.T) {
 				Total:         1,
 				Branches:      []GitBranch{{Name: "master", OID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
 			})
+		case "/xrpc/org.tangled.git.listTags":
+			if r.URL.Query().Get("cursor") != "2" {
+				t.Errorf("unexpected listTags query: %s", r.URL.RawQuery)
+			}
+			_ = json.NewEncoder(w).Encode(GitTagList{
+				Total: 1,
+				Tags:  []GitTag{{Name: "v0.1.0", OID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+			})
 		case "/xrpc/org.tangled.git.getArchive":
 			if r.URL.Query().Get("format") != "zip" || r.URL.Query().Get("prefix") != "tg-master" {
 				t.Errorf("unexpected getArchive query: %s", r.URL.RawQuery)
@@ -58,6 +66,10 @@ func TestKnotGitReads(t *testing.T) {
 	branches, err := client.ListBranches(context.Background(), "did:plc:repo", 10)
 	if err != nil || branches.DefaultBranch != "master" {
 		t.Fatalf("ListBranches() = (%+v, %v)", branches, err)
+	}
+	tags, err := client.ListTags(context.Background(), "did:plc:repo", 50, "2")
+	if err != nil || len(tags.Tags) != 1 || tags.Tags[0].Name != "v0.1.0" {
+		t.Fatalf("ListTags() = (%+v, %v)", tags, err)
 	}
 	archive, err := client.GetArchive(context.Background(), "did:plc:repo", "master", "zip", "tg-master")
 	if err != nil {

@@ -43,8 +43,10 @@ type appviewClient interface {
 	GetTree(context.Context, string, string, string) (*tangled.GitTree, error)
 	ListCommitsByRef(context.Context, string, string, string, int) (*tangled.GitCommitList, error)
 	ListBranches(context.Context, string, int) (*tangled.GitBranchList, error)
+	ListTags(context.Context, string, int, string) (*tangled.GitTagList, error)
 	GetArchive(context.Context, string, string, string, string) (io.ReadCloser, error)
 	ListRepos(context.Context, string) (*tangled.RepoList, error)
+	ListArtifacts(context.Context, string, tangled.ArtifactListOpts) (*tangled.ArtifactList, error)
 	ListIssues(context.Context, string, tangled.ListOpts) (*tangled.List, error)
 	ListPulls(context.Context, string, tangled.ListOpts) (*tangled.List, error)
 	SearchTickets(context.Context, string, tangled.TicketSearchOpts, bool) (*tangled.List, error)
@@ -121,6 +123,7 @@ type knotClient interface {
 	GetTree(context.Context, string, string, string) (*knot.GitTree, error)
 	ListCommits(context.Context, string, string, string, int) (*knot.GitCommitList, error)
 	ListBranches(context.Context, string, int) (*knot.GitBranchList, error)
+	ListTags(context.Context, string, int, string) (*knot.GitTagList, error)
 	GetArchive(context.Context, string, string, string, string) (io.ReadCloser, error)
 	CreateRepo(context.Context, knot.CreateRepoInput) (string, error)
 	DeleteRepo(context.Context, knot.DeleteRepoInput) error

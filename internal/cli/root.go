@@ -127,6 +127,10 @@ func newRootWithDefaults(service *app.Service, defaults rootDefaults) *cobra.Com
 	secrets.AddCommand(newSecretListCommand(service), newSecretAddCommand(service), newSecretDeleteCommand(service))
 	rootCmd.AddCommand(secrets)
 
+	artifact := newArtifactCommand(service)
+	artifact.AddCommand(newArtifactListCommand(service), newArtifactUploadCommand(service), newArtifactDeleteCommand(service))
+	rootCmd.AddCommand(artifact)
+
 	keys := newSSHKeyCommand(service)
 	keys.AddCommand(newSSHKeyAddCommand(service), newSSHKeyListCommand(service), newSSHKeyDeleteCommand(service))
 	rootCmd.AddCommand(keys)

@@ -58,7 +58,7 @@ var DefaultScopes = []string{
 	"rpc:org.tangled.temp.viewer.createToken?aud=*",
 	"rpc:org.tangled.repo.createRepo?aud=*", "rpc:org.tangled.repo.deleteRepo?aud=*", "rpc:org.tangled.repo.getImportStatus?aud=*", "rpc:org.tangled.repo.listRecordVersions?aud=*", "rpc:org.tangled.repo.mintLink?aud=*", "rpc:org.tangled.repo.mintToken?aud=*",
 	"rpc:org.tangled.space.refreshLease?aud=*",
-	"rpc:org.tangled.review.submitPatch?aud=*", "rpc:org.tangled.git.receivePack?aud=*", "rpc:org.tangled.git.uploadPack?aud=*", "rpc:org.tangled.git.setDefaultBranch?aud=*",
+	"rpc:org.tangled.review.submitPatch?aud=*", "rpc:org.tangled.git.receivePack?aud=*", "rpc:org.tangled.git.uploadPack?aud=*", "rpc:org.tangled.git.setDefaultBranch?aud=*", "rpc:org.tangled.git.listTags?aud=*",
 	"rpc:org.tangled.event.notifyEvent?aud=*", "rpc:org.tangled.ci.cancelPipeline?aud=*",
 	"rpc:org.tangled.ci.approvePipeline?aud=*", "rpc:org.tangled.ci.retryPipeline?aud=*", "rpc:org.tangled.ci.declareRepo?aud=*",
 }

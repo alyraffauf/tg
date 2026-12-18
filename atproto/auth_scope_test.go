@@ -86,3 +86,12 @@ func TestSecretScopesAreOptionalOnUpgradeAndRequestedOnLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultScopesCoverDirectKnotArtifactReads(t *testing.T) {
+	for _, method := range []string{"com.atproto.repo.listRecords", "org.tangled.git.listTags"} {
+		want := "rpc:" + method + "?aud=*"
+		if !slices.Contains(DefaultScopes, want) {
+			t.Errorf("DefaultScopes missing %s", want)
+		}
+	}
+}

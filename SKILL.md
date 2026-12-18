@@ -1,6 +1,6 @@
 ---
 name: tg
-description: Use the tg CLI for Tangled tasks, including repositories, remote Git reads, issues, pull requests, CI, actors, knots, records, and Jetstream streaming.
+description: Use the tg CLI for Tangled tasks, including repositories, remote Git reads, issues, pull requests, release artifacts, CI, actors, knots, records, and Jetstream streaming.
 ---
 
 # tg
@@ -139,6 +139,20 @@ Merge an open PR with a merge commit (default, previously rebase), `--squash`, o
 tg pr merge <key> --squash -m 'Add feature' --author 'Alice <alice@example.com>' --json
 tg pr merge <key> --rebase --json
 ```
+
+## Manage release artifacts
+
+List, upload, or delete tag release artifacts (each file must be a non-empty regular file up to 50 MiB):
+
+```bash
+tg artifact list --tag v1.2.0 --json
+tg artifact upload --tag v1.2.0 dist/app-linux.tar.gz dist/app-linux.tar.gz.sha256 --json
+tg artifact upload --tag v1.2.0 --name app-v1.2.0.tar.gz dist/build.tar.gz --json
+tg artifact delete --tag v1.2.0 app-v1.2.0.tar.gz --json
+tg artifact delete <key-or-at-uri> --json
+```
+
+`--name` overrides the artifact filename when uploading a single file. Pass `--via knot` with a repository DID to list artifacts directly from the Knot.
 
 ## Inspect CI and Spindles
 
