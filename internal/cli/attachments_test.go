@@ -76,6 +76,28 @@ func TestPullCreatePassesRepeatableAttachments(t *testing.T) {
 	}
 }
 
+func TestPullCreateFillWithRepeatableAttachments(t *testing.T) {
+	t.Setenv("EDITOR", filepath.Join(t.TempDir(), "missing-editor"))
+	service := &testPullCreateService{}
+	command := newPRCreateCommand(service)
+	command.SetArgs([]string{
+		"--repo", "alice.example/project",
+		"--fill",
+		"-a", "shot.png",
+		"--attach", "clip.mp4",
+	})
+	command.SetOut(io.Discard)
+	command.SetErr(io.Discard)
+
+	if err := command.Execute(); err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	want := []string{"shot.png", "clip.mp4"}
+	if !service.input.Fill || service.input.TitleSet || service.input.BodySet || !reflect.DeepEqual(service.input.Attachments, want) {
+		t.Fatalf("input = %+v, want Fill=true TitleSet=false BodySet=false Attachments=%#v", service.input, want)
+	}
+}
+
 func TestEditCommandsSupportAttachOnlyAndMixedEdits(t *testing.T) {
 	for _, kind := range []string{"issue", "pull"} {
 		t.Run(kind, func(t *testing.T) {

@@ -1057,3 +1057,97 @@ func TestCommentPullPinnedWithAttachments(t *testing.T) {
 		t.Fatalf("reply blobs = %#v, want 1", replyMarkup["blobs"])
 	}
 }
+
+func TestCreatePullFillWithExplicitAttachments(t *testing.T) {
+	parentDir := t.TempDir()
+	childDir := filepath.Join(parentDir, "nested")
+	if err := os.Mkdir(childDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(parentDir, "secret.png")
+	localPath := filepath.Join(childDir, "local.png")
+	attachedImg := filepath.Join(childDir, "attached.png")
+	attachedVid := filepath.Join(childDir, "clip.mp4")
+	for _, item := range []struct {
+		path string
+		data []byte
+	}{
+		{secretPath, testPNGBytes},
+		{localPath, testPNGBytes},
+		{attachedImg, testPNGBytes},
+		{attachedVid, testMP4Bytes},
+	} {
+		if err := os.WriteFile(item.path, item.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	commitBody := fmt.Sprintf("Abs ![abs](%s)\nLocal ![local](local.png)\nAttached ![attached](attached.png)\nMissing ![missing](does-not-exist.png)", secretPath)
+	commitMessage := "Untrusted commit\n\n" + commitBody + "\n"
+
+	t.Run("commit-derived body never scans or auto-uploads commit refs even with explicit attachments", func(t *testing.T) {
+		service, _, remote := migrationService(t)
+		remote.uploadCIDs = []string{testMediaCID1, testMediaCID2}
+		git := service.git.(*testGit)
+		git.commitMessage = commitMessage
+
+		result, err := service.CreatePull(context.Background(), CreatePullInput{
+			Target:      migrationTarget(),
+			ImageDir:    childDir,
+			Fill:        true,
+			Attachments: []string{attachedImg, attachedVid},
+		})
+		if err != nil {
+			t.Fatalf("CreatePull() error = %v", err)
+		}
+		if result.Title != "Untrusted commit" {
+			t.Fatalf("title = %q, want %q", result.Title, "Untrusted commit")
+		}
+		if remote.uploadCalls != 2 {
+			t.Fatalf("uploadCalls = %d, want 2 (only explicit attachments)", remote.uploadCalls)
+		}
+		record := remote.procedureInputs[0]["record"].(map[string]any)
+		markup := record["body"].(map[string]any)
+		wantText := commitBody + "\n\n" +
+			"![attached.png](https://tangled.org/blob/did:plc:repo/" + testMediaCID1 + ")\n\n" +
+			`<video src="https://tangled.org/blob/did:plc:repo/` + testMediaCID2 + `" controls></video>`
+		if markup["text"] != wantText {
+			t.Fatalf("record body = %q, want %q", markup["text"], wantText)
+		}
+		if len(markup["blobs"].([]any)) != 2 {
+			t.Fatalf("record blobs = %#v, want 2", markup["blobs"])
+		}
+	})
+
+	t.Run("explicit body with --fill still scans local images and applies explicit attachments", func(t *testing.T) {
+		service, _, remote := migrationService(t)
+		remote.uploadCIDs = []string{testMediaCID1, testMediaCID2}
+		git := service.git.(*testGit)
+		git.commitMessage = commitMessage
+
+		result, err := service.CreatePull(context.Background(), CreatePullInput{
+			Target:      migrationTarget(),
+			ImageDir:    childDir,
+			Fill:        true,
+			Body:        "Override ![local](local.png) and ![clip](clip.mp4)",
+			BodySet:     true,
+			Attachments: []string{attachedVid},
+		})
+		if err != nil {
+			t.Fatalf("CreatePull() error = %v", err)
+		}
+		if result.Title != "Untrusted commit" {
+			t.Fatalf("title = %q, want %q", result.Title, "Untrusted commit")
+		}
+		if remote.uploadCalls != 2 {
+			t.Fatalf("uploadCalls = %d, want 2", remote.uploadCalls)
+		}
+		record := remote.procedureInputs[0]["record"].(map[string]any)
+		markup := record["body"].(map[string]any)
+		wantText := "Override ![local](https://tangled.org/blob/did:plc:repo/" + testMediaCID1 + ") and " +
+			`<video src="https://tangled.org/blob/did:plc:repo/` + testMediaCID2 + `" controls></video>`
+		if markup["text"] != wantText {
+			t.Fatalf("record body = %q, want %q", markup["text"], wantText)
+		}
+	})
+}

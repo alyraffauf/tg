@@ -2669,6 +2669,36 @@ async def test_create_issue_and_pr_pass_repeatable_attachments(
         "--attach=/tmp/clip.mp4",
     ]
 
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "patchStatus": "submitted",
+                "uri": "at://example/pr-fill",
+                "title": "From commit",
+                "base": "main",
+                "head": "feat",
+            }
+        )
+    )
+    await client.call_tool(
+        "create_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "working_directory": str(tmp_path),
+            "fill": True,
+            "attachments": ["/tmp/before.png", "/tmp/clip.mp4"],
+        },
+    )
+    assert fake_tg.requests[2]["arguments"] == [
+        "--json",
+        "pr",
+        "create",
+        "--repo=alice.example/repo",
+        "--attach=/tmp/before.png",
+        "--attach=/tmp/clip.mp4",
+        "--fill",
+    ]
+
 
 @pytest.mark.parametrize(
     "tool, kind", [("edit_issue", "issue"), ("edit_pull_request", "pr")]
