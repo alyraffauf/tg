@@ -1597,7 +1597,7 @@ const (
 	// Version is the CLI version reported by --version and the man page
 	// header. It is bumped by `just release` at tag time; on master between
 	// releases it reads as the last released version.
-	Version = "0.13.0"
+	Version = "0.14.0"
 )
 
 func FlagSettingsFromFlagSet(flags *pflag.FlagSet) FlagSettings {
