@@ -17,6 +17,7 @@ _: {
         ++ [
           pkgs.go_1_27
           config.packages.tg
+          config.packages.deslop-please
         ]
         ++ lib.attrValues config.treefmt.build.programs;
 

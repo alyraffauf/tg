@@ -196,7 +196,7 @@ func TestSubscribePipelineLogsStreamsEventsAndCloses(t *testing.T) {
 		if err := conn.WriteMessage(websocket.BinaryMessage, append(header, body...)); err != nil {
 			t.Fatalf("write data frame: %v", err)
 		}
-		if err := conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second)); err != nil {
+		if err := conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "")); err != nil {
 			t.Fatalf("write close frame: %v", err)
 		}
 	}))

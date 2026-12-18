@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import signal
+import socket
 import sys
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from tgmcp.runner import TGConfig, TGRunner
 class FakeTG:
     executable: Path
     scenario_path: Path
+    ready: socket.socket
 
     def configure(
         self,
@@ -71,18 +73,31 @@ class FakeTG:
 
     async def wait_ready(self) -> dict[str, Any]:
         async with asyncio.timeout(5):
-            while not self.raw_requests:
-                await asyncio.sleep(0.01)
+            connection, _ = await asyncio.get_running_loop().sock_accept(self.ready)
+            connection.close()
         return self.raw_requests[-1]
 
     async def assert_stopped(self) -> None:
-        async with asyncio.timeout(5):
-            while any(
-                process_running(request[key])
-                for request in self.raw_requests
-                for key in ("pid", "child_pid")
-            ):
-                await asyncio.sleep(0.01)
+        # The runner waits for the parent and drains both inherited pipes.
+        assert self.raw_requests
+        for request in self.raw_requests:
+            for key in ("pid", "child_pid"):
+                pid = request[key]
+                if pid is not None and hasattr(os, "pidfd_open"):
+                    # Pipe EOF can precede the child's exit notification.
+                    try:
+                        fd = os.pidfd_open(pid)
+                    except ProcessLookupError:
+                        continue
+                    loop = asyncio.get_running_loop()
+                    exited = asyncio.Event()
+                    loop.add_reader(fd, exited.set)
+                    try:
+                        await asyncio.wait_for(exited.wait(), 5)
+                    finally:
+                        loop.remove_reader(fd)
+                        os.close(fd)
+                assert not process_running(pid)
 
 
 def process_running(pid: int | None) -> bool:
@@ -106,11 +121,17 @@ def fake_tg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeTG]
         f"#!{sys.executable}\n" + Path(__file__).with_name("fake_tg.py").read_text()
     )
     executable.chmod(0o700)
-    fake = FakeTG(executable, tmp_path / "scenario.json")
+    ready = socket.socket()
+    ready.bind(("127.0.0.1", 0))
+    ready.listen()
+    ready.setblocking(False)
+    monkeypatch.setenv("TGMCP_TEST_READY", str(ready.getsockname()[1]))
+    fake = FakeTG(executable, tmp_path / "scenario.json", ready)
     fake.configure()
     monkeypatch.setenv("TGMCP_TEST_SCENARIO", str(fake.scenario_path))
-    monkeypatch.setattr(server, "runner", fake.runner())
+    monkeypatch.setattr(server.runner, "config", fake.runner().config)
     yield fake
+    ready.close()
     for request in fake.raw_requests:
         try:
             if os.name == "posix":

@@ -1,0 +1,378 @@
+package termui
+
+import (
+	"bytes"
+	"image/color"
+	"io"
+	"strings"
+	"testing"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/alyraffauf/tg/cmd/internal/backend"
+)
+
+func TestParseHexColor(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want color.RGBA
+		ok   bool
+	}{
+		{raw: "#8B5CF6", want: color.RGBA{R: 0x8b, G: 0x5c, B: 0xf6, A: 0xff}, ok: true},
+		{raw: "06b6d4", want: color.RGBA{R: 0x06, G: 0xb6, B: 0xd4, A: 0xff}, ok: true},
+		{raw: "#f0a", want: color.RGBA{R: 0xff, G: 0x00, B: 0xaa, A: 0xff}, ok: true},
+		{raw: "  #10B981  ", want: color.RGBA{R: 0x10, G: 0xb9, B: 0x81, A: 0xff}, ok: true},
+		{raw: "", ok: false},
+		{raw: "#12345", ok: false},
+		{raw: "#gggggg", ok: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.raw, func(t *testing.T) {
+			got, ok := parseHexColor(tt.raw)
+			if ok != tt.ok || got != tt.want {
+				t.Fatalf("parseHexColor(%q) = (%v, %v), want (%v, %v)", tt.raw, got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
+func TestContrastForeground(t *testing.T) {
+	theme := NewTheme(TerminalCaps{Interactive: true, ColorEnabled: true, DarkBackground: true})
+
+	lightBackgrounds := []string{"#F59E0B", "#06B6D4", "#10B981", "#FFFFFF", "#FACC15"}
+	for _, hex := range lightBackgrounds {
+		bg, ok := parseHexColor(hex)
+		if !ok {
+			t.Fatalf("failed to parse %s", hex)
+		}
+		if got := theme.contrastForeground(bg); got != theme.badgeDarkText {
+			t.Errorf("contrastForeground(%s) = %v, want dark text", hex, got)
+		}
+	}
+
+	darkBackgrounds := []string{"#8B5CF6", "#EF4444", "#3B82F6", "#64748B", "#000000"}
+	for _, hex := range darkBackgrounds {
+		bg, ok := parseHexColor(hex)
+		if !ok {
+			t.Fatalf("failed to parse %s", hex)
+		}
+		if got := theme.contrastForeground(bg); got != theme.badgeLightText {
+			t.Errorf("contrastForeground(%s) = %v, want light text", hex, got)
+		}
+	}
+}
+
+func TestLightAndDarkThemesDiffer(t *testing.T) {
+	dark := NewTheme(TerminalCaps{Interactive: true, ColorEnabled: true, DarkBackground: true})
+	light := NewTheme(TerminalCaps{Interactive: true, ColorEnabled: true, DarkBackground: false})
+
+	if dark.renderStateIndicator("open") == light.renderStateIndicator("open") {
+		t.Fatal("dark and light state indicator styles should adapt to terminal background")
+	}
+	if dark.Identifier.Render("42") == light.Identifier.Render("42") {
+		t.Fatal("dark and light identifier styles should adapt to terminal background")
+	}
+}
+
+func TestRenderLabelBadgesRespectsBudgetAndFallbacks(t *testing.T) {
+	theme := NewTheme(TerminalCaps{Interactive: true, ColorEnabled: true, DarkBackground: true})
+
+	labels := []backend.Label{
+		{Name: "good-first-issue", Color: "#8B5CF6"},
+		{Name: "area:appview", Color: "#F59E0B"},
+		{Name: "enhancement", Color: "#06B6D4"},
+		{URI: "at://did:plc:repo/org.tangled.label.definition/deleted"},
+	}
+
+	t.Run("unbounded renders all badges including URI fallback", func(t *testing.T) {
+		rendered := theme.renderLabelBadges(labels, 0)
+		for _, want := range []string{"good-first-issue", "area:appview", "enhancement", "at://did:plc:repo/org.tangled.label.definition/deleted"} {
+			if !strings.Contains(rendered, want) {
+				t.Errorf("badges missing %q:\n%s", want, rendered)
+			}
+		}
+	})
+
+	t.Run("constrained budget fits strictly and shows overflow", func(t *testing.T) {
+		const budget = 24
+		rendered := theme.renderLabelBadges(labels, budget)
+		if got := lipgloss.Width(rendered); got > budget {
+			t.Fatalf("badge width = %d, want <= %d: %q", got, budget, rendered)
+		}
+		if !strings.Contains(rendered, "+3") {
+			t.Fatalf("expected +3 overflow indicator, got %q", rendered)
+		}
+	})
+
+	t.Run("single long URI label truncates within budget", func(t *testing.T) {
+		const budget = 18
+		rendered := theme.renderLabelBadges([]backend.Label{{URI: "at://did:plc:repo/org.tangled.label.definition/very-long-deleted-label"}}, budget)
+		if got := lipgloss.Width(rendered); got > budget {
+			t.Fatalf("badge width = %d, want <= %d: %q", got, budget, rendered)
+		}
+		if !strings.Contains(rendered, "…") {
+			t.Fatalf("expected ellipsis truncation, got %q", rendered)
+		}
+	})
+
+	t.Run("missing color falls back to neutral badge", func(t *testing.T) {
+		rendered := theme.RenderLabelBadge(backend.Label{Name: "triage"}, 0)
+		if !strings.Contains(rendered, "\x1b[") || !strings.Contains(rendered, "triage") {
+			t.Fatalf("unexpected fallback badge: %q", rendered)
+		}
+	})
+
+	t.Run("exact fit includes overflow badge", func(t *testing.T) {
+		twoLong := []backend.Label{
+			{Name: "very-long-first-label", Color: "#8B5CF6"},
+			{Name: "very-long-second-label", Color: "#F59E0B"},
+		}
+		const budget = 8
+		rendered := theme.renderLabelBadges(twoLong, budget)
+		if got := lipgloss.Width(rendered); got > budget {
+			t.Fatalf("badge width = %d, want <= %d: %q", got, budget, rendered)
+		}
+		if !strings.Contains(rendered, "+1") {
+			t.Fatalf("expected +1 overflow badge at exact-fit budget %d, got %q", budget, rendered)
+		}
+	})
+}
+
+func TestTruncateDisplayWidthGraphemesAndTabs(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		maxWidth int
+	}{
+		{name: "keycap emoji grapheme", input: "1️⃣ab", maxWidth: 2},
+		{name: "tab normalized before truncation", input: "aaaa\tb", maxWidth: 5},
+		{name: "newline normalized", input: "first\nsecond", maxWidth: 8},
+		{name: "wide CJK characters", input: "日本語テスト", maxWidth: 5},
+		{name: "single cell budget", input: "abcdef", maxWidth: 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := TruncateDisplayWidth(tt.input, tt.maxWidth)
+			if strings.ContainsAny(got, "\t\r\n") {
+				t.Errorf("truncateDisplayWidth(%q, %d) kept control whitespace: %q", tt.input, tt.maxWidth, got)
+			}
+			if w := lipgloss.Width(got); w > tt.maxWidth {
+				t.Errorf("truncateDisplayWidth(%q, %d) = %q (width %d > %d)", tt.input, tt.maxWidth, got, w, tt.maxWidth)
+			}
+		})
+	}
+}
+
+func TestSupportsKittyGraphicsDetection(t *testing.T) {
+	origLookup := LookupEnv
+	t.Cleanup(func() { LookupEnv = origLookup })
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{name: "xterm-kitty", env: map[string]string{"TERM": "xterm-kitty"}, want: true},
+		{name: "xterm-ghostty", env: map[string]string{"TERM": "xterm-ghostty"}, want: true},
+		{name: "TERM_PROGRAM=ghostty", env: map[string]string{"TERM": "xterm-256color", "TERM_PROGRAM": "ghostty"}, want: true},
+		{name: "TERM_PROGRAM=rex", env: map[string]string{"TERM_PROGRAM": "rex"}, want: true},
+		{name: "plain xterm-256color", env: map[string]string{"TERM": "xterm-256color"}, want: false},
+		{name: "KITTY_WINDOW_ID alone is not enough", env: map[string]string{"KITTY_WINDOW_ID": "1"}, want: false},
+		{name: "TMUX disables auto detection", env: map[string]string{"TERM": "xterm-kitty", "TMUX": "/tmp/tmux-1000/default,1,0"}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			LookupEnv = func(key string) (string, bool) {
+				v, ok := tt.env[key]
+				return v, ok
+			}
+			if got := supportsKittyGraphics(); got != tt.want {
+				t.Fatalf("supportsKittyGraphics() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveCapsGraphicsModes(t *testing.T) {
+	origLookup := LookupEnv
+	t.Cleanup(func() { LookupEnv = origLookup })
+	LookupEnv = func(key string) (string, bool) {
+		if key == "TERM" {
+			return "xterm-256color", true
+		}
+		return "", false
+	}
+
+	capable := TerminalCaps{Interactive: true, ColorEnabled: true, profile: colorprofile.TrueColor, hasProfile: true}
+	if resolveCapsGraphics(GraphicsNone, capable) {
+		t.Error("graphics=none should disable graphics")
+	}
+	if resolveCapsGraphics(GraphicsAuto, capable) {
+		t.Error("graphics=auto on xterm-256color should disable graphics")
+	}
+	if !resolveCapsGraphics(graphicsKitty, capable) {
+		t.Error("graphics=kitty on capable TTY should enable graphics")
+	}
+	if resolveCapsGraphics(graphicsKitty, TerminalCaps{Interactive: false, ColorEnabled: true}) {
+		t.Error("graphics=kitty on non-TTY pipe should stay disabled")
+	}
+	if resolveCapsGraphics(graphicsKitty, TerminalCaps{Interactive: true, ColorEnabled: false}) {
+		t.Error("graphics=kitty without color should stay disabled")
+	}
+	if resolveCapsGraphics(graphicsKitty, TerminalCaps{Interactive: true, ColorEnabled: true, profile: colorprofile.ANSI256, hasProfile: true}) {
+		t.Error("graphics=kitty without TrueColor profile should stay disabled")
+	}
+}
+
+func TestKittyImageIDPlaceholderAndTransmit(t *testing.T) {
+	idA := kittyImageID("did:plc:alice")
+	idB := kittyImageID("did:plc:bob")
+	if idA == 0 || idA > 0x00ffffff {
+		t.Fatalf("kittyImageID out of 24-bit range: %#x", idA)
+	}
+	if idA == idB {
+		t.Fatalf("distinct DIDs produced identical image IDs: %d", idA)
+	}
+
+	placeholder := kittyPlaceholder(0x0a0b0c)
+	if w := lipgloss.Width(placeholder); w != 2 {
+		t.Fatalf("lipgloss.Width(placeholder) = %d, want 2", w)
+	}
+	wantPrefix := "\x1b[38;2;10;11;12m\U0010EEEE\u0305\u0305\U0010EEEE\u0305\u030D\x1b[39m"
+	if placeholder != wantPrefix {
+		t.Fatalf("kittyPlaceholder = %q, want %q", placeholder, wantPrefix)
+	}
+
+	sent := kittyTransmit(7, make([]byte, 5000))
+	if !strings.HasPrefix(sent, "\x1b_Ga=T,U=1,f=100,i=7,c=2,r=1,q=2,m=1;") {
+		t.Fatalf("unexpected first chunk header: %q", sent[:min(80, len(sent))])
+	}
+	if count := strings.Count(sent, "\x1b_G"); count != 2 {
+		t.Fatalf("chunk count = %d, want 2", count)
+	}
+	if !strings.Contains(sent, "\x1b_Gm=0;") {
+		t.Fatalf("missing final chunk m=0 in %q", sent)
+	}
+}
+
+func fakeTerminal(t *testing.T, width, height int) {
+	t.Helper()
+	origTerm, origWidth, origHeight, origLookup := IsTerminal, TerminalWidth, terminalHeight, LookupEnv
+	t.Cleanup(func() {
+		IsTerminal, TerminalWidth, terminalHeight, LookupEnv = origTerm, origWidth, origHeight, origLookup
+	})
+	IsTerminal = func(io.Writer) bool { return true }
+	TerminalWidth = func(io.Writer) int { return width }
+	terminalHeight = func(io.Writer) int { return height }
+	LookupEnv = func(name string) (string, bool) {
+		if name == "TERM" {
+			return "xterm-256color", true
+		}
+		return "", false
+	}
+}
+
+func TestTransientOutputCountsRows(t *testing.T) {
+	link := ansi.SetHyperlink("https://example.com") + "\x1b[38;2;1;2;3mlink\x1b[m" + ansi.ResetHyperlink()
+	tests := []struct {
+		name   string
+		writes []string
+		rows   int
+	}{
+		{"short line", []string{"abc\n"}, 1},
+		{"exactly full line", []string{"0123456789\n"}, 1},
+		{"wrapped line", []string{"01234567890\n"}, 2},
+		{"escape sequences take no columns", []string{"012345" + link + "\n"}, 1},
+		{"wide character wraps whole", []string{"012345678日\n"}, 2},
+		{"split across writes", []string{"01234", "567890", "\n"}, 2},
+		{"unfinished line", []string{"a\nb"}, 1},
+		{"carriage return", []string{"0123456789\r0\n"}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeTerminal(t, 10, 24)
+			out := NewTransientOutput(&bytes.Buffer{})
+			for _, write := range tt.writes {
+				_, _ = io.WriteString(out, write)
+			}
+			if out.rows != tt.rows {
+				t.Fatalf("rows = %d, want %d", out.rows, tt.rows)
+			}
+		})
+	}
+}
+
+func TestTransientOutputErase(t *testing.T) {
+	t.Run("moves up and clears below", func(t *testing.T) {
+		fakeTerminal(t, 10, 24)
+		var buffer bytes.Buffer
+		out := NewTransientOutput(&buffer)
+		_, _ = io.WriteString(out, "first\nsecond line wraps\n")
+		out.Erase()
+		if want := "\r" + ansi.CursorUp(3) + ansi.EraseScreenBelow; !strings.HasSuffix(buffer.String(), want) {
+			t.Fatalf("output %q does not end with %q", buffer.String(), want)
+		}
+	})
+
+	t.Run("single partial line", func(t *testing.T) {
+		fakeTerminal(t, 80, 24)
+		var buffer bytes.Buffer
+		out := NewTransientOutput(&buffer)
+		_, _ = io.WriteString(out, "Callback URL: ")
+		out.Erase()
+		if want := "Callback URL: \r" + ansi.EraseScreenBelow; buffer.String() != want {
+			t.Fatalf("output = %q, want %q", buffer.String(), want)
+		}
+	})
+
+	skips := []struct {
+		name  string
+		setup func(t *testing.T)
+	}{
+		{"not a terminal", func(t *testing.T) {
+			t.Helper()
+			fakeTerminal(t, 10, 24)
+			IsTerminal = func(io.Writer) bool { return false }
+		}},
+		{"scrolled out of view", func(t *testing.T) {
+			t.Helper()
+			fakeTerminal(t, 10, 2)
+		}},
+		{"dumb terminal", func(t *testing.T) {
+			t.Helper()
+			fakeTerminal(t, 10, 24)
+			LookupEnv = func(name string) (string, bool) { return "dumb", name == "TERM" }
+		}},
+	}
+	for _, tt := range skips {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.setup(t)
+			var buffer bytes.Buffer
+			out := NewTransientOutput(&buffer)
+			_, _ = io.WriteString(out, "one\ntwo\n")
+			before := buffer.String()
+			out.Erase()
+			if buffer.String() != before {
+				t.Fatalf("Erase wrote %q", strings.TrimPrefix(buffer.String(), before))
+			}
+		})
+	}
+
+	t.Run("resized terminal", func(t *testing.T) {
+		fakeTerminal(t, 10, 24)
+		var buffer bytes.Buffer
+		out := NewTransientOutput(&buffer)
+		_, _ = io.WriteString(out, "one\n")
+		TerminalWidth = func(io.Writer) int { return 80 }
+		before := buffer.String()
+		out.Erase()
+		if buffer.String() != before {
+			t.Fatalf("Erase wrote %q after resize", strings.TrimPrefix(buffer.String(), before))
+		}
+	})
+}

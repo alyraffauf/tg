@@ -3,6 +3,7 @@
 ## Before committing
 
 - [ ] `nix fmt` — everything is formatted
+- [ ] `nix build ".#checks.$(nix eval --raw --impure --expr builtins.currentSystem).deslop-please"` passes for production code, tests and generated sources
 - [ ] `nix build` passes — compiles, runs `go test ./...`, builds completions and man pages
 - [ ] If `go.mod`/`go.sum` changed: `vendorHash` in `nix/tg.nix` is updated and the build passes with it (see [Updating `vendorHash`](#updating-vendorhash))
 - [ ] Help text (`Short`, `Long`, flag descriptions) is accurate for any new or changed commands
@@ -42,6 +43,22 @@ Without Nix, run the formatters `nix fmt` wraps directly: `gofmt -w .` for Go
 (ships with the Go toolchain), `prettier --write .` for Markdown, and
 `alejandra .` for Nix files.
 
+### Architecture lint
+
+The development shell provides [deslop-please](https://github.com/deterministic-machines/deslop-please).
+The Go module, Python package and website each have a separate project root.
+For quick feedback in `nix develop`, run all three scans from the repository root.
+
+```sh
+deslop-please --lang go
+(cd mcp && deslop-please --lang python)
+(cd website && bun install --frozen-lockfile && deslop-please --lang typescript)
+```
+
+CI and `just release` run the pinned Nix check. Fix every finding without
+allowlists or ignored rules. For generated code, update the generator and
+run `go generate ./internal/tangledlex`.
+
 ### Updating `vendorHash`
 
 The Nix package pins a `vendorHash` of the Go module dependencies in
@@ -70,15 +87,18 @@ locally with `cd website && bun install && bun run build`.
 ## Architecture
 
 - `cmd/tg/` — CLI entry point
-- `internal/cli/` — Cobra command tree (`repo`, `issue`, `pr`); Viper-backed configuration
-- `internal/gitutil/` — Git operations (clone, fetch, patch apply)
+- `cmd/internal/cli/` and `cmd/internal/commands/` — Cobra command tree and command implementations
+- `cmd/internal/termui/` — Viper-backed configuration and output rendering
+- `cmd/internal/app/` and `cmd/internal/backend/` — service operations, shared clients and domain types
+- `cmd/internal/scenarios/` — application tests that share fake service dependencies
+- `cmd/internal/gitutil/` — Git operations (clone, fetch, patch apply)
 - `tangled/` — Typed client for the Bobbin API (`api.tangled.org`)
 - `atproto/` — Identity resolution (handle ↔ DID, PDS discovery); OAuth session storage (system keyring)
 
 ## Generated code
 
-`internal/tangledlex/` is generated from the Tangled lexicons. Do not edit the
-`.go` files in that package by hand or via PR; they are produced by
+`internal/tangledlex/*_gen.go` files are generated from the Tangled lexicons.
+Do not edit them by hand. They are produced by
 `internal/tangledlex/generate-lexicons.sh` and carry `// Code generated ...`
 headers. To add or update lexicons, modify `schemas.txt` (and the CBOR generator
 list in `cborgen/main.go` if needed) and run the update script. See

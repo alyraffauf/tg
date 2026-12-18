@@ -2,6 +2,7 @@ package tangled
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -179,5 +180,16 @@ func TestFetchAllPages(t *testing.T) {
 		if !reflect.DeepEqual(gotCursors, []string{"", "cursor1"}) {
 			t.Fatalf("cursors = %v, want [ cursor1]", gotCursors)
 		}
+	})
+}
+
+func FuzzTicketDecoding(f *testing.F) {
+	f.Add([]byte(`{"$type":"org.tangled.track.ticket","title":{"text":"Hello"}}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 1<<20 {
+			t.Skip()
+		}
+		var value Ticket
+		_ = json.Unmarshal(data, &value)
 	})
 }

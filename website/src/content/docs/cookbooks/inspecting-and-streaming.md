@@ -11,7 +11,7 @@ require Bobbin:
 
 ```bash
 # List a directory at any branch, tag, or commit OID
-tg repo tree aly.gg/tg --path internal/app --ref master
+tg repo tree aly.gg/tg --path cmd/internal/app --ref master
 
 # Print raw file contents (or use --json / --markdown for metadata)
 tg repo blob go.mod aly.gg/tg

@@ -1,27 +1,6 @@
 _: {
   perSystem = {pkgs, ...}: let
-    generatedLexicons = [
-      "internal/tangledlex/actordefs.go"
-      "internal/tangledlex/cbor_gen.go"
-      "internal/tangledlex/embedcommit.go"
-      "internal/tangledlex/embedimage.go"
-      "internal/tangledlex/embedvideo.go"
-      "internal/tangledlex/feedcomment.go"
-      "internal/tangledlex/gitoid.go"
-      "internal/tangledlex/gitrefs.go"
-      "internal/tangledlex/graphattestation.go"
-      "internal/tangledlex/keysshKey.go"
-      "internal/tangledlex/labeldefs.go"
-      "internal/tangledlex/markupmarkdown.go"
-      "internal/tangledlex/repoartifact.go"
-      "internal/tangledlex/repodeclaration.go"
-      "internal/tangledlex/repodefs.go"
-      "internal/tangledlex/repomanifest.go"
-      "internal/tangledlex/reviewpatch.go"
-      "internal/tangledlex/snippetstring.go"
-      "internal/tangledlex/trackdefs.go"
-      "internal/tangledlex/trackticket.go"
-    ];
+    generatedLexicons = ["internal/tangledlex/*_gen.go"];
   in {
     treefmt.config = {
       settings.formatter.prettier.excludes = ["mcp/uv.lock"];
@@ -47,19 +26,17 @@ _: {
         };
         includes = ["go.mod" "**/go.mod"];
       };
-      settings.global.excludes = ["internal/tangledlex/cbor_gen.go"];
+      settings.global.excludes = generatedLexicons;
       programs = {
         alejandra.enable = true;
         deadnix.enable = true;
         gofumpt = {
           enable = true;
           extra = true;
-          excludes = generatedLexicons;
           priority = 2;
         };
         goimports = {
           enable = true;
-          excludes = generatedLexicons;
           priority = 1;
         };
         prettier.enable = true;

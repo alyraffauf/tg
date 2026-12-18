@@ -62,11 +62,17 @@ linters:
               desc: "leaf packages must not import higher layers"
             - pkg: github.com/alyraffauf/tg/tangled
               desc: "leaf packages must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/gitutil
+            - pkg: github.com/alyraffauf/tg/cmd/internal/gitutil
               desc: "leaf packages must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/app
+            - pkg: github.com/alyraffauf/tg/cmd/internal/app
               desc: "leaf packages must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/cli
+            - pkg: github.com/alyraffauf/tg/cmd/internal/backend
+              desc: "leaf packages must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/cli
+              desc: "leaf packages must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/commands
+              desc: "leaf packages must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/termui
               desc: "leaf packages must not import higher layers"
         atproto-layer:
           files:
@@ -78,11 +84,17 @@ linters:
               desc: "atproto must not import higher layers"
             - pkg: github.com/alyraffauf/tg/tangled
               desc: "atproto must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/gitutil
+            - pkg: github.com/alyraffauf/tg/cmd/internal/gitutil
               desc: "atproto must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/app
+            - pkg: github.com/alyraffauf/tg/cmd/internal/app
               desc: "atproto must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/cli
+            - pkg: github.com/alyraffauf/tg/cmd/internal/backend
+              desc: "atproto must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/cli
+              desc: "atproto must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/commands
+              desc: "atproto must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/termui
               desc: "atproto must not import higher layers"
         knot-layer:
           files:
@@ -92,11 +104,17 @@ linters:
               desc: "knot must not import sibling or higher layers"
             - pkg: github.com/alyraffauf/tg/tangled
               desc: "knot must not import sibling or higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/gitutil
+            - pkg: github.com/alyraffauf/tg/cmd/internal/gitutil
               desc: "knot must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/app
+            - pkg: github.com/alyraffauf/tg/cmd/internal/app
               desc: "knot must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/cli
+            - pkg: github.com/alyraffauf/tg/cmd/internal/backend
+              desc: "knot must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/cli
+              desc: "knot must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/commands
+              desc: "knot must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/termui
               desc: "knot must not import higher layers"
         tangled-layer:
           files:
@@ -106,11 +124,17 @@ linters:
               desc: "tangled must not import sibling or higher layers"
             - pkg: github.com/alyraffauf/tg/spindle
               desc: "tangled must not import sibling or higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/gitutil
+            - pkg: github.com/alyraffauf/tg/cmd/internal/gitutil
               desc: "tangled must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/app
+            - pkg: github.com/alyraffauf/tg/cmd/internal/app
               desc: "tangled must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/cli
+            - pkg: github.com/alyraffauf/tg/cmd/internal/backend
+              desc: "tangled must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/cli
+              desc: "tangled must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/commands
+              desc: "tangled must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/termui
               desc: "tangled must not import higher layers"
         gitutil-layer:
           files:
@@ -120,35 +144,49 @@ linters:
               desc: "gitutil must not import sibling or higher layers"
             - pkg: github.com/alyraffauf/tg/tangled
               desc: "gitutil must not import sibling or higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/app
+            - pkg: github.com/alyraffauf/tg/cmd/internal/app
               desc: "gitutil must not import higher layers"
-            - pkg: github.com/alyraffauf/tg/internal/cli
+            - pkg: github.com/alyraffauf/tg/cmd/internal/backend
+              desc: "gitutil must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/cli
+              desc: "gitutil must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/commands
+              desc: "gitutil must not import higher layers"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/termui
               desc: "gitutil must not import higher layers"
         app-layer:
           files:
-            - "**/internal/app/**"
+            - "**/cmd/internal/app/**"
+            - "**/cmd/internal/backend/**"
+            - "**/cmd/internal/scenarios/**"
           deny:
-            - pkg: github.com/alyraffauf/tg/internal/cli
+            - pkg: github.com/alyraffauf/tg/cmd/internal/cli
+              desc: "app must not import cli"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/commands
+              desc: "app must not import cli"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/termui
               desc: "app must not import cli"
         cli-layer:
           files:
-            - "**/internal/cli/**"
+            - "**/cmd/internal/cli/**"
+            - "**/cmd/internal/commands/**"
+            - "**/cmd/internal/termui/**"
             - "!**/*_test.go"
           deny:
             - pkg: github.com/alyraffauf/tg/atproto
-              desc: "cli must go through internal/app rather than importing atproto directly"
+              desc: "cli must use app or backend instead of importing atproto directly"
             - pkg: github.com/alyraffauf/tg/knot
-              desc: "cli must go through internal/app rather than importing knot directly"
+              desc: "cli must use app or backend instead of importing knot directly"
             - pkg: github.com/alyraffauf/tg/spindle
-              desc: "cli must go through internal/app rather than importing spindle directly"
+              desc: "cli must use app or backend instead of importing spindle directly"
             - pkg: github.com/alyraffauf/tg/tangled
-              desc: "cli must go through internal/app rather than importing tangled directly"
+              desc: "cli must use app or backend instead of importing tangled directly"
             - pkg: github.com/alyraffauf/tg/internal/fsutil
-              desc: "cli must go through internal/app rather than importing internal/fsutil directly"
-            - pkg: github.com/alyraffauf/tg/internal/gitutil
-              desc: "cli must go through internal/app rather than importing internal/gitutil directly"
+              desc: "cli must use app or backend instead of importing internal/fsutil directly"
+            - pkg: github.com/alyraffauf/tg/cmd/internal/gitutil
+              desc: "cli must use app or backend instead of importing internal/gitutil directly"
             - pkg: github.com/alyraffauf/tg/internal/tangledlex
-              desc: "cli must go through internal/app rather than importing internal/tangledlex directly"
+              desc: "cli must use app or backend instead of importing internal/tangledlex directly"
     exhaustive:
       default-signifies-exhaustive: false
     forbidigo:
@@ -223,7 +261,7 @@ linters:
           - forcetypeassert
           - gocognit
           - gocyclo
-      - path-except: "(^|/)internal/(cli|fsutil|gitutil)/"
+      - path-except: "(^|/)internal/(cli|commands|termui|fsutil|gitutil)/"
         linters:
           - forbidigo
 

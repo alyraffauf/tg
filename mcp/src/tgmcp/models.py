@@ -1,4 +1,4 @@
-"""Models for tg JSON output, matching internal/app/domain_types.go.
+"""Models for tg JSON output, matching cmd/internal/backend/domain_types.go.
 
 Timestamps and ATProto identifiers stay as strings to preserve CLI values.
 Go nil slices and maps can appear as JSON null. Omitted scalar fields use

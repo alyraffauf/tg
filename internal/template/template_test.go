@@ -18,10 +18,10 @@ func testSchema() *Schema {
 			Field("count", IntegerType(), "count").
 			Field("created", TimestampType(), "created").
 			Field("commit", CommitIDType(), "commit")).
-		With(NewObjectType("Id", "id").WithDisplay("id")).
-		With(NewObjectType("State", "state").WithDisplay("state").WithLabelWithText()).
-		With(NewObjectType("Account", "account").WithDisplay("account").Field("did", StringType(), "did")).
-		With(NewObjectType("Label", "label").WithDisplay("label").
+		With(NewDisplayType("Id", "id", "id")).
+		With(NewDisplayType("State", "state", "state").WithLabelWithText()).
+		With(NewDisplayType("Account", "account", "account").Field("did", StringType(), "did")).
+		With(NewDisplayType("Label", "label", "label").
 			Field("name", StringType(), "name").
 			Field("color", StringType(), "color"))
 }

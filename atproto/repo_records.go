@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -208,4 +209,105 @@ func (a *ATProto) CreateRecord(ctx context.Context, in PutRecordInput) (string, 
 		return "", "", errors.New("create record accepted without receipt; inspect before retrying")
 	}
 	return out.URI, out.CID, nil
+}
+
+const ServiceAuthTTL = 60 * time.Second
+
+// GetServiceAuth mints a short-lived service-auth JWT scoped to one lexicon
+// method on one audience (e.g. a knot's did:web). Present it to that audience
+// as a Bearer token.
+func (a *ATProto) GetServiceAuth(ctx context.Context, audience, lexiconMethod string) (string, error) {
+	var out struct {
+		Token string `json:"token"`
+	}
+	params := map[string]any{
+		"aud": audience,
+		"exp": time.Now().Add(ServiceAuthTTL).Unix(),
+		"lxm": lexiconMethod,
+	}
+	if err := a.Client.Get(ctx, syntax.NSID("com.atproto.server.getServiceAuth"), params, &out); err != nil {
+		return "", fmt.Errorf("get service auth for %q: %w", audience, err)
+	}
+	if out.Token == "" {
+		return "", fmt.Errorf("PDS returned an empty service auth token for %q", audience)
+	}
+	return out.Token, nil
+}
+
+const maxBlobSize = 100 << 20
+
+// ErrBlobTooLarge is returned when a downloaded blob exceeds the configured byte limit.
+var ErrBlobTooLarge = errors.New("blob exceeds size limit")
+
+// NewPublic returns an unauthenticated PDS client.
+func NewPublic(host string, httpClient *http.Client) *ATProto {
+	return &ATProto{Client: &atclient.APIClient{Client: httpClient, Host: host}}
+}
+
+// GetBlob downloads a blob from a PDS.
+func (a *ATProto) GetBlob(ctx context.Context, did, cid string) ([]byte, error) {
+	return a.GetBlobWithLimit(ctx, did, cid, maxBlobSize)
+}
+
+// GetBlobWithLimit downloads a blob from a PDS, enforcing limit while reading
+// the response body so oversized responses are rejected without full buffering.
+func (a *ATProto) GetBlobWithLimit(ctx context.Context, did, cid string, limit int64) ([]byte, error) {
+	if limit <= 0 || limit > maxBlobSize {
+		limit = maxBlobSize
+	}
+	request := atclient.NewAPIRequest(http.MethodGet, syntax.NSID("com.atproto.sync.getBlob"), nil)
+	request.QueryParams = map[string][]string{"did": {did}, "cid": {cid}}
+	response, err := a.Client.Do(ctx, request)
+	if err != nil {
+		return nil, fmt.Errorf("get blob: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return nil, &atclient.APIError{
+			StatusCode: response.StatusCode,
+			Message:    fmt.Sprintf("get blob: PDS returned HTTP %d", response.StatusCode),
+		}
+	}
+	contents, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read blob: %w", err)
+	}
+	if int64(len(contents)) > limit {
+		return nil, fmt.Errorf("read blob: %w (%d bytes)", ErrBlobTooLarge, limit)
+	}
+	return contents, nil
+}
+
+// LatestCommit is returned by com.atproto.sync.getLatestCommit.
+type LatestCommit struct {
+	CID  string
+	Rev  string
+	Time string
+}
+
+// GetLatestCommit calls com.atproto.sync.getLatestCommit for did and parses the
+// TID revision into an RFC3339Nano UTC timestamp.
+func (a *ATProto) GetLatestCommit(ctx context.Context, did string) (*LatestCommit, error) {
+	if _, err := syntax.ParseDID(did); err != nil {
+		return nil, fmt.Errorf("invalid DID %q: %w", did, err)
+	}
+	var out struct {
+		CID string `json:"cid"`
+		Rev string `json:"rev"`
+	}
+	if err := a.Client.Get(ctx, syntax.NSID("com.atproto.sync.getLatestCommit"), map[string]any{"did": did}, &out); err != nil {
+		return nil, fmt.Errorf("get latest commit for %q: %w", did, err)
+	}
+	if _, err := syntax.ParseCID(out.CID); err != nil {
+		return nil, fmt.Errorf("invalid commit CID %q: %w", out.CID, err)
+	}
+	tid, err := syntax.ParseTID(out.Rev)
+	if err != nil {
+		return nil, fmt.Errorf("invalid commit rev %q: %w", out.Rev, err)
+	}
+	return &LatestCommit{
+		CID:  out.CID,
+		Rev:  out.Rev,
+		Time: tid.Time().UTC().Format(time.RFC3339Nano),
+	}, nil
 }

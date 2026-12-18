@@ -2,11 +2,15 @@ package atproto
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
@@ -139,19 +143,20 @@ func TestAPIClientReturnsPasswordClient(t *testing.T) {
 }
 
 func TestRequestContextUsesClientTimeout(t *testing.T) {
-	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", testKeyringStore(newFakeKeyring()))
-	manager.client = &http.Client{Timeout: 30 * time.Second}
+	synctest.Test(t, func(t *testing.T) {
+		manager := &AuthManager{client: &http.Client{Timeout: 30 * time.Second}}
 
-	ctx, cancel := manager.requestContext(context.Background())
-	defer cancel()
+		ctx, cancel := manager.requestContext(context.Background())
+		defer cancel()
 
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		t.Fatal("request context has no deadline")
-	}
-	if remaining := time.Until(deadline); remaining <= 0 || remaining > 30*time.Second {
-		t.Errorf("request context deadline is %v away, want within 30 seconds", remaining)
-	}
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("request context has no deadline")
+		}
+		if remaining := time.Until(deadline); remaining != manager.client.Timeout {
+			t.Errorf("request context deadline is %v away, want 30 seconds", remaining)
+		}
+	})
 }
 
 func TestNewAuthManagerUsesConfiguredClientForOAuthDiscovery(t *testing.T) {
@@ -911,5 +916,441 @@ func TestPinnedAccountPrecedenceAndErrors(t *testing.T) {
 	}
 	if manager.PinnedAccountSelector() != "did:plc:missing000000000000000000" {
 		t.Fatalf("LogoutAll did not restore pinnedSelector: %q", manager.PinnedAccountSelector())
+	}
+}
+
+func TestOAuthScopeMismatchSignsOutOnlyTheSelectedAccount(t *testing.T) {
+	operations := map[string]func(*AuthManager) error{
+		"current DID":     func(m *AuthManager) error { _, err := m.CurrentDID(context.Background()); return err },
+		"current session": func(m *AuthManager) error { _, err := m.CurrentSession(context.Background()); return err },
+		"API client":      func(m *AuthManager) error { _, _, err := m.APIClient(context.Background()); return err },
+		"scope query": func(m *AuthManager) error {
+			_, _, err := m.OAuthSessionHasScope(context.Background(), DefaultScopes[0])
+			return err
+		},
+		"status": func(m *AuthManager) error { _, _, err := m.SessionStatus(context.Background()); return err },
+	}
+	for name, operation := range operations {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			store := testKeyringStore(newFakeKeyring())
+			manager := newAuthManagerForTest("", store)
+			manager.app.Client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				t.Error("mismatched session made a network request")
+				return nil, errors.New("unexpected request")
+			})}
+			did := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+			session := fullyPopulatedSession(t, did)
+			session.Scopes = []string{"atproto", "repo:sh.tangled.repo"}
+			if err := store.SaveSession(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SetAccountHandle(did.String(), "alice.example"); err != nil {
+				t.Fatal(err)
+			}
+			other := fullyPopulatedSession(t, mustDID(t, "did:plc:bbbbccccddddeeeeffffaaaa"))
+			if err := store.SaveSession(ctx, other); err != nil {
+				t.Fatal(err)
+			}
+			manager.SetAccount("alice.example")
+
+			err := operation(manager)
+			if !errors.Is(err, ErrOAuthScopeMismatch) || !strings.Contains(err.Error(), "signed out alice.example") || !strings.Contains(err.Error(), "tg auth login alice.example") {
+				t.Fatalf("error = %v", err)
+			}
+			// A missing-session error can make callers fall back to another account.
+			if errors.Is(err, ErrNotAuthenticated) {
+				t.Fatal("scope mismatch permits authentication fallback")
+			}
+			if _, getErr := store.GetSession(ctx, did, ""); !errors.Is(getErr, keyring.ErrNotFound) {
+				t.Fatalf("stale session remains: %v", getErr)
+			}
+			if _, acctErr := store.Account(did.String()); !errors.Is(acctErr, keyring.ErrNotFound) {
+				t.Fatalf("stale account remains: %v", acctErr)
+			}
+			remaining, err := store.GetSession(ctx, other.AccountDID, "")
+			if err != nil || !reflect.DeepEqual(*remaining, other) {
+				t.Fatalf("other account changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestOAuthScopeValidationAcceptsCompatibleGrants(t *testing.T) {
+	for _, name := range []string{"exact", "reordered and extra", "equivalent encoding"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			store := testKeyringStore(newFakeKeyring())
+			manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+			session := fullyPopulatedSession(t, mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff"))
+			switch name {
+			case "reordered and extra":
+				slices.Reverse(session.Scopes)
+				session.Scopes = append(session.Scopes, "repo:sh.tangled.repo", "atproto")
+			case "equivalent encoding":
+				for index, scope := range session.Scopes {
+					scope = strings.Replace(scope, "?aud=*", "?aud=%2A", 1)
+					scope = strings.Replace(scope, "repo:", "repo?collection=", 1)
+					session.Scopes[index] = scope
+				}
+			}
+			if err := store.SaveSession(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := manager.APIClient(ctx); err != nil {
+				t.Fatal(err)
+			}
+			hasScope, isOAuth, err := manager.OAuthSessionHasScope(ctx, "rpc:org.tangled.git.receivePack?aud=*")
+			if err != nil || !hasScope || !isOAuth {
+				t.Fatalf("scope query = %v, %v, %v", hasScope, isOAuth, err)
+			}
+			if _, err := store.GetSession(ctx, session.AccountDID, ""); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestOAuthScopeValidationRejectsMissingRequiredGrants(t *testing.T) {
+	for index, missing := range DefaultScopes {
+		t.Run(missing, func(t *testing.T) {
+			store := testKeyringStore(newFakeKeyring())
+			manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+			session := fullyPopulatedSession(t, mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff"))
+			session.Scopes = append(session.Scopes[:index], session.Scopes[index+1:]...)
+			if err := store.SaveSession(context.Background(), session); err != nil {
+				t.Fatal(err)
+			}
+			_, err := manager.CurrentSession(context.Background())
+			if !errors.Is(err, ErrOAuthScopeMismatch) {
+				t.Fatalf("missing scope accepted: %v", err)
+			}
+			if !strings.Contains(err.Error(), "tg auth login "+session.AccountDID.String()) {
+				t.Fatalf("missing login hint: %v", err)
+			}
+		})
+	}
+}
+
+func TestOAuthScopeMismatchReportsCredentialRemovalFailure(t *testing.T) {
+	ctx := context.Background()
+	backend := newFakeKeyring()
+	store := testKeyringStore(backend)
+	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	session := fullyPopulatedSession(t, mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff"))
+	session.Scopes = nil
+	if err := store.SaveSession(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("keyring locked")
+	backend.deleteErr = failure
+	_, _, err := manager.APIClient(ctx)
+	if !errors.Is(err, ErrOAuthScopeMismatch) || !errors.Is(err, failure) || strings.Contains(err.Error(), "signed out") {
+		t.Fatalf("error = %v", err)
+	}
+	if _, err := store.GetSession(ctx, session.AccountDID, ""); err != nil {
+		t.Fatalf("session changed after failed removal: %v", err)
+	}
+}
+
+func TestOAuthScopeValidationPreservesSessionOnNetworkFailure(t *testing.T) {
+	ctx := context.Background()
+	store := testKeyringStore(newFakeKeyring())
+	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	manager.app.Client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("network offline") })}
+	session := fullyPopulatedSession(t, mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff"))
+	if err := store.SaveSession(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	status, _, err := manager.SessionStatus(ctx)
+	if err != nil || status != SessionStatusUnknown {
+		t.Fatalf("status = %s, %v", status, err)
+	}
+	if _, err := store.GetSession(ctx, session.AccountDID, ""); err != nil {
+		t.Fatalf("session removed after network failure: %v", err)
+	}
+}
+
+func TestOAuthScopeValidationLeavesAppPasswordSessions(t *testing.T) {
+	ctx := context.Background()
+	store := testKeyringStore(newFakeKeyring())
+	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	session := samplePasswordSession(mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff"), "https://pds.example")
+	if err := store.SavePasswordSession(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	hasScope, isOAuth, err := manager.OAuthSessionHasScope(ctx, DefaultScopes[0])
+	if err != nil || hasScope || isOAuth {
+		t.Fatalf("scope query = %v, %v, %v", hasScope, isOAuth, err)
+	}
+	if _, _, err := manager.APIClient(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetPasswordSession(ctx, session.AccountDID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPeekViewerAuthReadyDoesNotDeleteOutdatedOAuthSession(t *testing.T) {
+	ctx := context.Background()
+	store := testKeyringStore(newFakeKeyring())
+	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	did := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+	session := fullyPopulatedSession(t, did)
+	session.Scopes = []string{"atproto", "repo:org.tangled.repo.declaration"}
+	if err := store.SaveSession(ctx, session); err != nil {
+		t.Fatal(err)
+	}
+	readyDID, err := manager.PeekViewerAuthReady(ctx)
+	if err != nil || readyDID != "" {
+		t.Fatalf("PeekViewerAuthReady() = (%q, %v), want (\"\", nil)", readyDID, err)
+	}
+	if _, err := store.GetSession(ctx, did, ""); err != nil {
+		t.Fatalf("outdated OAuth session was deleted by non-mutating peek: %v", err)
+	}
+}
+
+func TestDefaultScopesIncludeFeedComment(t *testing.T) {
+	for _, want := range []string{
+		"rpc:com.atproto.repo.createRecord?aud=*",
+		"rpc:com.atproto.repo.listRecords?aud=*",
+	} {
+		if !slices.Contains(DefaultScopes, want) {
+			t.Fatalf("DefaultScopes does not include %s", want)
+		}
+	}
+}
+
+func TestDefaultScopesExcludeDeprecatedCommentCollections(t *testing.T) {
+	deprecatedScopes := map[string]bool{
+		"repo:sh.tangled.repo.issue.comment": true,
+		"repo:sh.tangled.repo.pull.comment":  true,
+	}
+	for _, scope := range DefaultScopes {
+		if deprecatedScopes[scope] {
+			t.Fatalf("DefaultScopes includes deprecated scope %q", scope)
+		}
+	}
+}
+
+func TestAuthManagerOAuthSessionHasScope(t *testing.T) {
+	store := testKeyringStore(newFakeKeyring())
+	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	did := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+	session := fullyPopulatedSession(t, did)
+	session.Scopes = append(append([]string(nil), DefaultScopes...), "rpc:sh.tangled.repo.push?aud=*")
+	if err := store.SaveSession(context.Background(), session); err != nil {
+		t.Fatalf("SaveSession() error = %v", err)
+	}
+
+	hasScope, isOAuth, err := manager.OAuthSessionHasScope(context.Background(), "rpc:sh.tangled.repo.push?aud=*")
+	if err != nil {
+		t.Fatalf("OAuthSessionHasScope() error = %v", err)
+	}
+	if !isOAuth || !hasScope {
+		t.Fatalf("OAuthSessionHasScope() = (%t, %t), want (true, true)", hasScope, isOAuth)
+	}
+}
+
+func TestDefaultScopesCoverCurrentCIMutations(t *testing.T) {
+	for _, method := range []string{
+		"org.tangled.event.notifyEvent",
+		"org.tangled.ci.approvePipeline",
+		"org.tangled.ci.retryPipeline",
+		"org.tangled.ci.cancelPipeline",
+	} {
+		found := false
+		for _, scope := range DefaultScopes {
+			found = found || scope == "rpc:"+method+"?aud=*"
+		}
+		if !found {
+			t.Errorf("missing scope for %s", method)
+		}
+	}
+	for _, scope := range DefaultScopes {
+		if scope == "rpc:org.tangled.ci.triggerPipeline?aud=*" {
+			t.Fatal("requested obsolete trigger scope")
+		}
+	}
+}
+
+func TestSecretScopesAreOptionalOnUpgradeAndRequestedOnLogin(t *testing.T) {
+	requested := loginScopes()
+	for _, method := range []string{
+		"org.tangled.secret.listSecrets",
+		"org.tangled.secret.addSecret",
+		"org.tangled.secret.removeSecret",
+	} {
+		scope := "rpc:" + method + "?aud=*"
+		if slices.Contains(DefaultScopes, scope) {
+			t.Errorf("DefaultScopes must not require %s (would sign out existing OAuth sessions)", scope)
+		}
+		if !slices.Contains(requested, scope) {
+			t.Errorf("loginScopes() missing %s", scope)
+		}
+	}
+}
+
+func TestDefaultScopesCoverDirectKnotArtifactReads(t *testing.T) {
+	for _, method := range []string{"com.atproto.repo.listRecords", "org.tangled.git.listTags"} {
+		want := "rpc:" + method + "?aud=*"
+		if !slices.Contains(DefaultScopes, want) {
+			t.Errorf("DefaultScopes missing %s", want)
+		}
+	}
+}
+
+type staticDirectory struct {
+	ident *identity.Identity
+}
+
+func (d staticDirectory) LookupHandle(context.Context, syntax.Handle) (*identity.Identity, error) {
+	return d.ident, nil
+}
+
+func (d staticDirectory) LookupDID(context.Context, syntax.DID) (*identity.Identity, error) {
+	return d.ident, nil
+}
+
+func (d staticDirectory) Lookup(context.Context, syntax.AtIdentifier) (*identity.Identity, error) {
+	return d.ident, nil
+}
+
+func (d staticDirectory) Purge(context.Context, syntax.AtIdentifier) error { return nil }
+
+func TestLoginWithPasswordWithFactorHandles2FA(t *testing.T) {
+	const userDID = "did:plc:ewvi7nxzyoun6zhxrhs64oiz"
+	const expectedCode = "123456"
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/xrpc/com.atproto.server.createSession" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Identifier      string `json:"identifier"`
+			Password        string `json:"password"`
+			AuthFactorToken string `json:"authFactorToken"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if body.AuthFactorToken == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"error":   "AuthFactorTokenRequired",
+				"message": "A sign in code has been sent to your email address",
+			})
+			return
+		}
+		if body.AuthFactorToken != expectedCode {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"error":   "InvalidToken",
+				"message": "Invalid code",
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"did":        userDID,
+			"handle":     "alice.test",
+			"accessJwt":  "access-jwt",
+			"refreshJwt": "refresh-jwt",
+		})
+	}))
+	defer server.Close()
+
+	store := testKeyringStore(newFakeKeyring())
+	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	manager.client = server.Client()
+	manager.app.Dir = staticDirectory{
+		ident: &identity.Identity{
+			DID:    syntax.DID(userDID),
+			Handle: syntax.Handle("alice.test"),
+			Services: map[string]identity.ServiceEndpoint{
+				"atproto_pds": {Type: "AtprotoPersonalDataServer", URL: server.URL},
+			},
+		},
+	}
+
+	err := manager.LoginWithPassword(context.Background(), "alice.test", "secret-pass", false)
+	if !errors.Is(err, ErrAuthFactorTokenRequired) {
+		t.Fatalf("LoginWithPassword without 2FA = %v, want ErrAuthFactorTokenRequired", err)
+	}
+
+	if err = manager.LoginWithPasswordWithFactor(context.Background(), "alice.test", "secret-pass", expectedCode, false); err != nil {
+		t.Fatalf("LoginWithPasswordWithFactor(valid) error = %v", err)
+	}
+	gotDID, err := manager.CurrentDID(context.Background())
+	if err != nil || gotDID.String() != userDID {
+		t.Fatalf("CurrentDID() = (%q, %v), want %q", gotDID, err, userDID)
+	}
+}
+
+func TestAuthManagerSetActAsAndControllerDID(t *testing.T) {
+	store := testKeyringStore(newFakeKeyring())
+	manager := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	ctx := context.Background()
+	userDID := mustDID(t, "did:plc:useruseruseruseruseruser")
+	orgDID := mustDID(t, "did:plc:orgoneorgoneorgoneorgone")
+
+	if err := store.SavePasswordSession(ctx, samplePasswordSession(userDID, "https://pds.example")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetAccountHandle(userDID.String(), "alice.test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SavePasswordSession(ctx, samplePasswordSession(orgDID, "https://pds.example")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetAccountHandle(orgDID.String(), "acme.test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.SelectAccount("alice.test"); err != nil {
+		t.Fatal(err)
+	}
+
+	manager.SetActAs("@acme.test")
+	gotDID, err := manager.CurrentDID(ctx)
+	if err != nil || gotDID != orgDID {
+		t.Fatalf("CurrentDID with SetActAs(@acme.test) = (%q, %v), want %q", gotDID, err, orgDID)
+	}
+	ctrl, err := manager.ControllerDID()
+	if err != nil || ctrl != userDID.String() {
+		t.Fatalf("ControllerDID with SetActAs(@acme.test) = (%q, %v), want %q", ctrl, err, userDID)
+	}
+
+	// Persistent ActAs with explicit --account override records that selected account as controller.
+	bobDID := mustDID(t, "did:plc:bobbobbobbobbobbobbobbob")
+	if err = store.SavePasswordSession(ctx, samplePasswordSession(bobDID, "https://pds.example")); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.SetAccountHandle(bobDID.String(), "bob.test"); err != nil {
+		t.Fatal(err)
+	}
+	manager.SetActAs("")
+	manager.SetAccount("bob.test")
+	orgAcc, ctrlAcc, err := manager.ActAs("@acme.test")
+	if err != nil {
+		t.Fatalf("ActAs(acme.test) with --account bob.test error = %v", err)
+	}
+	if orgAcc.DID != orgDID.String() || ctrlAcc.DID != bobDID.String() {
+		t.Fatalf("ActAs = (%+v, %+v), want org=%s ctrl=%s", orgAcc, ctrlAcc, orgDID, bobDID)
+	}
+	restored, _, err := manager.ExitOrg()
+	if err != nil || restored.DID != bobDID.String() {
+		t.Fatalf("ExitOrg() = (%+v, %v), want %s", restored, err, bobDID)
+	}
+
+	// LogoutAll clears every saved account even when --act-as is set.
+	manager.SetActAs("acme.test")
+	if err = manager.LogoutAll(ctx); err != nil {
+		t.Fatalf("LogoutAll with SetActAs error = %v", err)
+	}
+	remaining, _, err := store.Accounts()
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("remaining accounts after LogoutAll = (%+v, %v), want empty", remaining, err)
 	}
 }

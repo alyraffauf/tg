@@ -5,7 +5,7 @@
 ## Verify changes (in order)
 
 1. `nix fmt` — treefmt wrapper (gofumpt, goimports, go-mod, prettier, alejandra, ruff-format, shfmt/shellcheck, statix, deadnix). Without Nix, run those formatters directly.
-2. Go lints — `nix build .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-lint .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-deadcode` (runs `golangci-lint run ./...`, `go vet ./...`, and `deadcode -test ./...` using `.golangci.yml`).
+2. Mandatory lints — `nix build .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-lint .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).go-deadcode .#checks.$(nix eval --raw --impure --expr builtins.currentSystem).deslop-please` (runs `golangci-lint run ./...`, `go vet ./...`, and `deadcode -test ./...`, plus `deslop-please` for the Go module, MCP project and website). Fix all findings, including tests and generated code, without suppressions.
 3. `nix build` — the real gate: compiles, runs `go test ./...`, and generates man pages + shell completions. **`go build` passing is not enough.**
 4. Quick iteration only: `go build ./cmd/tg`, `go test ./...`.
 
@@ -14,7 +14,7 @@
 - `mcp/` is the tgmcp Python package, using FastMCP and Pydantic to wrap tg's JSON commands.
 - Run Python commands from `mcp/` with uv. Its dependencies and tests are separate from Go.
 - `nix build .#tgmcp` builds the MCP server with tg from the same checkout.
-- Keep `mcp/src/tgmcp/models.py` in sync with JSON types in `internal/app/domain_types.go`.
+- Keep `mcp/src/tgmcp/models.py` in sync with JSON types in `cmd/internal/backend/domain_types.go`.
 
 ## Nix gotchas
 
@@ -28,18 +28,19 @@ Tangled pipelines in `.tangled/workflows/` (nixery engine), not GitHub Actions: 
 
 ## Architecture
 
-- `internal/app/` — frontend-independent application layer. `app.Service` bundles the resolver, appview, and auth dependencies and exposes every operation (target resolution, issue/PR/repo/string/SSH-key CRUD, auth flows) as methods returning typed domain structs. All application logic lives here.
-- `internal/cli/` — thin Cobra frontend over `internal/app`: one file per command, all built in `NewRoot`. Each `RunE` parses flags/args into a service call and renders the returned struct.
+- `cmd/internal/backend/` — dependency clients, shared domain types, read operations, write policies and target resolution.
+- `cmd/internal/app/` — `app.Service` embeds `backend.Client` and coordinates repository, ticket, discussion and watch operations.
+- `cmd/internal/cli/` — builds the root command. `cmd/internal/commands/` registers subcommands by feature. `cmd/internal/termui/` handles configuration and output.
 - `tangled/` — read-only client for the Bobbin appview XRPC API (default `https://api.tangled.org`; override via `--appview`/`TG_APPVIEW`).
-- Writes go two ways: PDS record mutations with the user's session (`atproto/`), and knot server RPCs (`knot/`) authed with a PDS-minted service-auth JWT. Both are orchestrated by `internal/app`.
+- Writes go two ways: PDS record mutations with the user's session (`atproto/`), and knot server RPCs (`knot/`) authed with a PDS-minted service-auth JWT. The application and backend packages coordinate both paths.
 - `atproto/` — handle↔DID resolution, PDS discovery, OAuth + app-password sessions stored in the OS keyring.
-- `internal/gitutil/` — git subprocesses (clone, fetch, patch apply); its tests need `git` in PATH.
+- `cmd/internal/gitutil/` — git subprocesses (clone, fetch, patch apply); its tests need `git` in PATH.
 
 ## Conventions
 
-- New command: add the service method to `internal/app/`, then a thin file in `internal/cli/` that parses flags and calls it, registered with `AddCommand` in `NewRoot`.
-- Commands returning data must support `--json` via `output(cmd, data, human)` in `internal/cli/output.go`. The JSON structs are the canonical domain types in `internal/app/types.go`.
-- Repo-targeting commands accept `handle/repo` or auto-detect from the `origin` remote (see `internal/app/target.go` and the `resolveTarget`/`resolveTargetFlag` shims in `internal/cli/target.go`).
+- Add operations to the application or backend layer, then add a thin Cobra command in `cmd/internal/commands/`. Register it with its parent command or in `cmd/internal/cli/root.go` for top-level commands.
+- Commands returning data must support `--json` via `termui.Output(cmd, data, human)` in `cmd/internal/termui/output.go`. The canonical JSON types live in `cmd/internal/backend/domain_types.go`.
+- Repo-targeting commands accept `handle/repo` or auto-detect from the `origin` remote. See `cmd/internal/backend/target.go` and `termui.ResolveTarget` / `termui.ResolveTargetFlag`.
 - Config is Viper: flag > `TG_` env var > `$XDG_CONFIG_HOME/tg/config.toml` > default.
-- Tests are plain unit tests with table-driven style; keyring tests use an in-memory fake, no real keyring needed. Tests for application logic live in `internal/app/`.
+- Tests are plain unit tests with table-driven style; keyring tests use an in-memory fake, no real keyring needed. Keep focused tests in their package and cross-operation tests with shared fakes in `cmd/internal/scenarios/`.
 - Commit messages: lowercase `<area>: <change>`, area = package/command path (e.g. `app:`, `cli:`, `atproto/auth:`, `nix/tg:`, `gitutil:`).

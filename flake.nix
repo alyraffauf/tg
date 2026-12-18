@@ -4,6 +4,10 @@
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0";
     flake-parts.url = "github:hercules-ci/flake-parts";
+    deslop-please = {
+      url = "github:deterministic-machines/deslop-please/v0.3.0";
+      flake = false;
+    };
 
     git-hooks-nix = {
       url = "github:cachix/git-hooks.nix";

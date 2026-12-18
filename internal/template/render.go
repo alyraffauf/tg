@@ -280,16 +280,20 @@ func (p *Palette) resolve(labels []string, fg, bg *RGB) resolvedStyle {
 			}
 		}
 	}
+	return out.withColors(fg, bg)
+}
+
+func (r resolvedStyle) withColors(fg, bg *RGB) resolvedStyle {
 	if bg != nil {
-		out.bg = ansiColor{kind: colorRGB, rgbVal: *bg}
+		r.bg = ansiColor{kind: colorRGB, rgbVal: *bg}
 		if fg == nil {
-			out.fg = ansiColor{kind: colorRGB, rgbVal: contrastRGB(*bg)}
+			r.fg = ansiColor{kind: colorRGB, rgbVal: contrastRGB(*bg)}
 		}
 	}
 	if fg != nil {
-		out.fg = ansiColor{kind: colorRGB, rgbVal: *fg}
+		r.fg = ansiColor{kind: colorRGB, rgbVal: *fg}
 	}
-	return out
+	return r
 }
 
 func allLabelsMatch(required, present []string) bool {

@@ -1,5 +1,6 @@
 {
   buildGoModule,
+  deslopCheck,
   lib,
   installShellFiles,
   stdenv,
@@ -15,7 +16,7 @@ buildGoModule {
   subPackages = ["cmd/tg"];
 
   nativeBuildInputs = [installShellFiles];
-  nativeCheckInputs = [git openssh];
+  nativeCheckInputs = [git openssh deslopCheck];
   doCheck = true;
 
   checkPhase = ''

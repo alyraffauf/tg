@@ -2,16 +2,19 @@
 
 import json
 import os
+import socket
 import subprocess
 import sys
-import time
+import threading
 from pathlib import Path
 
 scenario_path = Path(os.environ["TGMCP_TEST_SCENARIO"])
 scenario = json.loads(scenario_path.read_text())
 child = None
 if scenario["spawn_child"]:
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import threading; threading.Event().wait()"]
+    )
 request = {
     "arguments": sys.argv[1:],
     "cwd": os.getcwd(),
@@ -35,10 +38,13 @@ request = {
 }
 with scenario_path.with_suffix(".requests").open("a") as output:
     output.write(json.dumps(request) + "\n")
+if scenario["stall"]:
+    with socket.create_connection(("127.0.0.1", int(os.environ["TGMCP_TEST_READY"]))):
+        pass
 sys.stdout.write(scenario["stdout"])
 sys.stdout.flush()
 sys.stderr.write(scenario["stderr"])
 sys.stderr.flush()
 if scenario["stall"]:
-    time.sleep(60)
+    threading.Event().wait()
 sys.exit(scenario["exit_code"])

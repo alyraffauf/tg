@@ -83,7 +83,8 @@ func TestJetstreamSubscribeStreamsAndReconnectsWithCursor(t *testing.T) {
 			return
 		}
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"did":"did:plc:ewvi7nxzyoun6zhxrhs64oiz","time_us":2000,"kind":"commit","commit":{"operation":"delete","collection":"org.tangled.feed.comment","rkey":"3k2a"}}`))
-		time.Sleep(50 * time.Millisecond)
+		// The client closes the connection when the callback requests a stop.
+		_, _, _ = conn.ReadMessage()
 	}))
 	defer server.Close()
 

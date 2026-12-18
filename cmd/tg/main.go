@@ -4,16 +4,17 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/alyraffauf/tg/internal/app"
-	"github.com/alyraffauf/tg/internal/cli"
+	"github.com/alyraffauf/tg/cmd/internal/backend"
+	"github.com/alyraffauf/tg/cmd/internal/cli"
+	"github.com/alyraffauf/tg/cmd/internal/termui"
 )
 
 func main() {
 	// Indigo logs retried DPoP-nonce challenges at WARN; suppress by default
 	// with a redacting ERROR-level handler until cli.Execute configures logging.
-	slog.SetDefault(app.NewDefaultErrorLogger(os.Stderr))
+	slog.SetDefault(backend.NewDefaultErrorLogger(os.Stderr))
 
 	if err := cli.Execute(); err != nil {
-		os.Exit(cli.ExitCode(err))
+		os.Exit(termui.ExitCode(err))
 	}
 }

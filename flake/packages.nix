@@ -1,11 +1,46 @@
 {inputs, ...}: {
   perSystem = {
+    config,
     lib,
     pkgs,
     ...
   }: let
     go = pkgs.go_1_27;
+    # Resolve the website's extended tsconfig using the same Astro archive as Bun.
+    # Each package entry in bun.lock is a single JSON array with a trailing comma.
+    astro = let
+      lines = map lib.trim (lib.splitString "\n" (builtins.readFile ../website/bun.lock));
+      entry = lib.findFirst (lib.hasPrefix ''"astro": ['') (throw "Missing Astro in website/bun.lock") lines;
+      package = builtins.fromJSON (lib.removeSuffix "," (lib.removePrefix ''"astro": '' entry));
+      version = lib.removePrefix "astro@" (builtins.head package);
+    in
+      pkgs.fetchurl {
+        url = "https://registry.npmjs.org/astro/-/astro-${version}.tgz";
+        hash = lib.last package;
+      };
+    deslop = pkgs.writeShellApplication {
+      name = "lint-tg";
+      runtimeInputs = [config.packages.deslop-please pkgs.coreutils pkgs.gnutar pkgs.gzip];
+      text = ''
+        # Each frontend discovers sources from its own project manifest.
+        deslop-please --lang go
+        (cd mcp && deslop-please --lang python)
+
+        site=website
+        if [[ ! -d website/node_modules/astro ]]; then
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cp -R website "$tmp/"
+          site="$tmp/website"
+          chmod -R u+w "$site"
+          mkdir -p "$site/node_modules/astro"
+          tar -xzf ${astro} -C "$site/node_modules/astro" --strip-components=1 package/tsconfigs package/package.json
+        fi
+        (cd "$site" && deslop-please --lang typescript)
+      '';
+    };
     tg = pkgs.callPackage ../nix/tg.nix {
+      deslopCheck = config.checks.deslop-please;
       buildGoModule = pkgs.buildGoModule.override {inherit go;};
     };
     workspace = inputs.uv2nix.lib.workspace.loadWorkspace {workspaceRoot = ../mcp;};
@@ -59,9 +94,29 @@
   in {
     packages = {
       inherit tg tgmcp;
+      deslop-please = pkgs.rustPlatform.buildRustPackage {
+        pname = "deslop-please";
+        version = (lib.importTOML "${inputs.deslop-please}/Cargo.toml").package.version;
+        src = inputs.deslop-please;
+        cargoLock.lockFile = "${inputs.deslop-please}/Cargo.lock";
+      };
       default = tg;
     };
+    pre-commit.settings.hooks.deslop-please = {
+      enable = true;
+      name = "deslop-please";
+      entry = lib.getExe deslop;
+      pass_filenames = false;
+      always_run = true;
+    };
+
     checks = {
+      deslop-please = pkgs.runCommand "tg-deslop-please" {} ''
+        cd ${../.}
+        ${lib.getExe deslop}
+        mkdir "$out"
+      '';
+
       go-lint = mkGoCheck "go-lint" [pkgs.golangci-lint] ''
         golangci-lint run ./...
         go vet ./...

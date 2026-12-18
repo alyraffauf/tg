@@ -2,13 +2,13 @@
   {
     "package": "atproto",
     "prefix": "com.atproto",
-    "outdir": ".",
+    "outdir": ".lexgen",
     "import": "github.com/bluesky-social/indigo/api/atproto"
   },
   {
     "package": "tangledlex",
     "prefix": "org.tangled",
-    "outdir": ".",
+    "outdir": ".lexgen",
     "import": "github.com/alyraffauf/tg/internal/tangledlex"
   }
 ]

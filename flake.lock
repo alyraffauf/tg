@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "deslop-please": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797494460,
+        "narHash": "sha256-2PMdXnowFaN6Yu9RRt7ebJ4aj9dereJhphzXENFe8gY=",
+        "owner": "deterministic-machines",
+        "repo": "deslop-please",
+        "rev": "a2945f2f1b6414fd4e32accdaa9fa232b7be67a4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "deterministic-machines",
+        "ref": "v0.3.0",
+        "repo": "deslop-please",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -132,6 +149,7 @@
     },
     "root": {
       "inputs": {
+        "deslop-please": "deslop-please",
         "flake-parts": "flake-parts",
         "git-hooks-nix": "git-hooks-nix",
         "nixpkgs": "nixpkgs",

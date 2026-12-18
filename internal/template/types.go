@@ -128,8 +128,9 @@ func NewObjectType(name, doc string) *ObjectType {
 	}
 }
 
-// WithDisplay associates a display template key (such as "id" or "state") with the type.
-func (o *ObjectType) WithDisplay(key string) *ObjectType {
+// NewDisplayType creates an object rendered by the named display template.
+func NewDisplayType(name, doc, key string) *ObjectType {
+	o := NewObjectType(name, doc)
 	o.Display = key
 	return o
 }

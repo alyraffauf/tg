@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/identity"
@@ -40,52 +41,53 @@ func TestResolverUsesDefaultAndCustomTimeouts(t *testing.T) {
 	tests := []struct {
 		name    string
 		timeout time.Duration
-		wantMin time.Duration
-		wantMax time.Duration
+		want    time.Duration
 	}{
 		{
 			name:    "default timeout",
 			timeout: 0,
-			wantMin: DefaultResolveTimeout - 2*time.Second,
-			wantMax: DefaultResolveTimeout + time.Second,
+			want:    DefaultResolveTimeout,
 		},
 		{
 			name:    "custom timeout",
 			timeout: 90 * time.Second,
-			wantMin: 88 * time.Second,
-			wantMax: 91 * time.Second,
+			want:    90 * time.Second,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name+"/handle", func(t *testing.T) {
-			dir := &deadlineRecordingDirectory{}
-			resolver := &Resolver{Directory: dir, Timeout: tt.timeout}
-			if _, err := resolver.ResolveHandle(context.Background(), "alice.test"); err != nil {
-				t.Fatalf("ResolveHandle() error = %v", err)
-			}
-			if !dir.hasDeadline {
-				t.Fatal("LookupHandle received context without deadline")
-			}
-			remaining := time.Until(dir.deadline)
-			if remaining < tt.wantMin || remaining > tt.wantMax {
-				t.Fatalf("deadline remaining = %v, want between %v and %v", remaining, tt.wantMin, tt.wantMax)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				dir := &deadlineRecordingDirectory{}
+				resolver := &Resolver{Directory: dir, Timeout: tt.timeout}
+				if _, err := resolver.ResolveHandle(context.Background(), "alice.test"); err != nil {
+					t.Fatalf("ResolveHandle() error = %v", err)
+				}
+				if !dir.hasDeadline {
+					t.Fatal("LookupHandle received context without deadline")
+				}
+				remaining := time.Until(dir.deadline)
+				if remaining != tt.want {
+					t.Fatalf("deadline remaining = %v, want %v", remaining, tt.want)
+				}
+			})
 		})
 
 		t.Run(tt.name+"/did", func(t *testing.T) {
-			dir := &deadlineRecordingDirectory{}
-			resolver := &Resolver{Directory: dir, Timeout: tt.timeout}
-			if _, err := resolver.ResolveDID(context.Background(), "did:plc:ewvi7nxzyoun6zhxrhs64oiz"); err != nil {
-				t.Fatalf("ResolveDID() error = %v", err)
-			}
-			if !dir.hasDeadline {
-				t.Fatal("LookupDID received context without deadline")
-			}
-			remaining := time.Until(dir.deadline)
-			if remaining < tt.wantMin || remaining > tt.wantMax {
-				t.Fatalf("deadline remaining = %v, want between %v and %v", remaining, tt.wantMin, tt.wantMax)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				dir := &deadlineRecordingDirectory{}
+				resolver := &Resolver{Directory: dir, Timeout: tt.timeout}
+				if _, err := resolver.ResolveDID(context.Background(), "did:plc:ewvi7nxzyoun6zhxrhs64oiz"); err != nil {
+					t.Fatalf("ResolveDID() error = %v", err)
+				}
+				if !dir.hasDeadline {
+					t.Fatal("LookupDID received context without deadline")
+				}
+				remaining := time.Until(dir.deadline)
+				if remaining != tt.want {
+					t.Fatalf("deadline remaining = %v, want %v", remaining, tt.want)
+				}
+			})
 		})
 	}
 }

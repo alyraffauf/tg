@@ -8,7 +8,7 @@ release version:
     set -euo pipefail
     version="{{version}}"
     tag="v${version}"
-    versionfile="internal/cli/root.go"
+    versionfile="cmd/internal/termui/config.go"
     mcpversionfile="mcp/pyproject.toml"
     mcplockfile="mcp/uv.lock"
 
@@ -37,8 +37,8 @@ release version:
         exit 1
     fi
 
-    sed -i -E "s/^(\s*version\s*=\s*)\"[^\"]+\"/\1\"${version}\"/" "${versionfile}"
-    if ! grep -qE "version\s*=\s*\"${version}\"" "${versionfile}"; then
+    sed -i -E "s/^(\s*Version\s*=\s*)\"[^\"]+\"/\1\"${version}\"/" "${versionfile}"
+    if ! grep -qE "Version\s*=\s*\"${version}\"" "${versionfile}"; then
         echo "error: failed to update version in ${versionfile}" >&2
         exit 1
     fi
@@ -55,6 +55,7 @@ release version:
         exit 1
     fi
 
+    nix build ".#checks.$(nix eval --raw --impure --expr builtins.currentSystem).deslop-please"
     nix build
     nix build .#tgmcp
     (cd mcp && uv run --locked pytest)
