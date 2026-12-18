@@ -895,7 +895,7 @@ def check_schema(schema: Any, path: str) -> None:
 
 async def test_discovery_schemas_and_annotations(client: Client) -> None:
     tools = {tool.name: tool for tool in await client.list_tools()}
-    assert len(tools) == 75
+    assert len(tools) == 77
     for tool in tools.values():
         check_schema(tool.input_schema, f"{tool.name}.input")
         check_schema(tool.output_schema, f"{tool.name}.output")
@@ -942,6 +942,70 @@ async def test_discovery_schemas_and_annotations(client: Client) -> None:
     assert tools["retry_pipeline"].output_schema is not None
     assert tools["pipeline_logs"].output_schema is not None
     assert "stopReason" in tools["pipeline_logs"].output_schema["properties"]
+    assert tools["list_secrets"].annotations is not None
+    assert tools["list_secrets"].annotations.read_only_hint is True
+    assert tools["delete_secret"].annotations is not None
+    assert tools["delete_secret"].annotations.destructive_hint is True
+
+
+async def test_list_and_delete_secrets(client: Client, fake_tg: FakeTG) -> None:
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "items": [
+                    {
+                        "key": "DEPLOY_TOKEN",
+                        "createdAt": "2026-12-01T00:00:00Z",
+                        "createdBy": {
+                            "did": "did:plc:alice",
+                            "handle": "alice.example",
+                        },
+                    }
+                ]
+            }
+        )
+    )
+    listed = await client.call_tool("list_secrets", {"repo": "alice.example/repo"})
+    assert listed.structured_content == {
+        "items": [
+            {
+                "key": "DEPLOY_TOKEN",
+                "createdAt": "2026-12-01T00:00:00Z",
+                "createdBy": {"did": "did:plc:alice", "handle": "alice.example"},
+            }
+        ]
+    }
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "secret",
+        "list",
+        "--",
+        "alice.example/repo",
+    ]
+
+    fake_tg.configure(stdout=json.dumps({"key": "DEPLOY_TOKEN", "deleted": True}))
+    deleted = await client.call_tool(
+        "delete_secret", {"repo": "alice.example/repo", "key": "DEPLOY_TOKEN"}
+    )
+    assert deleted.structured_content == {"key": "DEPLOY_TOKEN", "deleted": True}
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "secret",
+        "delete",
+        "--repo=alice.example/repo",
+        "--",
+        "DEPLOY_TOKEN",
+    ]
+
+
+async def test_delete_secret_rejects_invalid_key(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    with pytest.raises(ToolError):
+        await client.call_tool(
+            "delete_secret", {"repo": "alice.example/repo", "key": "bad-key"}
+        )
+    assert len(fake_tg.requests) == 0
 
 
 async def test_pending_attestation_tools(client: Client, fake_tg: FakeTG) -> None:

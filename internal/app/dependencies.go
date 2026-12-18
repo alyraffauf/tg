@@ -143,6 +143,9 @@ type pipelineClient interface {
 	TriggerPipeline(context.Context, spindle.TriggerPipelineInput) (*spindle.TriggerPipelineOutput, error)
 	ApprovePipeline(context.Context, spindle.ApprovePipelineInput) error
 	RetryPipeline(context.Context, spindle.RetryPipelineInput) (*spindle.RetryPipelineOutput, error)
+	ListSecrets(context.Context, string) (*spindle.ListSecretsOutput, error)
+	AddSecret(context.Context, spindle.AddSecretInput) error
+	RemoveSecret(context.Context, spindle.RemoveSecretInput) error
 	DeclareRepo(context.Context, string) error
 	DescribeSpindle(context.Context) (*spindle.Description, error)
 	Health(context.Context) (*spindle.Health, error)

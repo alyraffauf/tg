@@ -218,9 +218,37 @@ func renderPipelineMarkdownValue(writer io.Writer, data any) (bool, error) {
 		return true, renderPipelineStatusesMarkdown(writer, v)
 	case *app.SpindleInfoResult:
 		return true, renderSpindleInfoMarkdown(writer, v)
+	case *app.SecretListResult:
+		return true, renderSecretListMarkdown(writer, v.Items)
+	case *app.SecretAddResult:
+		return true, renderMarkdownFields(writer, "", []detailField{
+			{"Key", markdownCode(v.Key)},
+			{"Added", strconv.FormatBool(v.Added)},
+		})
+	case *app.SecretDeleteResult:
+		return true, renderMarkdownFields(writer, "", []detailField{
+			{"Key", markdownCode(v.Key)},
+			{"Deleted", strconv.FormatBool(v.Deleted)},
+		})
 	default:
 		return false, nil
 	}
+}
+
+func renderSecretListMarkdown(writer io.Writer, items []app.SecretItem) error {
+	if len(items) == 0 {
+		_, err := io.WriteString(writer, "_No secrets found._\n")
+		return err
+	}
+	rows := make([][]string, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, []string{
+			markdownCodeTableCell(item.Key),
+			escapeMarkdownTableProse(secretCreator(item.CreatedBy)),
+			escapeMarkdownTableProse(shortDate(item.CreatedAt)),
+		})
+	}
+	return renderMarkdownRawTable(writer, []string{"Key", "Added By", "Created"}, rows)
 }
 
 func renderAuthLogoutMarkdown(writer io.Writer, result *app.AuthLogoutResult) error {

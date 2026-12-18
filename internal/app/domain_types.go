@@ -237,6 +237,31 @@ type PipelineRetryResult struct {
 	Workflows        []string `json:"workflows,omitempty"`
 }
 
+// SecretItem is metadata for one CI pipeline secret. Secret values are
+// write-only and are never returned by the spindle.
+type SecretItem struct {
+	Key       string `json:"key"`
+	CreatedAt string `json:"createdAt"`
+	CreatedBy Author `json:"createdBy"`
+}
+
+// SecretListResult lists a repository's CI pipeline secret metadata.
+type SecretListResult struct {
+	Items []SecretItem `json:"items"`
+}
+
+// SecretAddResult reports that a CI pipeline secret was added.
+type SecretAddResult struct {
+	Key   string `json:"key"`
+	Added bool   `json:"added"`
+}
+
+// SecretDeleteResult reports that a CI pipeline secret was deleted.
+type SecretDeleteResult struct {
+	Key     string `json:"key"`
+	Deleted bool   `json:"deleted"`
+}
+
 // SSHKeyItem is one SSH public key in a listing.
 type SSHKeyItem struct {
 	Name      string `json:"name"`
