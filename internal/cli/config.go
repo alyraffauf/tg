@@ -324,6 +324,18 @@ func applyEnvLayer(merged configTable) bool {
 	if value, present := os.LookupEnv("TG_LOG"); present {
 		merged["log"] = value
 	}
+	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
+		merged["jetstream"] = value
+	}
+	applyNestedEnvLayer(merged)
+	if value, present := os.LookupEnv("TG_ACCOUNT"); present && strings.TrimSpace(value) != "" {
+		merged["account"] = value
+		return true
+	}
+	return false
+}
+
+func applyNestedEnvLayer(merged configTable) {
 	for _, mapping := range writeEnvKeyMappings {
 		if value := os.Getenv(mapping.env); value != "" {
 			setConfigPath(merged, []string{"write", mapping.key}, value)
@@ -334,9 +346,6 @@ func applyEnvLayer(merged configTable) bool {
 			setConfigPath(merged, mapping.path, value)
 		}
 	}
-	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
-		merged["jetstream"] = value
-	}
 	if value, present := os.LookupEnv("TG_TEMPLATE"); present && strings.TrimSpace(value) != "" {
 		merged["template"] = value
 		setConfigPath(merged, []string{"ui", "template"}, value)
@@ -344,11 +353,6 @@ func applyEnvLayer(merged configTable) bool {
 	if value, present := os.LookupEnv("TG_UI_TEMPLATE"); present && strings.TrimSpace(value) != "" {
 		setConfigPath(merged, []string{"ui", "template"}, value)
 	}
-	if value, present := os.LookupEnv("TG_ACCOUNT"); present && strings.TrimSpace(value) != "" {
-		merged["account"] = value
-		return true
-	}
-	return false
 }
 
 func applyAdditionalConfigFiles(merged configTable, paths []string, source string) (bool, error) {
