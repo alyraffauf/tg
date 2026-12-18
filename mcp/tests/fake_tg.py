@@ -18,6 +18,17 @@ request = {
     "stdin": sys.stdin.read(),
     "pid": os.getpid(),
     "child_pid": child.pid if child else None,
+    "env": {
+        key: os.environ.get(key)
+        for key in (
+            "TG_COLOR",
+            "TG_UI_COLOR",
+            "TG_HYPERLINKS",
+            "TG_UI_HYPERLINKS",
+            "TG_GRAPHICS",
+            "TG_UI_GRAPHICS",
+        )
+    },
 }
 with scenario_path.with_suffix(".requests").open("a") as output:
     output.write(json.dumps(request) + "\n")

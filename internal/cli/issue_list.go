@@ -100,8 +100,11 @@ Without a repository, tg uses the origin remote in the current directory.`,
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 				return err
 			}, func(result *app.ItemListResult) {
-				renderListWithColumns(cmd.OutOrStdout(), result.Items, columns, "No issues found.")
-				renderListSummaryFooter(cmd.OutOrStdout(), result, false)
+				out := cmd.OutOrStdout()
+				avatars := loadAvatarsForWriter(ctx, service, out, itemAuthorDIDs(result.Items))
+				avatars.transmit(out)
+				renderListWithColumnsAndAvatars(out, result.Items, columns, avatars, "No issues found.")
+				renderListSummaryFooter(out, result, false)
 				renderRecordWarnings(cmd.ErrOrStderr(), result.Warnings)
 			})
 		},

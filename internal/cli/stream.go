@@ -152,7 +152,7 @@ func completeStreamCollections(toComplete string) []string {
 
 func renderStreamEvent(writer io.Writer, event app.StreamEvent) error {
 	caps := detectTerminalCaps(writer)
-	if caps.interactive {
+	if caps.richLayout() {
 		return renderInteractiveStreamEvent(writer, caps, event)
 	}
 	return renderPlainStreamEvent(writer, event)

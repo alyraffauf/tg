@@ -16,7 +16,16 @@ async def test_json_result(fake_tg: FakeTG) -> None:
         ["issue", "edit", "--", "key"], UpdatedRecordResult
     )
     assert result.rkey == "key"
-    assert fake_tg.requests[0]["arguments"] == ["--json", "issue", "edit", "--", "key"]
+    assert fake_tg.raw_requests[0]["arguments"] == [
+        "--json",
+        "--color=never",
+        "--hyperlinks=never",
+        "--graphics=none",
+        "issue",
+        "edit",
+        "--",
+        "key",
+    ]
 
 
 @pytest.mark.parametrize("stdout", ["not json", "{}", '{"rkey":123}'])
@@ -56,9 +65,12 @@ async def test_configuration_cwd_and_stdin(fake_tg: FakeTG, tmp_path: Path) -> N
         working_directory=str(tmp_path),
         input_data="héllo\n".encode(),
     )
-    request = fake_tg.requests[0]
+    request = fake_tg.raw_requests[0]
     assert request["arguments"] == [
         "--json",
+        "--color=never",
+        "--hyperlinks=never",
+        "--graphics=none",
         "--account",
         "alice.example",
         "--config",
@@ -182,3 +194,48 @@ async def test_failure_preserves_partial_creation_receipt(fake_tg: FakeTG) -> No
     assert '"declared":false' in message
     assert "policy setup" in message
     assert "may have succeeded" in message
+
+
+async def test_runner_disables_terminal_decorations(
+    fake_tg: FakeTG, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TG_COLOR", "always")
+    monkeypatch.setenv("TG_UI_COLOR", "always")
+    monkeypatch.setenv("TG_HYPERLINKS", "always")
+    monkeypatch.setenv("TG_GRAPHICS", "kitty")
+
+    await fake_tg.runner(
+        config_files=("/tmp/force-color.toml",),
+        config_overrides=(
+            "ui.color=always",
+            "ui.hyperlinks=always",
+            "ui.graphics=kitty",
+        ),
+    ).run_json(["issue", "edit", "--", "key"], UpdatedRecordResult)
+
+    assert fake_tg.raw_requests[0]["arguments"] == [
+        "--json",
+        "--color=never",
+        "--hyperlinks=never",
+        "--graphics=none",
+        "--config-file",
+        "/tmp/force-color.toml",
+        "--config-set",
+        "ui.color=always",
+        "--config-set",
+        "ui.hyperlinks=always",
+        "--config-set",
+        "ui.graphics=kitty",
+        "issue",
+        "edit",
+        "--",
+        "key",
+    ]
+    assert fake_tg.raw_requests[0]["env"] == {
+        "TG_COLOR": "never",
+        "TG_UI_COLOR": "never",
+        "TG_HYPERLINKS": "never",
+        "TG_UI_HYPERLINKS": "never",
+        "TG_GRAPHICS": "none",
+        "TG_UI_GRAPHICS": "none",
+    }

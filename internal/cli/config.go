@@ -57,6 +57,7 @@ type settings struct {
 	SSHPort         string
 	Protocol        string
 	RequestTimeout  time.Duration
+	UI              terminalConfig
 	Values          configTable
 	Write           app.WritePolicy
 }
@@ -90,6 +91,12 @@ type flagSettings struct {
 	WriteRetryDelaySet bool
 	OnAttestFailure    string
 	OnAttestFailureSet bool
+	Color              string
+	ColorSet           bool
+	Hyperlinks         string
+	HyperlinksSet      bool
+	Graphics           string
+	GraphicsSet        bool
 	StructuredOutput   bool
 	ConfigSet          bool
 	AppviewSet         bool
@@ -112,6 +119,18 @@ var envKeyMappings = []struct {
 	{env: "TG_SSH_PORT", key: "ssh-port"},
 	{env: "TG_PROTOCOL", key: "protocol"},
 	{env: "TG_REQUEST_TIMEOUT", key: "request-timeout"},
+}
+
+var uiEnvKeyMappings = []struct {
+	env  string
+	path []string
+}{
+	{env: "TG_UI_COLOR", path: []string{"ui", "color"}},
+	{env: "TG_COLOR", path: []string{"ui", "color"}},
+	{env: "TG_UI_HYPERLINKS", path: []string{"ui", "hyperlinks"}},
+	{env: "TG_HYPERLINKS", path: []string{"ui", "hyperlinks"}},
+	{env: "TG_UI_GRAPHICS", path: []string{"ui", "graphics"}},
+	{env: "TG_GRAPHICS", path: []string{"ui", "graphics"}},
 }
 
 func loadConfig(flags flagSettings) (settings, error) {
@@ -183,7 +202,17 @@ func defaultConfigTable() configTable {
 		"protocol":        "ssh",
 		"request-timeout": app.DefaultRequestTimeout.String(),
 		"write":           defaultWriteTable(),
+		"ui": configTable{
+			"color":      string(colorAuto),
+			"hyperlinks": string(hyperlinksAuto),
+			"graphics":   string(graphicsAuto),
+		},
 	}
+}
+
+var knownConfigSections = map[string]struct{}{
+	"ui":     {},
+	"colors": {},
 }
 
 var knownConfigKeys = map[string]struct{}{
@@ -255,6 +284,11 @@ func applyEnvLayer(merged configTable) bool {
 			setConfigPath(merged, []string{"write", mapping.key}, value)
 		}
 	}
+	for _, mapping := range uiEnvKeyMappings {
+		if value, ok := lookupEnv(mapping.env); ok && value != "" {
+			setConfigPath(merged, mapping.path, value)
+		}
+	}
 	if value, present := os.LookupEnv("TG_JETSTREAM"); present {
 		merged["jetstream"] = value
 	}
@@ -310,6 +344,11 @@ func normalizeConfigOverride(path []string, value configValue) (configValue, boo
 		path[0] = lower
 	} else if lower == "write" {
 		value = normalizeWriteOverride(path, value)
+	} else if _, section := knownConfigSections[lower]; section {
+		path[0] = lower
+		if lower == "ui" && len(path) > 1 {
+			path[1] = strings.ToLower(path[1])
+		}
 	}
 	return value, path[0] == "account"
 }
@@ -345,11 +384,14 @@ func normalizeKnownTopLevelKeys(table configTable) configTable {
 			continue
 		}
 		if _, known := knownConfigKeys[lower]; known {
-			if key == lower {
-				normalized[lower] = value
-			} else if _, exists := normalized[lower]; !exists {
-				normalized[lower] = value
+			assignNormalizedKey(normalized, key, lower, value)
+			continue
+		}
+		if _, section := knownConfigSections[lower]; section {
+			if lower == "ui" {
+				value = normalizeUISectionValue(value)
 			}
+			assignNormalizedKey(normalized, key, lower, value)
 			continue
 		}
 		normalized[key] = value
@@ -362,14 +404,31 @@ func normalizeKnownTableKeys(table configTable, known map[string]struct{}) confi
 	for key, value := range table {
 		lower := strings.ToLower(key)
 		if _, ok := known[lower]; ok {
-			if key == lower {
-				normalized[lower] = value
-			} else if _, exists := normalized[lower]; !exists {
-				normalized[lower] = value
-			}
+			assignNormalizedKey(normalized, key, lower, value)
 			continue
 		}
 		normalized[key] = value
+	}
+	return normalized
+}
+
+func assignNormalizedKey(dst configTable, rawKey, lowerKey string, value configValue) {
+	if rawKey == lowerKey {
+		dst[lowerKey] = value
+	} else if _, exists := dst[lowerKey]; !exists {
+		dst[lowerKey] = value
+	}
+}
+
+func normalizeUISectionValue(value configValue) configValue {
+	uiTable, ok := asConfigTable(value)
+	if !ok {
+		return value
+	}
+	normalized := make(configTable, len(uiTable))
+	for key, entry := range uiTable {
+		lower := strings.ToLower(key)
+		assignNormalizedKey(normalized, key, lower, entry)
 	}
 	return normalized
 }
@@ -417,7 +476,20 @@ func applyFlagLayer(merged configTable, flags flagSettings) bool {
 	if flags.OnAttestFailureSet {
 		setConfigPath(merged, []string{"write", "on-attest-failure"}, flags.OnAttestFailure)
 	}
+	applyUIFlagLayer(merged, flags)
 	return flags.AccountSet
+}
+
+func applyUIFlagLayer(merged configTable, flags flagSettings) {
+	if flags.ColorSet {
+		setConfigPath(merged, []string{"ui", "color"}, flags.Color)
+	}
+	if flags.HyperlinksSet {
+		setConfigPath(merged, []string{"ui", "hyperlinks"}, flags.Hyperlinks)
+	}
+	if flags.GraphicsSet {
+		setConfigPath(merged, []string{"ui", "graphics"}, flags.Graphics)
+	}
 }
 
 func resolveSettings(merged configTable, accountExplicit bool) (settings, error) {
@@ -426,6 +498,10 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 		return settings{}, err
 	}
 	writePolicy, err := resolveWritePolicy(merged["write"])
+	if err != nil {
+		return settings{}, err
+	}
+	uiConfig, err := resolveTerminalConfig(merged)
 	if err != nil {
 		return settings{}, err
 	}
@@ -455,6 +531,7 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 		SSHPort:         v.GetString("ssh-port"),
 		Protocol:        v.GetString("protocol"),
 		RequestTimeout:  requestTimeout,
+		UI:              uiConfig,
 		Values:          merged,
 		Write:           writePolicy,
 	}
@@ -462,6 +539,71 @@ func resolveSettings(merged configTable, accountExplicit bool) (settings, error)
 		resolved.ReadAuth = "none"
 	}
 	return resolved, nil
+}
+
+func resolveTerminalConfig(merged configTable) (terminalConfig, error) {
+	uiTable, ok := asConfigTable(merged["ui"])
+	if !ok {
+		return terminalConfig{}, fmt.Errorf("invalid ui section %v: expected a TOML table", merged["ui"])
+	}
+	colorRaw, err := resolveUIStringValue(uiTable, "color")
+	if err != nil {
+		return terminalConfig{}, err
+	}
+	colorVal, err := parseColorMode(colorRaw)
+	if err != nil {
+		return terminalConfig{}, err
+	}
+	hyperlinksRaw, err := resolveUIStringValue(uiTable, "hyperlinks")
+	if err != nil {
+		return terminalConfig{}, err
+	}
+	hyperlinksVal, err := parseHyperlinksMode(hyperlinksRaw)
+	if err != nil {
+		return terminalConfig{}, err
+	}
+	graphicsRaw, err := resolveUIStringValue(uiTable, "graphics")
+	if err != nil {
+		return terminalConfig{}, err
+	}
+	graphicsVal, err := parseGraphicsMode(graphicsRaw)
+	if err != nil {
+		return terminalConfig{}, err
+	}
+	colors, err := resolveColorOverrides(merged)
+	if err != nil {
+		return terminalConfig{}, err
+	}
+	return terminalConfig{
+		Color:      colorVal,
+		Hyperlinks: hyperlinksVal,
+		Graphics:   graphicsVal,
+		Colors:     colors,
+	}, nil
+}
+
+func resolveUIStringValue(uiTable configTable, key string) (string, error) {
+	raw, exists := uiTable[key]
+	if !exists || raw == nil {
+		return string(colorAuto), nil
+	}
+	str, ok := raw.(string)
+	if !ok {
+		return "", fmt.Errorf("invalid ui.%s %v: expected a string", key, raw)
+	}
+	return str, nil
+}
+
+func resolveColorOverrides(merged configTable) (map[string]styleSpec, error) {
+	raw, exists := merged["colors"]
+	if !exists || raw == nil {
+		return map[string]styleSpec{}, nil
+	}
+	table, ok := asConfigTable(raw)
+	if !ok {
+		return nil, fmt.Errorf("invalid colors section %v: expected a TOML table", raw)
+	}
+	return parseColorOverrides(table)
 }
 
 func isCompositeConfigValue(value configValue) bool {

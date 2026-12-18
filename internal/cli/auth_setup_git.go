@@ -80,7 +80,7 @@ func resolveSetupGitPinAccount(cmd *cobra.Command, explicitAccount string, accou
 
 func renderAuthSetupGit(writer io.Writer, result *app.AuthSetupGitResult) {
 	styles := authOutputStylesFor(writer)
-	writeAuthHeading(writer, styles.active, "✓", "Configured Git HTTPS credentials")
+	writeAuthHeading(writer, styles, styles.active, "✓", "Configured Git HTTPS credentials")
 	writeAuthDetail(writer, styles, "Repository", terminalCommentText(result.Repo))
 	writeAuthDetail(writer, styles, "Knot", styles.value.Render(terminalCommentText(result.Knot)))
 	configs := result.CredentialConfigs

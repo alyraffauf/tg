@@ -46,13 +46,13 @@ func newAuthExitOrgCommand(service *app.Service) *cobra.Command {
 func renderAuthDelegation(writer io.Writer, result *app.AuthDelegationResult) {
 	styles := authOutputStylesFor(writer)
 	if result.ExitedOrgDID != "" {
-		writeAuthHeading(writer, styles.active, "✓", "Returned to controller account")
+		writeAuthHeading(writer, styles, styles.active, "✓", "Returned to controller account")
 		writeAuthDetail(writer, styles, "Account", styles.value.Render(terminalCommentText(result.Handle)))
 		writeAuthDetail(writer, styles, "DID", styles.dim.Render(terminalCommentText(result.DID)))
 		writeAuthDetail(writer, styles, "Exited", styles.dim.Render(terminalCommentText(result.ExitedOrgDID)))
 		return
 	}
-	writeAuthHeading(writer, styles.active, "✓", "Acting as organization")
+	writeAuthHeading(writer, styles, styles.active, "✓", "Acting as organization")
 	writeAuthDetail(writer, styles, "Account", styles.value.Render(terminalCommentText(result.Handle)))
 	writeAuthDetail(writer, styles, "DID", styles.dim.Render(terminalCommentText(result.DID)))
 	if result.ControllerHandle != "" {

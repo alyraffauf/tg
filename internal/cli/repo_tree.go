@@ -35,7 +35,7 @@ func renderGitTree(writer io.Writer, tree *app.GitTreeResult) {
 
 func renderGitTreeWithTarget(writer io.Writer, tree *app.GitTreeResult, displayRepo string) {
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		renderPlainGitTree(writer, tree)
 		return
 	}

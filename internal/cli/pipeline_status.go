@@ -128,7 +128,7 @@ func renderPipelineStatuses(writer io.Writer, result *app.PipelineStatusesResult
 			created,
 		})
 	}
-	if caps.interactive {
+	if caps.richLayout() {
 		renderRuledTable(writer, header, rows, theme, ruledTableOptions{
 			preStyled: []bool{false, false, false, true},
 		})

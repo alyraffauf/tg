@@ -75,6 +75,7 @@ func loadRepoReadme(ctx context.Context, service repoViewService, target app.Tar
 }
 
 func renderRepoViewDetail(out io.Writer, item *app.RepoItem, readme string) {
+	theme := themeFor(out)
 	plainFields := []detailField{
 		{"Name", item.Name},
 		{"Description", item.Description},
@@ -92,8 +93,9 @@ func renderRepoViewDetail(out io.Writer, item *app.RepoItem, readme string) {
 		fields = append(fields, detailField{"Visibility", "private"})
 	}
 	if item.Website != "" {
-		plainFields = append(plainFields, detailField{"Website", item.Website})
-		fields = append(fields, detailField{"Website", item.Website})
+		website := renderHyperlink(theme, sanitizeTerminalText(item.Website))
+		plainFields = append(plainFields, detailField{"Website", website})
+		fields = append(fields, detailField{"Website", website})
 	}
 	if item.Spindle != "" {
 		plainFields = append(plainFields, detailField{"Spindle", item.Spindle})
@@ -109,8 +111,12 @@ func renderRepoViewDetail(out io.Writer, item *app.RepoItem, readme string) {
 		fields = append(fields, detailField{"Topics", topics})
 	}
 	if source := formatRepoSource(item.Source); source != "" {
-		plainFields = append(plainFields, detailField{"Source", source})
-		fields = append(fields, detailField{"Source", source})
+		styledSource := sanitizeTerminalText(source)
+		if linkableURL(styledSource) {
+			styledSource = renderHyperlink(theme, styledSource)
+		}
+		plainFields = append(plainFields, detailField{"Source", styledSource})
+		fields = append(fields, detailField{"Source", styledSource})
 	}
 	if labels := labelNames(item.Labels); labels != "" {
 		plainFields = append(plainFields, detailField{"Labels", labels})

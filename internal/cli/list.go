@@ -170,13 +170,17 @@ func itemBranchSummary(item app.Item) string {
 // colored label badges, and width-aware column sizing; piped output uses
 // plain tab-aligned columns.
 func renderListWithColumns(writer io.Writer, items []app.Item, columns []listColumn, emptyMessage string) {
+	renderListWithColumnsAndAvatars(writer, items, columns, nil, emptyMessage)
+}
+
+func renderListWithColumnsAndAvatars(writer io.Writer, items []app.Item, columns []listColumn, avatars *avatarSet, emptyMessage string) {
 	if len(items) == 0 {
 		_, _ = fmt.Fprintln(writer, emptyMessage)
 		return
 	}
 
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		pipedColumns := columns
 		if len(pipedColumns) == 0 {
 			pipedColumns = defaultPipedListColumns
@@ -187,7 +191,7 @@ func renderListWithColumns(writer io.Writer, items []app.Item, columns []listCol
 
 	theme := newTheme(caps)
 	if len(columns) == 0 && caps.width > 0 && caps.width < narrowListBreakpoint {
-		_ = writeStyledWithCaps(writer, caps, renderNarrowItemList(items, theme, caps.width))
+		_ = writeStyledWithCaps(writer, caps, renderNarrowItemList(items, theme, avatars, caps.width))
 		return
 	}
 
@@ -196,10 +200,20 @@ func renderListWithColumns(writer io.Writer, items []app.Item, columns []listCol
 		activeColumns = defaultInteractiveColumns(items, caps.width)
 	}
 	if caps.width > 0 && !columnsFitSingleLine(activeColumns, caps.width) {
-		_ = writeStyledWithCaps(writer, caps, renderNarrowExplicitItemList(items, activeColumns, theme, caps.width))
+		_ = writeStyledWithCaps(writer, caps, renderNarrowExplicitItemList(items, activeColumns, theme, avatars, caps.width))
 		return
 	}
-	_ = writeStyledWithCaps(writer, caps, renderRuledItemList(items, activeColumns, theme, caps.width))
+	_ = writeStyledWithCaps(writer, caps, renderRuledItemList(items, activeColumns, theme, avatars, caps.width))
+}
+
+func itemAuthorDIDs(items []app.Item) []string {
+	dids := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.Author.DID != "" {
+			dids = append(dids, item.Author.DID)
+		}
+	}
+	return dids
 }
 
 func columnsFitSingleLine(columns []listColumn, maxWidth int) bool {
@@ -249,8 +263,8 @@ func defaultInteractiveColumns(items []app.Item, width int) []listColumn {
 	}
 }
 
-func renderRuledItemList(items []app.Item, columns []listColumn, theme uiTheme, maxWidth int) string {
-	widths := computeListColumnWidths(items, columns, theme, maxWidth)
+func renderRuledItemList(items []app.Item, columns []listColumn, theme uiTheme, avatars *avatarSet, maxWidth int) string {
+	widths := computeListColumnWidths(items, columns, theme, avatars, maxWidth)
 
 	var builder strings.Builder
 	builder.WriteByte('\n')
@@ -276,7 +290,7 @@ func renderRuledItemList(items []app.Item, columns []listColumn, theme uiTheme, 
 			if colIndex > 0 {
 				builder.WriteString(gap)
 			}
-			cell := renderListCell(item, column, theme, width)
+			cell := renderListCell(item, column, theme, avatars, width)
 			if colIndex < len(columns)-1 {
 				cell = padCellRight(cell, width)
 			}
@@ -313,7 +327,7 @@ func formatListHeaderRow(columns []listColumn, widths []int, theme uiTheme, gap 
 
 // renderNarrowExplicitItemList stacks explicitly selected columns in order
 // when the terminal is too narrow to fit all selected columns on one line.
-func renderNarrowExplicitItemList(items []app.Item, columns []listColumn, theme uiTheme, maxWidth int) string {
+func renderNarrowExplicitItemList(items []app.Item, columns []listColumn, theme uiTheme, avatars *avatarSet, maxWidth int) string {
 	var builder strings.Builder
 	builder.WriteByte('\n')
 	contentWidth := max(1, maxWidth-2)
@@ -326,19 +340,19 @@ func renderNarrowExplicitItemList(items []app.Item, columns []listColumn, theme 
 		for _, column := range columns {
 			label := column.header() + ": "
 			if lipgloss.Width(label) >= contentWidth {
-				val := renderListCell(item, column, theme, contentWidth)
+				val := renderListCell(item, column, theme, avatars, contentWidth)
 				builder.WriteString(bar + " " + val + "\n")
 				continue
 			}
 			valueBudget := contentWidth - lipgloss.Width(label)
-			val := renderListCell(item, column, theme, valueBudget)
+			val := renderListCell(item, column, theme, avatars, valueBudget)
 			builder.WriteString(bar + " " + theme.muted.Render(label) + val + "\n")
 		}
 	}
 	return builder.String()
 }
 
-func renderNarrowItemList(items []app.Item, theme uiTheme, maxWidth int) string {
+func renderNarrowItemList(items []app.Item, theme uiTheme, avatars *avatarSet, maxWidth int) string {
 	var builder strings.Builder
 	builder.WriteByte('\n')
 	contentWidth := max(1, maxWidth-2)
@@ -362,7 +376,7 @@ func renderNarrowItemList(items []app.Item, theme uiTheme, maxWidth int) string 
 		title := theme.title.Render(truncateDisplayWidth(item.Title, contentWidth))
 		builder.WriteString(bar + " " + title + "\n")
 
-		secondary := renderNarrowSecondaryLine(item, theme, contentWidth)
+		secondary := renderNarrowSecondaryLine(item, theme, avatars, contentWidth)
 		if secondary != "" {
 			builder.WriteString(bar + " " + secondary + "\n")
 		}
@@ -381,7 +395,7 @@ func renderStateAccentBar(state string, theme uiTheme) string {
 	return lipgloss.NewStyle().Foreground(accent).Render("┃")
 }
 
-func renderNarrowSecondaryLine(item app.Item, theme uiTheme, budget int) string {
+func renderNarrowSecondaryLine(item app.Item, theme uiTheme, avatars *avatarSet, budget int) string {
 	if budget <= 0 {
 		return ""
 	}
@@ -401,7 +415,11 @@ func renderNarrowSecondaryLine(item app.Item, theme uiTheme, budget int) string 
 		return ""
 	}
 
+	ph := avatars.placeholder(item.Author.DID)
 	if hasMeta && !hasLabels {
+		if ph != "" && budget > 4 {
+			return ph + " " + theme.muted.Render(truncateDisplayWidth(metaPlain, budget-3))
+		}
 		return theme.muted.Render(truncateDisplayWidth(metaPlain, budget))
 	}
 	if !hasMeta && hasLabels {
@@ -409,12 +427,22 @@ func renderNarrowSecondaryLine(item app.Item, theme uiTheme, budget int) string 
 	}
 
 	// On narrow screens, show author + badges if both fit; otherwise prefer badges.
+	return renderNarrowAuthorWithBadges(item, theme, ph, budget)
+}
+
+func renderNarrowAuthorWithBadges(item app.Item, theme uiTheme, ph string, budget int) string {
 	authorPlain := sanitizeSingleLine(item.Author.Handle)
 	if authorPlain == "" {
 		return theme.renderLabelBadges(item.Labels, budget)
 	}
-	authorBudget := min(lipgloss.Width(authorPlain), max(8, budget/2))
-	authorText := theme.muted.Render(truncateDisplayWidth(authorPlain, authorBudget))
+	authorPrefix := ""
+	prefixWidth := 0
+	if ph != "" && budget > 12 {
+		authorPrefix = ph + " "
+		prefixWidth = 3
+	}
+	authorBudget := max(1, min(lipgloss.Width(authorPlain), max(8, budget/2)-prefixWidth))
+	authorText := authorPrefix + theme.muted.Render(truncateDisplayWidth(authorPlain, authorBudget))
 	remaining := budget - lipgloss.Width(authorText) - 2
 	if remaining < 8 {
 		return theme.renderLabelBadges(item.Labels, budget)
@@ -423,8 +451,8 @@ func renderNarrowSecondaryLine(item app.Item, theme uiTheme, budget int) string 
 	return authorText + "  " + badges
 }
 
-func computeListColumnWidths(items []app.Item, columns []listColumn, theme uiTheme, maxWidth int) []int {
-	widths := naturalListColumnWidths(items, columns, theme)
+func computeListColumnWidths(items []app.Item, columns []listColumn, theme uiTheme, avatars *avatarSet, maxWidth int) []int {
+	widths := naturalListColumnWidths(items, columns, theme, avatars)
 	if maxWidth <= 0 {
 		return widths
 	}
@@ -443,12 +471,12 @@ func computeListColumnWidths(items []app.Item, columns []listColumn, theme uiThe
 	return widths
 }
 
-func naturalListColumnWidths(items []app.Item, columns []listColumn, theme uiTheme) []int {
+func naturalListColumnWidths(items []app.Item, columns []listColumn, theme uiTheme, avatars *avatarSet) []int {
 	natural := make([]int, len(columns))
 	for colIndex, column := range columns {
 		natural[colIndex] = lipgloss.Width(column.header())
 		for _, item := range items {
-			if w := naturalCellWidth(item, column, theme); w > natural[colIndex] {
+			if w := naturalCellWidth(item, column, theme, avatars); w > natural[colIndex] {
 				natural[colIndex] = w
 			}
 		}
@@ -540,20 +568,26 @@ func trimWidestListColumns(widths []int, available int) {
 	}
 }
 
-func naturalCellWidth(item app.Item, column listColumn, theme uiTheme) int {
+func naturalCellWidth(item app.Item, column listColumn, theme uiTheme, avatars *avatarSet) int {
 	switch column {
 	case columnLabels:
 		return lipgloss.Width(theme.renderLabelBadges(item.Labels, 0))
 	case columnState:
 		return lipgloss.Width(stateLabelWithSymbol(sanitizeSingleLine(item.State)))
-	case columnRkey, columnTitle, columnAuthor, columnUpdated, columnCreated, columnComments, columnBranch:
+	case columnAuthor:
+		width := lipgloss.Width(column.plainValue(item))
+		if avatars.has(item.Author.DID) {
+			width += 3
+		}
+		return width
+	case columnRkey, columnTitle, columnUpdated, columnCreated, columnComments, columnBranch:
 		return lipgloss.Width(column.plainValue(item))
 	default:
 		return lipgloss.Width(column.plainValue(item))
 	}
 }
 
-func renderListCell(item app.Item, column listColumn, theme uiTheme, width int) string {
+func renderListCell(item app.Item, column listColumn, theme uiTheme, avatars *avatarSet, width int) string {
 	switch column {
 	case columnLabels:
 		return theme.renderLabelBadges(item.Labels, width)
@@ -562,15 +596,21 @@ func renderListCell(item app.Item, column listColumn, theme uiTheme, width int) 
 		if !theme.caps.colorEnabled {
 			return label
 		}
-		if stateColor := theme.stateColor(item.State); stateColor != nil {
-			return lipgloss.NewStyle().Foreground(stateColor).Render(label)
+		if style, ok := theme.stateStyle(item.State); ok {
+			return style.Render(label)
 		}
 		return theme.muted.Render(label)
 	case columnRkey:
 		return theme.identifier.Render(truncateDisplayWidth(column.plainValue(item), width))
 	case columnTitle:
 		return theme.title.Render(truncateDisplayWidth(column.plainValue(item), width))
-	case columnAuthor, columnUpdated, columnCreated, columnComments, columnBranch:
+	case columnAuthor:
+		plain := column.plainValue(item)
+		if ph := avatars.placeholder(item.Author.DID); ph != "" && width > 3 {
+			return ph + " " + theme.muted.Render(truncateDisplayWidth(plain, width-3))
+		}
+		return theme.muted.Render(truncateDisplayWidth(plain, width))
+	case columnUpdated, columnCreated, columnComments, columnBranch:
 		return theme.muted.Render(truncateDisplayWidth(column.plainValue(item), width))
 	default:
 		return truncateDisplayWidth(column.plainValue(item), width)
@@ -613,7 +653,7 @@ func renderListSummaryFooter(writer io.Writer, result *app.ItemListResult, pull 
 		return
 	}
 	caps := detectTerminalCaps(writer)
-	if !caps.interactive {
+	if !caps.richLayout() {
 		return
 	}
 	var parts []string

@@ -48,7 +48,7 @@ func renderTable(writer io.Writer, header []string, rows [][]string, emptyMessag
 	}
 
 	caps := detectTerminalCaps(writer)
-	if caps.interactive {
+	if caps.richLayout() {
 		renderTerminalTable(writer, header, rows, newTheme(caps))
 		return
 	}
@@ -314,13 +314,13 @@ func styleSemanticTableCell(columnName, raw, plain string, theme uiTheme) (strin
 		}
 		return plain, true
 	case "state", "attestation":
-		if terminalColor := theme.stateColor(strings.TrimLeft(value, "✓✗●○⊘ ")); terminalColor != nil {
-			return lipgloss.NewStyle().Foreground(terminalColor).Render(plain), true
+		if style, ok := theme.stateStyle(strings.TrimLeft(value, "✓✗●○⊘ ")); ok {
+			return style.Render(plain), true
 		}
 		return theme.muted.Render(plain), true
 	case "status":
-		if terminalColor := theme.workflowStatusColor(value); terminalColor != nil {
-			return lipgloss.NewStyle().Foreground(terminalColor).Render(plain), true
+		if style, ok := theme.workflowStatusStyle(value); ok {
+			return style.Render(plain), true
 		}
 		return plain, true
 	case "verified":

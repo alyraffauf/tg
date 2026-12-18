@@ -49,6 +49,7 @@ type Service struct {
 	writeSleep           func(context.Context, time.Duration) error
 	writeNow             func() time.Time
 	writeRandFloat       func() float64
+	avatarHTTPClient     *http.Client
 }
 
 // DefaultKnot is used when repository creation does not specify a knot.

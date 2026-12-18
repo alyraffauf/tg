@@ -6,7 +6,7 @@ description: Config file, environment variables, and flags.
 `tg` resolves configuration values from the following sources, in increasing
 precedence (later sources override earlier ones):
 
-1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`. Under `[write]`, `retries` is `1`, `backoff` is `exponential`, `retry-delay` is `250ms`, and `on-attest-failure` is `defer`.
+1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`. Under `[write]`, `retries` is `1`, `backoff` is `exponential`, `retry-delay` is `250ms`, and `on-attest-failure` is `defer`. `ui.color` is `auto`. `ui.hyperlinks` is `auto`. `ui.graphics` is `auto`.
 2. **Primary config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`), replaced when `--config` or `TG_CONFIG` is set
 3. **Checkout Git config** — `tangled.user` in `.git/config` (account pinning only, set via `tg auth setup-git --account`)
 4. **Environment variables** — prefixed `TG_` (e.g. `TG_APPVIEW`)
@@ -37,6 +37,17 @@ retries = 1
 backoff = "exponential"
 retry-delay = "250ms"
 on-attest-failure = "defer"
+
+[ui]
+color = "auto"
+hyperlinks = "auto"
+graphics = "auto"
+
+[colors]
+heading = { fg = "#F0F6FC", bold = true }
+identifier = "cyan"
+"state open" = "green"
+"state closed" = "red"
 ```
 
 `web-url` sets the base URL for generated Tangled web links, such as `tg browse`
@@ -135,30 +146,45 @@ layers, while commands consume the `tg` keys listed on this page. Dedicated
 flags such as `--appview` or `--request-timeout` still take precedence over
 `--config-set`.
 
+## Terminal output (`[ui]` and `[colors]`)
+
+Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graphics under `[ui]` and `[colors]`:
+
+- **`ui.color`** (`auto`, `always`, `never`) — Controls ANSI colors and styling. Under `auto` (default), colors are enabled on interactive terminals unless `NO_COLOR` is non-empty, `TERM=dumb`, or the terminal lacks color support. `always` forces styled, colorized output even when piped (e.g. `tg issue list --color=always | less -R`) or when `NO_COLOR` is set. `never` disables colors everywhere, including TTY JSON highlighting and `tg pr diff`.
+- **`ui.hyperlinks`** (`auto`, `always`, `never`) — Controls OSC 8 clickable terminal hyperlinks for URLs (such as profile links, repository websites, login URLs, and browse output). Under `auto` (default), hyperlinks are emitted on interactive terminals unless `NO_COLOR` is set or `TERM=dumb`. Only `http://` and `https://` URLs without control characters are linked.
+- **`ui.graphics`** (`auto`, `kitty`, `none`) — Controls inline circular actor avatars using the Kitty graphics protocol with Unicode placeholders (`U=1`) in views such as `actor profile`, `issue view`, `pr view`, `issue list`, `pr list`, `repo collaborators`, and `auth status`. Under `auto` (default), graphics enable automatically on capable TrueColor terminals (`TERM=xterm-kitty`, `TERM=xterm-ghostty`, or `TERM_PROGRAM=ghostty`/`rex`) outside `tmux`. Avatars are fetched from the actor's PDS (`org.tangled.actor.profile`), cropped and cached as 48×48 PNGs under `$XDG_CACHE_HOME/tg/avatars` for 7 days, with a deterministic circular gradient fallback when no avatar is set.
+- **`[colors]`** — Overrides semantic styles when colors are enabled. Each entry accepts either a color string (sets foreground) or a style table with any combination of `fg`, `bg`, `bold`, `dim`, `italic`, `underline`, `reverse`, and `strikethrough`.
+  - **Color values:** `"default"`, `#RGB`, `#RRGGBB`, `ansi-color-0` through `ansi-color-255`, or standard 16 ANSI color names (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, with optional `bright ` prefix).
+  - **Supported keys:** `heading`, `title`, `bold`, `identifier` (`id`), `muted` (`punct`), `subtle` (`rest`), `rule`, `accent` (`prefix`), `active`, `warning` (`warning heading`), `error` (`error heading`), `link` (`hyperlink`), `directory`, `commit` (`commit-hash`), `symlink`, `submodule`, `state open`, `state closed`, `state merged`, `state draft`, `status success`, `status failed`, `status timeout`, `status running`, `status pending`, `status blocked`, `status cancelled`, `json key`, `json string`, `json number`, `json bool`, `json null`, `json punct`, `diff header`, `diff hunk`, `diff added`, `diff removed`.
+
 ## Environment variables
 
-| Variable                     | Config key                | Purpose                                                                     |
-| ---------------------------- | ------------------------- | --------------------------------------------------------------------------- |
-| `TG_CONFIG`                  | —                         | Path to primary config file                                                 |
-| `TG_CONFIG_FILES`            | —                         | OS path-list of additional TOML config files layered after `TG_*` variables |
-| `TG_CONFIG_ITEMS`            | —                         | Newline-separated `KEY=VALUE` overrides layered after `--config-file`       |
-| `TG_APPVIEW`                 | `appview`                 | Appview host URL                                                            |
-| `TG_WEB_URL`                 | `web-url`                 | Base URL for generated web links                                            |
-| `TG_ACCOUNT`                 | `account`                 | Account handle or DID                                                       |
-| `TG_ACT_AS`                  | `act-as`                  | Organization handle or DID to act on behalf of                              |
-| `TG_READ_AUTH`               | `read-auth`               | Bobbin read auth mode (`viewer`, `proxied`, `signed`, or `none`)            |
-| `TG_ANONYMOUS`               | `anonymous`               | Read publicly without viewer auth (shorthand for `read-auth = "none"`)      |
-| `TG_VIA`                     | `via`                     | Repository read source (`bobbin` or `knot`)                                 |
-| `TG_JETSTREAM`               | `jetstream`               | Jetstream WebSocket URL (empty string disables Jetstream in `pr watch`)     |
-| `TG_FOSTER_KNOT`             | `foster-knot`             | Foster knot origin for legacy social history reads                          |
-| `TG_KNOT`                    | `knot`                    | Knot host for repo creation                                                 |
-| `TG_SSH_PORT`                | `ssh-port`                | SSH port for an explicitly selected Knot                                    |
-| `TG_PROTOCOL`                | `protocol`                | Clone URL protocol (`ssh` or `https`)                                       |
-| `TG_REQUEST_TIMEOUT`         | `request-timeout`         | Timeout for network requests and handle resolution                          |
-| `TG_WRITE_RETRIES`           | `write.retries`           | Maximum attempts per write step (`1`–`10`; `1` disables retries)            |
-| `TG_WRITE_BACKOFF`           | `write.backoff`           | Retry backoff strategy (`none`, `constant`, or `exponential`)               |
-| `TG_WRITE_RETRY_DELAY`       | `write.retry-delay`       | Initial retry delay (`250ms` or integer milliseconds such as `250`)         |
-| `TG_WRITE_ON_ATTEST_FAILURE` | `write.on-attest-failure` | Attestation failure policy (`defer`, `rollback`, or `keep`)                 |
+| Variable                             | Config key                | Purpose                                                                                                          |
+| ------------------------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `TG_CONFIG`                          | —                         | Path to primary config file                                                                                      |
+| `TG_CONFIG_FILES`                    | —                         | OS path-list of additional TOML config files layered after `TG_*` variables                                      |
+| `TG_CONFIG_ITEMS`                    | —                         | Newline-separated `KEY=VALUE` overrides layered after `--config-file`                                            |
+| `TG_APPVIEW`                         | `appview`                 | Appview host URL                                                                                                 |
+| `TG_WEB_URL`                         | `web-url`                 | Base URL for generated web links                                                                                 |
+| `TG_ACCOUNT`                         | `account`                 | Account handle or DID                                                                                            |
+| `TG_ACT_AS`                          | `act-as`                  | Organization handle or DID to act on behalf of                                                                   |
+| `TG_READ_AUTH`                       | `read-auth`               | Bobbin read auth mode (`viewer`, `proxied`, `signed`, or `none`)                                                 |
+| `TG_ANONYMOUS`                       | `anonymous`               | Read publicly without viewer auth (shorthand for `read-auth = "none"`)                                           |
+| `TG_VIA`                             | `via`                     | Repository read source (`bobbin` or `knot`)                                                                      |
+| `TG_JETSTREAM`                       | `jetstream`               | Jetstream WebSocket URL (empty string disables Jetstream in `pr watch`)                                          |
+| `TG_FOSTER_KNOT`                     | `foster-knot`             | Foster knot origin for legacy social history reads                                                               |
+| `TG_KNOT`                            | `knot`                    | Knot host for repo creation                                                                                      |
+| `TG_SSH_PORT`                        | `ssh-port`                | SSH port for an explicitly selected Knot                                                                         |
+| `TG_PROTOCOL`                        | `protocol`                | Clone URL protocol (`ssh` or `https`)                                                                            |
+| `TG_REQUEST_TIMEOUT`                 | `request-timeout`         | Timeout for network requests and handle resolution                                                               |
+| `TG_WRITE_RETRIES`                   | `write.retries`           | Maximum attempts per write step (`1`–`10`; `1` disables retries)                                                 |
+| `TG_WRITE_BACKOFF`                   | `write.backoff`           | Retry backoff strategy (`none`, `constant`, or `exponential`)                                                    |
+| `TG_WRITE_RETRY_DELAY`               | `write.retry-delay`       | Initial retry delay (`250ms` or integer milliseconds such as `250`)                                              |
+| `TG_WRITE_ON_ATTEST_FAILURE`         | `write.on-attest-failure` | Attestation failure policy (`defer`, `rollback`, or `keep`)                                                      |
+| `TG_COLOR` / `TG_UI_COLOR`           | `ui.color`                | Color output mode (`auto`, `always`, or `never`)                                                                 |
+| `TG_HYPERLINKS` / `TG_UI_HYPERLINKS` | `ui.hyperlinks`           | OSC 8 hyperlink mode (`auto`, `always`, or `never`)                                                              |
+| `TG_GRAPHICS` / `TG_UI_GRAPHICS`     | `ui.graphics`             | Terminal graphics protocol for avatars (`auto`, `kitty`, or `none`)                                              |
+| `NO_COLOR`                           | —                         | When non-empty, disables colors under `ui.color = "auto"` and disables hyperlinks under `ui.hyperlinks = "auto"` |
 
 ## Flags
 
@@ -181,6 +207,9 @@ flags such as `--appview` or `--request-timeout` still take precedence over
 | `--write-backoff`     | Retry backoff strategy for writes: `none`, `constant`, or `exponential`           |
 | `--write-retry-delay` | Initial delay before retrying a write (e.g. `250ms`)                              |
 | `--on-attest-failure` | Action when write attestation fails after retries: `defer`, `rollback`, or `keep` |
+| `--color`             | When to colorize output: `auto`, `always`, or `never`                             |
+| `--hyperlinks`        | When to emit OSC 8 terminal hyperlinks: `auto`, `always`, or `never`              |
+| `--graphics`          | Terminal graphics protocol for avatars: `auto`, `kitty`, or `none`                |
 
 ## Repository creation host
 

@@ -65,7 +65,7 @@ func renderIdentity(writer io.Writer, ident *app.IdentityResult) {
 	})
 
 	if len(ident.Services) > 0 {
-		if !detectTerminalCaps(writer).interactive {
+		if !detectTerminalCaps(writer).richLayout() {
 			_, _ = fmt.Fprintln(writer)
 		}
 		rows := make([][]string, 0, len(ident.Services))
