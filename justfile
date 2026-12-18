@@ -9,8 +9,6 @@ release version:
     version="{{version}}"
     tag="v${version}"
     versionfile="cmd/internal/termui/config.go"
-    mcpversionfile="mcp/pyproject.toml"
-    mcplockfile="mcp/uv.lock"
 
     if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         echo "error: '$version' is not valid semver (expected X.Y.Z)" >&2
@@ -30,9 +28,9 @@ release version:
 
     nix fmt
 
-    dirty="$(git status --porcelain -- ':!'"${versionfile}" ':!'"${mcpversionfile}" ':!'"${mcplockfile}")"
+    dirty="$(git status --porcelain -- ":!${versionfile}")"
     if [ -n "$dirty" ]; then
-        echo "error: working tree has changes outside version files:" >&2
+        echo "error: working tree has changes outside the version file:" >&2
         echo "$dirty" >&2
         exit 1
     fi
@@ -43,24 +41,11 @@ release version:
         exit 1
     fi
 
-    sed -i -E "s/^(version = )\"[^\"]+\"/\1\"${version}\"/" "${mcpversionfile}"
-    if ! grep -qFx "version = \"${version}\"" "${mcpversionfile}"; then
-        echo "error: failed to update version in ${mcpversionfile}" >&2
-        exit 1
-    fi
-
-    (cd mcp && uv lock)
-    if ! grep -qFx "version = \"${version}\"" "${mcplockfile}"; then
-        echo "error: failed to update version in ${mcplockfile}" >&2
-        exit 1
-    fi
-
     nix build ".#checks.$(nix eval --raw --impure --expr builtins.currentSystem).deslop-please"
     nix build
     nix build .#tgmcp
-    (cd mcp && uv run --locked pytest)
 
-    git add "${versionfile}" "${mcpversionfile}" "${mcplockfile}"
+    git add "${versionfile}"
     git commit -m "release: ${tag}"
     git tag -a "${tag}" -m "${tag}"
     git push upstream master "${tag}"

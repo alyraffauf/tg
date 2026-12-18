@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth"
@@ -87,6 +88,7 @@ type LoginOptions struct {
 }
 
 type AuthManager struct {
+	boundSelection    func() (accountSelection, error)
 	app               *oauth.ClientApp
 	store             *KeyringStore
 	insecureStore     *insecureFileStore
@@ -182,11 +184,11 @@ func (m *AuthManager) ActAs(orgSelector string) (Account, Account, error) {
 
 func (m *AuthManager) controllerForActAs() (string, error) {
 	if m.selector != "" || m.pinnedSelector != "" {
-		account, source, err := m.baseActiveAccount()
+		account, err := m.baseActiveAccount()
 		if err != nil {
 			return "", err
 		}
-		if source == sessionSourceInsecureFile {
+		if account.source == sessionSourceInsecureFile {
 			return "", errors.New("organization delegation requires a keyring-backed controller account")
 		}
 		return account.DID, nil
@@ -198,8 +200,8 @@ func (m *AuthManager) controllerForActAs() (string, error) {
 }
 
 func (m *AuthManager) effectiveAccountIsFileBacked() bool {
-	_, source, err := m.baseActiveAccount()
-	return err == nil && source == sessionSourceInsecureFile
+	account, err := m.baseActiveAccount()
+	return err == nil && account.source == sessionSourceInsecureFile
 }
 
 // ExitOrg leaves organization delegation and restores the controller account.
@@ -220,50 +222,14 @@ func (m *AuthManager) ExitOrg() (Account, string, error) {
 // ControllerDID returns the controller account DID when acting on behalf of an
 // organization (either persisted via ActAs or scoped via SetActAs).
 func (m *AuthManager) ControllerDID() (string, error) {
-	if m.actAsSelector != "" {
-		return m.scopedControllerDID()
-	}
-	if m.effectiveAccountIsFileBacked() {
+	selection, err := m.activeSelection()
+	if errors.Is(err, ErrNotAuthenticated) {
 		return "", nil
 	}
-	storedController, err := m.store.ControllerDID()
-	if err != nil || storedController == "" || (m.selector == "" && m.pinnedSelector == "") {
-		return storedController, err
-	}
-	return m.selectorControllerDID(storedController)
-}
-
-func (m *AuthManager) scopedControllerDID() (string, error) {
-	baseAccount, _, err := m.baseActiveAccount()
-	if err != nil {
-		if errors.Is(err, ErrNotAuthenticated) {
-			return "", nil
-		}
-		return "", err
-	}
-	orgAccount, _, err := m.activeAccount()
 	if err != nil {
 		return "", err
 	}
-	if orgAccount.DID == baseAccount.DID {
-		return "", nil
-	}
-	return baseAccount.DID, nil
-}
-
-func (m *AuthManager) selectorControllerDID(storedController string) (string, error) {
-	active, _, err := m.activeAccount()
-	if err != nil {
-		if errors.Is(err, ErrNotAuthenticated) {
-			return "", nil
-		}
-		return "", err
-	}
-	_, storedActive, _ := m.store.Accounts()
-	if active.DID == storedActive {
-		return storedController, nil
-	}
-	return "", nil
+	return selection.controller, selection.controllerErr
 }
 
 // Accounts lists stored accounts from both credential stores. A file account
@@ -316,23 +282,62 @@ func (m *AuthManager) SelectAccount(selector string) (Account, error) {
 	return Account{}, err
 }
 
-func (m *AuthManager) activeAccount() (Account, sessionSource, error) {
-	if m.actAsSelector != "" {
-		return m.lookupAccount(m.actAsSelector)
-	}
-	return m.baseActiveAccount()
+type accountSelection struct {
+	Account
+
+	source        sessionSource
+	controller    string
+	controllerErr error
 }
 
-func (m *AuthManager) baseActiveAccount() (Account, sessionSource, error) {
+func (m *AuthManager) activeAccount() (Account, sessionSource, error) {
+	selected, err := m.activeSelection()
+	return selected.Account, selected.source, err
+}
+
+func (m *AuthManager) activeSelection() (accountSelection, error) {
+	if m.boundSelection != nil {
+		return m.boundSelection()
+	}
+	return m.resolveActiveAccount()
+}
+
+func (m *AuthManager) resolveActiveAccount() (accountSelection, error) {
+	if m.actAsSelector == "" {
+		return m.baseActiveAccount()
+	}
+	org, err := m.lookupAccount(m.actAsSelector)
+	if err != nil {
+		return accountSelection{}, err
+	}
+	base, err := m.baseActiveAccount()
+	org.controller = ""
+	if err != nil && !errors.Is(err, ErrNotAuthenticated) {
+		org.controllerErr = err
+	} else if base.DID != org.DID {
+		org.controller = base.DID
+	}
+	return org, nil
+}
+
+// BindAccountForOperation keeps one operation on the same account across
+// credential refreshes and external account switches. Resolve on first use
+// so anonymous reads need no keyring access. The manager must be configured
+// before binding and discarded when the operation ends.
+func (m *AuthManager) BindAccountForOperation() {
+	m.boundSelection = sync.OnceValues(m.resolveActiveAccount)
+}
+
+func (m *AuthManager) baseActiveAccount() (accountSelection, error) {
 	if m.selector != "" {
 		return m.lookupAccount(m.selector)
 	}
 	if m.pinnedSelector != "" {
-		account, source, err := m.lookupAccount(m.pinnedSelector)
+		account, err := m.lookupAccount(m.pinnedSelector)
 		if errors.Is(err, ErrNotAuthenticated) {
-			return Account{}, sessionSourceKeyring, m.pinnedAccountNotLoggedInError()
+			return accountSelection{}, m.pinnedAccountNotLoggedInError()
 		}
-		return account, source, err
+		return account, err
 	}
 	selector := ""
 	if m.insecureStore != nil {
@@ -357,23 +362,23 @@ func (m *AuthManager) pinnedAccountNotLoggedInError() error {
 	return &PinnedAccountNotLoggedInError{Account: m.pinnedSelector, Known: known}
 }
 
-func (m *AuthManager) lookupAccount(selector string) (Account, sessionSource, error) {
+func (m *AuthManager) lookupAccount(selector string) (accountSelection, error) {
 	// Prefer the keyring when the selected account exists in both stores.
-	account, err := m.store.Account(selector)
+	account, controller, err := m.store.accountWithController(selector)
 	if err == nil {
-		return account, sessionSourceKeyring, nil
+		return accountSelection{Account: account, source: sessionSourceKeyring, controller: controller}, nil
 	}
 	fileAccount, hasFileAccount, fileErr := m.findInsecureFileAccount()
 	if fileErr != nil {
-		return Account{}, sessionSourceKeyring, fileErr
+		return accountSelection{}, fileErr
 	}
 	if hasFileAccount && selectorMatches(selector, fileAccount) {
-		return fileAccount, sessionSourceInsecureFile, nil
+		return accountSelection{Account: fileAccount, source: sessionSourceInsecureFile}, nil
 	}
 	if !errors.Is(err, keyring.ErrNotFound) {
-		return Account{}, sessionSourceKeyring, err
+		return accountSelection{}, err
 	}
-	return Account{}, sessionSourceKeyring, ErrNotAuthenticated
+	return accountSelection{}, ErrNotAuthenticated
 }
 
 // findInsecureFileAccount returns the sole account stored in the insecure credential file.
@@ -823,7 +828,7 @@ func (m *AuthManager) PeekViewerAuthReady(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := m.oauthStore(source).GetSession(ctx, did, "")
+	data, err := m.sessionStore(source).GetSession(ctx, did, "")
 	if errors.Is(err, keyring.ErrNotFound) {
 		return "", nil
 	}
@@ -854,12 +859,10 @@ func (m *AuthManager) APIClient(ctx context.Context) (*atclient.APIClient, synta
 			}
 			return nil, "", sessErr
 		}
-		persist := func(_ context.Context, data atclient.PasswordSessionData) {
-			_ = m.insecureStore.SavePasswordSession(account.Handle, data)
+		if session.AccountDID.String() != account.DID {
+			return nil, "", ErrNotAuthenticated
 		}
-		client := atclient.ResumePasswordSession(*session, persist)
-		client.Client = m.client
-		return client, session.AccountDID, nil
+		return m.resumePasswordClient(*session, m.insecureStore), session.AccountDID, nil
 	}
 	did, err := syntax.ParseDID(account.DID)
 	if err != nil {
@@ -879,12 +882,27 @@ func (m *AuthManager) APIClient(ctx context.Context) (*atclient.APIClient, synta
 		}
 		return nil, "", err
 	}
-	persist := func(saveCtx context.Context, data atclient.PasswordSessionData) {
-		_ = m.store.SavePasswordSession(saveCtx, data)
-	}
-	client := atclient.ResumePasswordSession(*passwordSession, persist)
+	return m.resumePasswordClient(*passwordSession, m.store), passwordSession.AccountDID, nil
+}
+
+// A refresh may finish after logout or a replacement login. Only update the
+// session we resumed. Login remains free to create or replace a session.
+type sessionStore interface {
+	oauth.ClientAuthStore
+	refreshPassword(previous, next atclient.PasswordSessionData) error
+	refreshOAuth(next oauth.ClientSessionData) error
+}
+
+func (m *AuthManager) resumePasswordClient(session atclient.PasswordSessionData, store sessionStore) *atclient.APIClient {
+	client := atclient.ResumePasswordSession(session, func(ctx context.Context, next atclient.PasswordSessionData) {
+		if err := store.refreshPassword(session, next); err != nil {
+			m.logDebug(ctx, "could not persist password session refresh", "error", err)
+			return
+		}
+		session = next
+	})
 	client.Client = m.client
-	return client, passwordSession.AccountDID, nil
+	return client
 }
 
 func (m *AuthManager) restoreOAuthClient(account Account) error {
@@ -911,7 +929,8 @@ func (m *AuthManager) resumeOAuthSession(ctx context.Context, account Account, s
 		return nil, err
 	}
 	app := *m.app
-	app.Store = m.oauthStore(source)
+	store := m.sessionStore(source)
+	app.Store = store
 	m.logTrace(ctx, "resuming OAuth session", "did", account.DID, "store", sourceName(source))
 	session, err := app.ResumeSession(ctx, did, "")
 	if err != nil {
@@ -926,10 +945,15 @@ func (m *AuthManager) resumeOAuthSession(ctx context.Context, account Account, s
 	if err := m.restoreOAuthClient(account); err != nil {
 		return nil, err
 	}
+	session.PersistSessionCallback = func(ctx context.Context, data *oauth.ClientSessionData) {
+		if err := store.refreshOAuth(*data); err != nil {
+			m.logDebug(ctx, "could not persist OAuth session refresh", "error", err)
+		}
+	}
 	return session, nil
 }
 
-func (m *AuthManager) oauthStore(source sessionSource) oauth.ClientAuthStore {
+func (m *AuthManager) sessionStore(source sessionSource) sessionStore {
 	if source == sessionSourceInsecureFile {
 		return m.insecureStore
 	}

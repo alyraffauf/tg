@@ -966,7 +966,9 @@ func newSSHKeyAddCommand(service *app.Service) *cobra.Command {
 		Short: "Add an SSH key",
 		Long: `Add an SSH public key to your Tangled account.
 
-The key file defaults to ~/.ssh/id_ed25519.pub. Run "tg auth login" first.`,
+Use a regular file of at most 1 MiB with one OpenSSH public key without options.
+The key comment stays local. The file defaults to ~/.ssh/id_ed25519.pub.
+Run "tg auth login" first.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := termui.PreflightWriteTemplate(cmd, termui.SlotCreated); err != nil {
@@ -986,22 +988,7 @@ The key file defaults to ~/.ssh/id_ed25519.pub. Run "tg auth login" first.`,
 				keyPath = filepath.Join(home, keyPath[2:])
 			}
 
-			//nolint:gosec // reads user-specified SSH public key file path
-			keyBytes, err := os.ReadFile(keyPath)
-			if err != nil {
-				return fmt.Errorf("read key file %q: %w", keyPath, err)
-			}
-			key := strings.TrimSpace(string(keyBytes))
-			if key == "" {
-				return fmt.Errorf("key file %q is empty", keyPath)
-			}
-
-			keyTitle := title
-			if keyTitle == "" {
-				keyTitle = filepath.Base(keyPath)
-			}
-
-			result, err := service.AddSSHKey(ctx, keyTitle, key)
+			result, err := service.AddSSHKeyFile(ctx, keyPath, title)
 			if err != nil {
 				return err
 			}

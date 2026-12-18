@@ -32,6 +32,7 @@ type LocalRepo struct {
 // RepoKind returns the local repository kind discovered from dir (or CWD when
 // dir is empty), or an empty RepoKind when outside a Git or jj checkout.
 func (c *Client) RepoKind(_ context.Context, dir string) (RepoKind, error) {
+	dir = c.workingDir(dir)
 	repo, found, err := discoverRepo(dir)
 	if err != nil || !found {
 		return "", err

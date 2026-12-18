@@ -24,7 +24,6 @@
       text = ''
         # Each frontend discovers sources from its own project manifest.
         deslop-please --lang go
-        (cd mcp && deslop-please --lang python)
 
         site=website
         if [[ ! -d website/node_modules/astro ]]; then
@@ -43,20 +42,7 @@
       deslopCheck = config.checks.deslop-please;
       buildGoModule = pkgs.buildGoModule.override {inherit go;};
     };
-    workspace = inputs.uv2nix.lib.workspace.loadWorkspace {workspaceRoot = ../mcp;};
-    overlay = workspace.mkPyprojectOverlay {sourcePreference = "wheel";};
-    pythonSet =
-      (pkgs.callPackage inputs.pyproject-nix.build.packages {
-        python = pkgs.python314;
-      }).overrideScope (pkgs.lib.composeManyExtensions [
-        inputs.pyproject-build-systems.overlays.wheel
-        overlay
-      ]);
-    tgmcp = pkgs.callPackage ../nix/tgmcp.nix {
-      inherit tg;
-      virtualenv = pythonSet.mkVirtualEnv "tgmcp-env" workspace.deps.default;
-      version = (builtins.fromTOML (builtins.readFile ../mcp/pyproject.toml)).project.version;
-    };
+    tgmcp = tg.override {mcp = true;};
     goLintSrc = lib.fileset.toSource {
       root = ../.;
       fileset = lib.fileset.unions [

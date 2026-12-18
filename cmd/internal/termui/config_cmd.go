@@ -1,6 +1,7 @@
 package termui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -89,13 +90,9 @@ func newConfigListCommand(service *app.Service, cfg *ResolvedConfig) *cobra.Comm
 			if len(args) == 1 {
 				filter = args[0]
 			}
-			items, err := filterConfigSettings(resolved.entries, filter, includeDefaults)
+			result, err := resolved.List(filter, includeDefaults)
 			if err != nil {
 				return err
-			}
-			result := &backend.ConfigListResult{
-				ConfigPath: resolved.Path.Path,
-				Items:      items,
 			}
 			return OutputWithMarkdown(cmd, result, func(w io.Writer, res *backend.ConfigListResult) error {
 				return renderConfigListMarkdown(w, res.Items, showOrigin)
@@ -120,7 +117,7 @@ func newConfigGetCommand(service *app.Service, cfg *ResolvedConfig) *cobra.Comma
 			if err != nil {
 				return err
 			}
-			setting, err := findConfigSetting(resolved.entries, args[0])
+			setting, err := resolved.Get(args[0])
 			if err != nil {
 				return err
 			}
@@ -172,6 +169,58 @@ func resolveConfigPathForCommand(cmd *cobra.Command, cfg *ResolvedConfig) (backe
 		return cfg.Path, cfg.PathErr
 	}
 	return InspectConfigPath(FlagSettingsFromFlagSet(cmd.Flags()))
+}
+
+// NewService applies the resolved configuration and the checkout's pinned
+// account to a fresh set of clients for a single operation.
+func (c *ResolvedConfig) NewService(ctx context.Context, opts backend.Options) (*app.Service, error) {
+	opts.RequestTimeout = c.Settings.RequestTimeout
+	opts.Quiet = c.Settings.Quiet
+	service := app.NewWithOptions(c.Settings.Appview, opts)
+	if err := c.configure(ctx, service); err != nil {
+		return nil, err
+	}
+	return service, nil
+}
+
+func (c *ResolvedConfig) configure(ctx context.Context, service *app.Service) error {
+	cfg := c.Settings
+	if cfg.AccountExplicit {
+		service.SetAccount(cfg.Account)
+	} else if pinned := service.ApplyPinnedAccount(ctx); pinned != "" {
+		c.ApplyPinnedAccount(pinned)
+	} else if cfg.Account != "" {
+		service.SetAccount(cfg.Account)
+	}
+	service.SetActAs(cfg.ActAs)
+	if err := service.SetReadAuth(cfg.ReadAuth); err != nil {
+		return err
+	}
+	if err := service.SetFosterKnot(cfg.FosterKnot); err != nil {
+		return err
+	}
+	if err := service.SetJetstream(cfg.Jetstream); err != nil {
+		return err
+	}
+	if err := service.SetReadVia(cfg.Via); err != nil {
+		return err
+	}
+	if err := service.SetWebURL(cfg.WebURL); err != nil {
+		return err
+	}
+	return service.SetWritePolicy(cfg.Write)
+}
+
+func (c *ResolvedConfig) List(filter string, includeDefaults bool) (*backend.ConfigListResult, error) {
+	items, err := filterConfigSettings(c.entries, filter, includeDefaults)
+	if err != nil {
+		return nil, err
+	}
+	return &backend.ConfigListResult{ConfigPath: c.Path.Path, Items: items}, nil
+}
+
+func (c *ResolvedConfig) Get(key string) (backend.ConfigSetting, error) {
+	return findConfigSetting(c.entries, key)
 }
 
 func filterConfigSettings(entries []backend.ConfigSetting, filter string, includeDefaults bool) ([]backend.ConfigSetting, error) {

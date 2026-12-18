@@ -89,6 +89,9 @@ type Settings struct {
 }
 
 type FlagSettings struct {
+	// UIEnv overrides process UI settings for an embedded client.
+	UIEnv              map[string]string
+	WorkingDirectory   string
 	FosterKnot         string
 	FosterKnotSet      bool
 	Via                string
@@ -248,17 +251,21 @@ func shouldDeferColorErrors(flags FlagSettings) bool {
 
 func applyLayeredSources(merged configTable, uiValues *configFileUIValues, origins map[string]configOrigin, flags FlagSettings) (bool, error) {
 	accountExplicit := applyEnvLayer(merged, uiValues, origins)
-	if setAccount, err := applyAdditionalConfigFiles(merged, uiValues, origins, splitConfigFileList(os.Getenv(configFilesEnv)), configFilesEnv, configRankEnvFiles); err != nil {
+	for key, value := range flags.UIEnv {
+		applyOverrideUIValue(uiValues, []string{key}, value)
+		origins[key] = configOrigin{source: backend.ConfigSourceEnv, origin: "TG_" + strings.ToUpper(strings.ReplaceAll(key, "-", "_")), rank: configRankEnv}
+	}
+	if setAccount, err := applyAdditionalConfigFiles(merged, uiValues, origins, flags.WorkingDirectory, SplitConfigFileList(os.Getenv(configFilesEnv)), configFilesEnv, configRankEnvFiles); err != nil {
 		return false, err
 	} else if setAccount {
 		accountExplicit = true
 	}
-	if setAccount, err := applyAdditionalConfigFiles(merged, uiValues, origins, flags.ConfigFiles, configFileFlag, configRankFlagFiles); err != nil {
+	if setAccount, err := applyAdditionalConfigFiles(merged, uiValues, origins, flags.WorkingDirectory, flags.ConfigFiles, configFileFlag, configRankFlagFiles); err != nil {
 		return false, err
 	} else if setAccount {
 		accountExplicit = true
 	}
-	if setAccount, err := applyConfigOverrides(merged, uiValues, origins, splitConfigOverrideLines(os.Getenv(configItemsEnv)), configItemsEnv, backend.ConfigSourceEnv, configRankEnvOverrides); err != nil {
+	if setAccount, err := applyConfigOverrides(merged, uiValues, origins, SplitConfigOverrideLines(os.Getenv(configItemsEnv)), configItemsEnv, backend.ConfigSourceEnv, configRankEnvOverrides); err != nil {
 		return false, err
 	} else if setAccount {
 		accountExplicit = true
@@ -389,7 +396,7 @@ func applyPrimaryConfigLayer(merged configTable, uiValues *configFileUIValues, o
 		if pathErr != nil {
 			return resolvedConfigPath{err: pathErr}, fmt.Errorf("read config %q: %w", flags.ConfigPath, pathErr)
 		}
-		table, err := readConfigFile(pathResult.Path)
+		table, err := readConfigFile(configFilename(flags.WorkingDirectory, pathResult.Path))
 		if err != nil {
 			return resolvedConfigPath{}, fmt.Errorf("read config %q: %w", pathResult.Path, err)
 		}
@@ -448,6 +455,15 @@ func InspectConfigPath(flags FlagSettings) (backend.ConfigPathResult, error) {
 		}
 	}
 	return pathResult, nil
+}
+
+func configFilename(dir, path string) string {
+	if dir != "" && !filepath.IsAbs(path) {
+		// Let the filesystem resolve .. after following any symlinks,
+		// just as opening path from the checkout would.
+		return dir + string(filepath.Separator) + path
+	}
+	return path
 }
 
 func resolveConfigFile(flags FlagSettings) (pathResult backend.ConfigPathResult, explicit bool, pathErr error) {
@@ -635,13 +651,13 @@ func applyNestedEnvLayer(merged configTable, uiValues *configFileUIValues, origi
 	}
 }
 
-func applyAdditionalConfigFiles(merged configTable, uiValues *configFileUIValues, origins map[string]configOrigin, paths []string, source string, rank int) (bool, error) {
+func applyAdditionalConfigFiles(merged configTable, uiValues *configFileUIValues, origins map[string]configOrigin, dir string, paths []string, source string, rank int) (bool, error) {
 	var accountExplicit bool
 	for _, path := range paths {
 		if path == "" {
 			return false, fmt.Errorf("read config file %q (%s): path must not be empty", path, source)
 		}
-		table, err := readConfigFile(path)
+		table, err := readConfigFile(configFilename(dir, path))
 		if err != nil {
 			return false, fmt.Errorf("read config file %q (%s): %w", path, source, err)
 		}
@@ -1374,7 +1390,7 @@ func resolveOnAttestFailure(raw configValue) (backend.OnAttestFailure, error) {
 	return backend.ParseOnAttestFailure(value)
 }
 
-func splitConfigFileList(raw string) []string {
+func SplitConfigFileList(raw string) []string {
 	if raw == "" {
 		return nil
 	}
@@ -1387,7 +1403,7 @@ func splitConfigFileList(raw string) []string {
 	return paths
 }
 
-func splitConfigOverrideLines(raw string) []string {
+func SplitConfigOverrideLines(raw string) []string {
 	if raw == "" {
 		return nil
 	}

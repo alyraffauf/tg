@@ -81,7 +81,7 @@ type RepoContext struct {
 // remote.<name>.tangled-resolved, only that remote is used; otherwise the
 // default remote is checked first.
 func (c *Client) DetectRepoCandidatesFromCWD(ctx context.Context) ([]RepoContext, error) {
-	repo, found, err := discoverRepo("")
+	repo, found, err := discoverRepo(c.Dir)
 	if err != nil {
 		return nil, fmt.Errorf("discover local repository: %w", err)
 	}
@@ -161,6 +161,7 @@ func (c *Client) detectPreferredRepoCandidatesForRepo(ctx context.Context, repo 
 // remote.<name>.tangled-resolved so a preferred target remote (e.g. upstream)
 // does not override the branch's push source repository (e.g. fork).
 func (c *Client) DetectPushRepoCandidates(ctx context.Context, dir, branch string) ([]RepoContext, error) {
+	dir = c.workingDir(dir)
 	repo, found, err := discoverRepo(dir)
 	if err != nil {
 		return nil, fmt.Errorf("discover local repository in %q: %w", dir, err)
@@ -578,7 +579,7 @@ func (c *Client) gitLinesWith(ctx context.Context, repo *LocalRepo, dir string, 
 	if repo != nil && repo.Root != "" {
 		cmd.Dir = repo.Root
 	} else {
-		cmd.Dir = dir
+		cmd.Dir = c.workingDir(dir)
 	}
 	var captured strings.Builder
 	cmd.Stdout = &captured

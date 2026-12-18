@@ -1506,7 +1506,7 @@ func normalizePipelineTriggerOptions(opts []PipelineTriggerOptions) (string, []P
 	if len(opts) == 0 {
 		return "", nil, nil
 	}
-	explicitRef, err := normalizeExplicitPipelineRef(opts[0].Ref)
+	explicitRef, err := NormalizeExplicitPipelineRef(opts[0].Ref)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1531,7 +1531,7 @@ func toSpindleManualInputs(inputs []PipelineTriggerInput) []spindle.ManualTrigge
 	return out
 }
 
-func normalizeExplicitPipelineRef(raw string) (string, error) {
+func NormalizeExplicitPipelineRef(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}

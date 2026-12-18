@@ -1,37 +1,69 @@
 # tgmcp
 
-A Tangled MCP server using FastMCP, Pydantic, and the `tg` CLI.
+Run the Tangled MCP server over stdio with `tg mcp` or the standalone
+`tgmcp` binary. Both use the same Go code and share tg's configuration and
+credentials. Run `tg auth login <handle>` before using authenticated tools.
 
 ## Run
 
-`nix run .#tgmcp` from the repository root starts the stdio server with `tg`, Git, and SSH included.
-From `mcp/`, run `uv run tgmcp` with `tg` on your PATH.
-Log in with `tg auth login <handle>` before using authenticated tools.
-
-Point your MCP client at the checkout:
+If you already have `tg`, add this to your MCP client configuration.
 
 ```json
 {
   "mcpServers": {
     "tangled": {
-      "command": "nix",
-      "args": ["run", "/path/to/tg#tgmcp"]
+      "command": "tg",
+      "args": ["mcp"]
     }
   }
 }
 ```
 
+For the standalone server, use `"command": "tgmcp"` with no arguments.
+Install it with `go install github.com/alyraffauf/tg/cmd/tgmcp@latest` or run
+`nix run .#tgmcp` from this checkout. The Nix package includes Git and SSH.
+
+Tools call tg's Go services directly. The standalone server needs no separate
+`tg` executable. Remove `TGMCP_EXECUTABLE` from older client configurations.
+
+## Accounts
+
+Use `list_accounts` to find the handles and DIDs saved on the host. A saved
+handle can differ from the current public handle shown by `tg auth list`.
+Use the DID if a handle has changed or appears more than once. The `active`
+field marks the CLI default and `pinned` marks the account configured in the
+server's checkout. Use `auth_status` to check which account a call will use.
+
+Every tool accepts an optional `as_account` handle or DID. For example,
+`list_repos` with these arguments uses Alice's credentials to list Bob's
+repositories.
+
+```json
+{ "as_account": "alice.example", "account": "bob.example" }
+```
+
+`as_account` selects the identity for one call, overriding `--account`,
+`TGMCP_ACCOUNT`, checkout pins and organization delegation. It leaves the
+saved active account and all other calls unchanged. A client can select any
+account saved on the server host.
+
+When omitted, `--account` takes precedence over `TGMCP_ACCOUNT`, followed
+by tg's usual configuration and account selection. Tools with a
+`working_directory` use that checkout for Git and its `tangled.user` pin.
+Other tools use the server's startup directory. Run `tg auth switch <handle-or-did>`
+on the host to change the CLI default. Calls that use the default pick up the
+change without restarting MCP. In-flight calls keep their selected identity.
+
 ## Configuration
 
-| Variable                 | Purpose                                                                                      |
-| ------------------------ | -------------------------------------------------------------------------------------------- |
-| `TGMCP_EXECUTABLE`       | Override the `tg` executable                                                                 |
-| `TGMCP_ACCOUNT`          | Override tg's active account                                                                 |
-| `TGMCP_CONFIG`           | Override tg's primary config path                                                            |
-| `TGMCP_CONFIG_FILES`     | Path-list (`:` on Unix, `;` on Windows) of additional TOML config files (`--config-file`)    |
-| `TGMCP_CONFIG_ITEMS`     | Newline-separated `KEY=VALUE` config overrides (`--config-set`)                              |
-| `TGMCP_TIMEOUT_SECONDS`  | Command timeout, defaults to 30 seconds                                                      |
-| `TGMCP_MAX_OUTPUT_BYTES` | Maximum stdout per command, defaults to 128 MiB. Stderr diagnostics are truncated at 64 KiB. |
+| Variable                 | Purpose                                                                                        |
+| ------------------------ | ---------------------------------------------------------------------------------------------- |
+| `TGMCP_ACCOUNT`          | Set the server's default account                                                               |
+| `TGMCP_CONFIG`           | Override tg's primary config path                                                              |
+| `TGMCP_CONFIG_FILES`     | Path-list (`:` on Unix, `;` on Windows) of additional TOML config files (`--config-file`)      |
+| `TGMCP_CONFIG_ITEMS`     | Newline-separated `KEY=VALUE` config overrides (`--config-set`)                                |
+| `TGMCP_TIMEOUT_SECONDS`  | Tool timeout, defaults to 30 seconds                                                           |
+| `TGMCP_MAX_OUTPUT_BYTES` | Limit measured as `tg --json` output, defaults to 128 MiB. Pipeline logs use their own limits. |
 
 The server inherits tg's environment and credentials, including write retry,
 backoff, and attestation failure settings (`TG_WRITE_RETRIES`,
@@ -41,12 +73,10 @@ server's filesystem.
 
 ## Development
 
-Enter `nix develop` from the repository root, then `cd mcp` and run `uv sync`.
-
-- `nix build .#tgmcp` builds the package from the repository root.
-- `nix fmt` formats the code from the repository root.
-- `uv run pytest` runs local tests with a fake `tg`, without an account or network.
-- `uv run fastmcp dev inspector` opens MCP Inspector.
+From the repository root, run `go build ./cmd/tgmcp` or `nix build .#tgmcp`.
+Run the server tests with `go test ./cmd/internal/tgmcp ./cmd/tgmcp`. The tests
+use local fixtures, an in-memory keyring, temporary Git repositories and a
+local HTTP server.
 
 ## Watch pull requests
 

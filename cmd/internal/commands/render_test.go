@@ -451,9 +451,9 @@ func TestRepoCreateRejectsMalformedSSHPortForExplicitKnot(t *testing.T) {
 }
 
 func TestParseRepoCreateSSHPortIgnoresProxyRemote(t *testing.T) {
-	port, err := parseRepoCreateSSHPort("not-a-port", "", "ssh", true, "")
+	port, err := app.ParseRepoCreateSSHPort("not-a-port", "", "ssh", true, "")
 	if err != nil {
-		t.Fatalf("parseRepoCreateSSHPort() error = %v", err)
+		t.Fatalf("app.ParseRepoCreateSSHPort() error = %v", err)
 	}
 	if port != 0 {
 		t.Fatalf("port = %d, want 0", port)

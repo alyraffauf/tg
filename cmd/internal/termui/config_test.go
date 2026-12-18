@@ -424,7 +424,7 @@ func TestLoadConfigLayeredPrecedence(t *testing.T) {
 		"",
 	}, "\n"))
 
-	// Include an empty path segment to verify splitConfigFileList ignores it cleanly.
+	// Include an empty path segment to verify SplitConfigFileList ignores it cleanly.
 	t.Setenv("TG_CONFIG_FILES", strings.Join([]string{"", envFileOne, "", envFileTwo, ""}, string(os.PathListSeparator)))
 	t.Setenv("TG_CONFIG_ITEMS", strings.Join([]string{
 		"",
@@ -1188,5 +1188,28 @@ func TestLoadConfigRejectsInvalidWritePolicy(t *testing.T) {
 				t.Fatalf("loadConfig() error = %v, want error mentioning %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestCheckoutConfigFollowsSymlinkBeforeParent(t *testing.T) {
+	dir := t.TempDir()
+	subdir := filepath.Join(dir, "checkout", "src")
+	if err := os.MkdirAll(subdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(subdir, filepath.Join(dir, "link")); err != nil {
+		t.Skip(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "settings.toml"), "account = 'other.example'\n")
+	writeTestFile(t, filepath.Join(dir, "checkout", "settings.toml"), "account = 'checkout.example'\n")
+	cfg, err := LoadConfig(FlagSettings{
+		WorkingDirectory: filepath.Join(dir, "link"),
+		ConfigFiles:      []string{"../settings.toml"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Account != "checkout.example" {
+		t.Fatalf("got account %q, want checkout.example", cfg.Account)
 	}
 }

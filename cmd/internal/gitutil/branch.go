@@ -20,6 +20,7 @@ type PullBase struct {
 // CurrentBranch returns the checked-out Git branch or nearest unambiguous jj
 // bookmark at dir; errors if HEAD is detached or no bookmark is found.
 func (c *Client) CurrentBranch(ctx context.Context, dir string) (string, error) {
+	dir = c.workingDir(dir)
 	repo, found, err := discoverRepo(dir)
 	if err != nil {
 		return "", fmt.Errorf("discover repository in %q: %w", dir, err)
@@ -63,6 +64,7 @@ func (c *Client) currentJJBookmark(ctx context.Context, repo *LocalRepo) (string
 // detached). In a jj workspace this is the local bookmarks on @ or its
 // ancestors above onto (stopping at local or remote onto), nearest first.
 func (c *Client) CandidateBranches(ctx context.Context, dir, onto string) ([]string, error) {
+	dir = c.workingDir(dir)
 	repo, found, err := discoverRepo(dir)
 	if err != nil {
 		return nil, fmt.Errorf("discover repository in %q: %w", dir, err)
@@ -96,6 +98,7 @@ func (c *Client) ResolveCommit(ctx context.Context, dir, revision string) (strin
 	if strings.TrimSpace(revision) == "" || strings.HasPrefix(revision, "-") {
 		return "", fmt.Errorf("invalid revision %q", revision)
 	}
+	dir = c.workingDir(dir)
 	repo, found, err := discoverRepo(dir)
 	if err != nil {
 		return "", fmt.Errorf("discover repository in %q: %w", dir, err)
@@ -198,6 +201,7 @@ func (c *Client) resolveJJBookmarkCommit(ctx context.Context, repo *LocalRepo, r
 // remote-tracking branch/bookmark to the commit used for patch generation and
 // the target branch name.
 func (c *Client) ResolvePullBase(ctx context.Context, dir, value string) (PullBase, error) {
+	dir = c.workingDir(dir)
 	repo, found, err := discoverRepo(dir)
 	if err != nil {
 		return PullBase{}, fmt.Errorf("discover repository in %q: %w", dir, err)
@@ -409,6 +413,7 @@ func splitRemoteBranchFromList(remotes []string, remoteAndBranch string) (remote
 
 // DefaultPullBase resolves origin's local default-branch reference.
 func (c *Client) DefaultPullBase(ctx context.Context, dir string) (PullBase, error) {
+	dir = c.workingDir(dir)
 	repo, found, err := discoverRepo(dir)
 	if err != nil {
 		return PullBase{}, fmt.Errorf("discover repository in %q: %w", dir, err)
@@ -469,6 +474,7 @@ func (c *Client) remoteBranch(ctx context.Context, dir, remoteAndBranch string) 
 
 // MergeBase returns the common ancestor used for a commit-based pull request.
 func (c *Client) MergeBase(ctx context.Context, dir, base, head string) (string, error) {
+	dir = c.workingDir(dir)
 	repo, found, err := discoverRepo(dir)
 	if err != nil {
 		return "", fmt.Errorf("discover repository in %q: %w", dir, err)
@@ -506,6 +512,7 @@ func (c *Client) CommitMessage(ctx context.Context, dir, revision string) (strin
 	if err != nil {
 		return "", err
 	}
+	dir = c.workingDir(dir)
 	repo, found, err := discoverRepo(dir)
 	if err != nil {
 		return "", fmt.Errorf("discover repository in %q: %w", dir, err)

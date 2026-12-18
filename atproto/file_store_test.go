@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/auth/oauth"
 	"github.com/bluesky-social/indigo/atproto/identity"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -791,5 +793,114 @@ func TestKeyringExitOrgPreservesRestoreErrorEvenWhenFileAccountExists(t *testing
 	_, _, err := manager.ExitOrg()
 	if err == nil || errors.Is(err, ErrNotActingAsOrg) {
 		t.Fatalf("ExitOrg() = %v, want controller restore error (must not mask as ErrNotActingAsOrg)", err)
+	}
+}
+
+func TestBoundOperationRejectsReplacedFileAccount(t *testing.T) {
+	m := newAuthManagerWithFileStore(t, "http://127.0.0.1:8095/callback")
+	first := mustDID(t, "did:plc:aaaabbbbccccddddeeeeffff")
+	second := mustDID(t, "did:plc:111122223333444455556666")
+	saveFileSession(t, m, first)
+	m.BindAccountForOperation()
+	if did, err := m.CurrentDID(t.Context()); err != nil || did != first {
+		t.Fatalf("initial account %q, %v", did, err)
+	}
+	saveFileSession(t, m, second)
+	if _, _, err := m.APIClient(t.Context()); !errors.Is(err, ErrNotAuthenticated) {
+		t.Fatalf("expected missing account, got %v", err)
+	}
+}
+
+func TestLateRefreshPreservesReplacementFileLogin(t *testing.T) {
+	m := newAuthManagerWithFileStore(t, "http://127.0.0.1:8095/callback")
+	first := mustDID(t, "did:example:alice")
+	second := mustDID(t, "did:example:bob")
+	saveFileSession(t, m, first)
+	client, _, err := m.APIClient(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.insecureStore.SavePasswordSession("bob.test", samplePasswordSession(second, "https://pds.example")); err != nil {
+		t.Fatal(err)
+	}
+	auth := client.Auth.(*atclient.PasswordAuth)
+	rotated := auth.Session
+	rotated.AccessToken = "rotated"
+	auth.RefreshCallback(t.Context(), rotated)
+	if got, err := m.CurrentDID(t.Context()); err != nil || got != second {
+		t.Fatalf("active account = %q, %v, want %q", got, err, second)
+	}
+}
+
+// Start the callback while a different writer holds the store lock. A refresh
+// that reads before locking can still overwrite the writer after it commits.
+func refreshDuringUpdate(t *testing.T, unlock func(), update, refresh func() error) {
+	t.Helper()
+	done := make(chan error, 1)
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		done <- refresh()
+	}()
+	<-started
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("refresh finished during a competing write: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	err := update()
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-done; err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestRefreshDuringFileReplacement(t *testing.T) {
+	cli := newTestInsecureFileStore(t)
+	server := &insecureFileStore{path: cli.path}
+	previous := samplePasswordSession(mustDID(t, "did:example:alice"), "https://pds.example")
+	if err := cli.SavePasswordSession("alice.example", previous); err != nil {
+		t.Fatal(err)
+	}
+	next := previous
+	next.AccessToken = "rotated"
+	replacement := samplePasswordSession(mustDID(t, "did:example:bob"), "https://pds.example")
+	unlock, err := cli.lockForUpdate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshDuringUpdate(t, unlock, func() error {
+		return cli.saveLocked(credentialRecord{Handle: "bob.example", Session: &replacement})
+	}, func() error {
+		return server.refreshPassword(previous, next)
+	})
+	got, _, err := cli.GetPasswordSession()
+	if err != nil || *got != replacement {
+		t.Fatalf("replacement login lost: %v", err)
+	}
+}
+
+func TestLateOAuthRefreshDoesNotRestoreLoggedOutAccount(t *testing.T) {
+	store := testKeyringStore(newFakeKeyring())
+	m := newAuthManagerForTest("http://127.0.0.1:8095/callback", store)
+	did := mustDID(t, "did:example:alice")
+	if err := store.SaveSession(t.Context(), fullyPopulatedSession(t, did)); err != nil {
+		t.Fatal(err)
+	}
+	session, err := m.CurrentSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.DeleteSession(t.Context(), did, ""); err != nil {
+		t.Fatal(err)
+	}
+	session.Data.AccessToken = "rotated"
+	session.PersistSessionCallback(t.Context(), session.Data)
+	if _, err = store.Account(did.String()); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("account lookup after logout = %v", err)
 	}
 }

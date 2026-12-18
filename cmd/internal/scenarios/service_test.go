@@ -1612,7 +1612,7 @@ func TestSpindlePrefersRepositoryTokenAndPropagatesDenial(t *testing.T) {
 	}
 }
 
-func TestStringBlobRoundTripAndSSHKeySchema(t *testing.T) {
+func TestStringBlobRoundTrip(t *testing.T) {
 	service, pds, _ := migrationService(t)
 	pds.uploadBlob = &atproto.Blob{Type: "blob", Ref: map[string]string{"$link": testCID}, MimeType: "text/plain", Size: 6}
 	created, err := service.CreateString(context.Background(), backend.CreateStringInput{Filename: "note.txt", Contents: "hello\n"})
@@ -1640,16 +1640,47 @@ func TestStringBlobRoundTripAndSSHKeySchema(t *testing.T) {
 	if err != nil || viewed.Contents != "hello\n" || viewed.Filename != "note.txt" {
 		t.Fatalf("viewed=%+v err=%v", viewed, err)
 	}
-	if _, err = service.AddSSHKey(context.Background(), "laptop", "ssh-ed25519 AAAA"); err != nil {
+}
+
+func TestAddSSHKeyFilePublishesOnlyOnePublicKey(t *testing.T) {
+	const public = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea"
+	service, pds, _ := migrationService(t)
+	path := filepath.Join(t.TempDir(), "laptop.pub")
+	if _, err := service.AddSSHKeyFile(t.Context(), os.DevNull, ""); err == nil || !strings.Contains(err.Error(), "regular file") {
+		t.Errorf("device error = %v", err)
+	}
+	const maxSize = 1 << 20
+	padded := public + strings.Repeat(" ", maxSize-len(public))
+	if err := os.WriteFile(path, []byte(padded+" "), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(pds.puts[len(pds.puts)-1].Record)
+	if _, err := service.AddSSHKeyFile(t.Context(), path, ""); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("oversized file error = %v", err)
+	}
+	for _, input := range []string{
+		"not a key", "ssh-ed25519 AAAA", "restrict " + public,
+		"extra line\n" + public, public + "\nextra line", public + "\n" + public,
+	} {
+		if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.AddSSHKeyFile(t.Context(), path, ""); err == nil || len(pds.puts) > 0 {
+			t.Fatalf("accepted invalid key file %q: %v", input, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte(public+" local comment\r\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AddSSHKeyFile(t.Context(), path, ""); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(pds.puts[0].Record)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var key map[string]any
 	_ = json.Unmarshal(data, &key)
-	if key["$type"] != tangled.SSHKeyCollection || key["publicKey"] == nil || key["key"] != nil {
+	if key["$type"] != tangled.SSHKeyCollection || key["publicKey"] != public || key["name"] != "laptop.pub" || key["key"] != nil {
 		t.Fatalf("key=%+v", key)
 	}
 }

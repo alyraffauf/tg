@@ -99,6 +99,31 @@ func insecureCredentialsDir() (string, error) {
 	return filepath.Join(home, ".local", "share", "tg"), nil
 }
 
+// Lock a separate, stable file. Replacing or removing credentials.json must
+// never change which lock a second CLI or MCP request acquires.
+func lockStore(dir, name string) (func(), error) {
+	if err := os.MkdirAll(dir, credentialsDirectoryMode); err != nil {
+		return nil, fmt.Errorf("create lock directory: %w", err)
+	}
+	file, err := fsutil.Lock(filepath.Join(dir, name))
+	if err != nil {
+		return nil, fmt.Errorf("lock credential store: %w", err)
+	}
+	return func() { _ = file.Close() }, nil
+}
+
+func (s *insecureFileStore) lockForUpdate() (func(), error) {
+	unlock, err := lockStore(filepath.Dir(s.path), "credentials.lock")
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	return func() {
+		s.mu.Unlock()
+		unlock()
+	}, nil
+}
+
 // load reads and decodes the credential file. A missing file is reported as
 // keyring.ErrNotFound so callers can share the same not-found handling as the
 // keyring path.
@@ -206,8 +231,11 @@ func (r *credentialRecord) account() Account {
 // SavePasswordSession writes the session for the given handle, overwriting any
 // existing entry.
 func (s *insecureFileStore) SavePasswordSession(handle string, session atclient.PasswordSessionData) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lockForUpdate()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	record, err := s.loadLocked()
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) && !errors.Is(err, errCredentialsCorrupt) {
 		return err
@@ -219,8 +247,11 @@ func (s *insecureFileStore) SavePasswordSession(handle string, session atclient.
 // DeletePasswordSession removes the credential file. A missing file is not an
 // error.
 func (s *insecureFileStore) DeletePasswordSession() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lockForUpdate()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	return s.deleteLocked()
 }
 
@@ -235,8 +266,16 @@ func (s *insecureFileStore) deleteLocked() error {
 // setActive makes the file account take precedence over the keyring active
 // account; selecting a keyring account clears this marker.
 func (s *insecureFileStore) setActive(active bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if !active {
+		if _, err := os.Stat(s.path); err != nil {
+			return nil
+		}
+	}
+	unlock, err := s.lockForUpdate()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	record, err := s.loadLocked()
 	// An unreadable file has no usable session or active marker. Clearing
 	// its selection must not prevent selecting a healthy keyring account.
@@ -276,8 +315,11 @@ func (s *insecureFileStore) GetSession(_ context.Context, did syntax.DID, _ stri
 }
 
 func (s *insecureFileStore) SaveSession(_ context.Context, session oauth.ClientSessionData) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lockForUpdate()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if s.protectedAccount != nil && session.AccountDID.String() != s.protectedAccount.DID {
 		return errInsecureNoSwitchConflict(*s.protectedAccount)
 	}
@@ -298,8 +340,11 @@ func (s *insecureFileStore) SaveSession(_ context.Context, session oauth.ClientS
 }
 
 func (s *insecureFileStore) DeleteSession(_ context.Context, did syntax.DID, _ string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lockForUpdate()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	record, err := s.loadLocked()
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
@@ -352,8 +397,11 @@ func (s *insecureFileStore) protectAccountForLogin(account *Account) {
 }
 
 func (s *insecureFileStore) finishOAuthLogin(handle, callbackURL, clientID string, makeActive bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lockForUpdate()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s.protectedAccount = nil
 	record, err := s.loadLocked()
 	if err != nil {
@@ -373,4 +421,38 @@ func (s *insecureFileStore) cancelLogin() {
 	defer s.mu.Unlock()
 	s.pending = nil
 	s.protectedAccount = nil
+}
+
+func (s *insecureFileStore) refreshPassword(previous, next atclient.PasswordSessionData) error {
+	unlock, err := s.lockForUpdate()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	record, err := s.loadLocked()
+	if err != nil {
+		return err
+	}
+	if record.Session == nil || *record.Session != previous {
+		return nil
+	}
+	record.Session = &next
+	return s.saveLocked(*record)
+}
+
+func (s *insecureFileStore) refreshOAuth(next oauth.ClientSessionData) error {
+	unlock, err := s.lockForUpdate()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	record, err := s.loadLocked()
+	if err != nil {
+		return err
+	}
+	if record.OAuth == nil || record.OAuth.AccountDID != next.AccountDID || record.OAuth.SessionID != next.SessionID {
+		return nil
+	}
+	record.OAuth = &next
+	return s.saveLocked(*record)
 }

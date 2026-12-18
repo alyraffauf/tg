@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/alyraffauf/tg"
 	"github.com/alyraffauf/tg/atproto"
@@ -132,6 +135,16 @@ func (s *Client) resolveCredentialRepo(ctx context.Context, requestedAuthority, 
 // AuthAccounts lists all stored accounts, marking the active one and any
 // account pinned in the current checkout's Git config.
 func (s *Client) AuthAccounts(ctx context.Context) ([]AuthAccountResult, error) {
+	return s.authAccounts(ctx, true)
+}
+
+// SavedAuthAccounts returns the local selectors used to choose credentials.
+// A renamed account's current public handle may select a different login.
+func (s *Client) SavedAuthAccounts(ctx context.Context) ([]AuthAccountResult, error) {
+	return s.authAccounts(ctx, false)
+}
+
+func (s *Client) authAccounts(ctx context.Context, resolveHandles bool) ([]AuthAccountResult, error) {
 	accounts, activeDID, err := s.Auth.Accounts()
 	if err != nil {
 		return nil, fmt.Errorf("list accounts: %w", err)
@@ -140,9 +153,10 @@ func (s *Client) AuthAccounts(ctx context.Context) ([]AuthAccountResult, error) 
 	results := make([]AuthAccountResult, 0, len(accounts))
 	for _, account := range accounts {
 		handle := account.Handle
-		resolved := s.ResolveAuthor(ctx, account.DID)
-		if resolved.Handle != account.DID {
-			handle = resolved.Handle
+		if resolveHandles {
+			if resolved := s.ResolveAuthor(ctx, account.DID); resolved.Handle != account.DID {
+				handle = resolved.Handle
+			}
 		}
 		results = append(results, AuthAccountResult{
 			Active: account.DID == activeDID,
@@ -594,8 +608,67 @@ func (s *Client) AccessToken(ctx context.Context) (string, error) {
 	return token, nil
 }
 
+func readSSHKeyFile(path string) ([]byte, error) {
+	const maxBytes = 1 << 20
+	dir, name := os.DirFS(filepath.Dir(path)), filepath.Base(path)
+	info, err := fs.Stat(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("expected a regular file")
+	}
+	file, err := dir.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, errors.New("key file changed before opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBytes {
+		return nil, errors.New("SSH key file too large (maximum 1 MiB)")
+	}
+	return data, nil
+}
+
+func (s *Client) AddSSHKeyFile(ctx context.Context, keyPath, title string) (*SSHKeyAddResult, error) {
+	keyBytes, err := readSSHKeyFile(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("read key file %q: %w", keyPath, err)
+	}
+	key := strings.TrimSpace(string(keyBytes))
+	if key == "" {
+		return nil, fmt.Errorf("key file %q is empty", keyPath)
+	}
+
+	keyTitle := title
+	if keyTitle == "" {
+		keyTitle = filepath.Base(keyPath)
+	}
+
+	return s.AddSSHKey(ctx, keyTitle, key)
+}
+
 // AddSSHKey writes a new org.tangled.key.sshKey record.
 func (s *Client) AddSSHKey(ctx context.Context, name, key string) (*SSHKeyAddResult, error) {
+	// ParseAuthorizedKey skips invalid lines, so require a single line first.
+	key = strings.TrimSpace(key)
+	if strings.ContainsAny(key, "\r\n") {
+		return nil, errors.New("expected one SSH public key")
+	}
+	public, _, options, _, err := ssh.ParseAuthorizedKey([]byte(key))
+	if err != nil || len(options) != 0 {
+		return nil, errors.New("expected one SSH public key without options")
+	}
 	atClient, did, err := s.AuthenticatedPDS(ctx)
 	if err != nil {
 		return nil, err
@@ -606,7 +679,7 @@ func (s *Client) AddSSHKey(ctx context.Context, name, key string) (*SSHKeyAddRes
 		Rkey:       string(syntax.NewTIDNow(0)),
 		Record: currentlex.KeySshKey{
 			LexiconTypeID: sshKeyCollection,
-			PublicKey:     key,
+			PublicKey:     strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public))),
 			Name:          name,
 			CreatedAt:     time.Now().UTC().Format(time.RFC3339),
 		},

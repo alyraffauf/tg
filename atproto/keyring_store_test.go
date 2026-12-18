@@ -18,9 +18,15 @@ import (
 )
 
 type fakeKeyring struct {
+	writer    sync.Mutex
 	secrets   map[string]string
 	deleteErr error
 	getErr    error
+}
+
+func (f *fakeKeyring) lock() (func(), error) {
+	f.writer.Lock()
+	return f.writer.Unlock, nil
 }
 
 func newFakeKeyring() *fakeKeyring {
@@ -256,6 +262,56 @@ func TestKeyringStore_RefreshDoesNotChangeActiveAccount(t *testing.T) {
 	}
 }
 
+type switchDuringRefresh struct {
+	*fakeKeyring
+
+	selectAccount func()
+}
+
+func (f switchDuringRefresh) Set(service, user, password string) error {
+	f.selectAccount()
+	return f.fakeKeyring.Set(service, user, password)
+}
+
+func TestKeyringStore_SwitchDuringRefresh(t *testing.T) {
+	keys := newFakeKeyring()
+	cli := testKeyringStore(keys)
+	first := mustDID(t, "did:plc:firstfirstfirstfirstfirst")
+	second := mustDID(t, "did:plc:secondsecondsecondsecond")
+	if err := cli.SaveSession(t.Context(), sampleSession(first)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cli.SaveSession(t.Context(), sampleSession(second)); err != nil {
+		t.Fatal(err)
+	}
+	// Request the switch during the refresh. It must wait for the writer.
+	switched := make(chan error, 1)
+	server := testKeyringStore(switchDuringRefresh{keys, sync.OnceFunc(func() {
+		if keys.writer.TryLock() {
+			keys.writer.Unlock()
+			t.Fatal("session write did not hold the shared lock")
+		}
+		go func() {
+			_, err := cli.SelectAccount(second.String())
+			switched <- err
+		}()
+	})})
+	refreshed := sampleSession(first)
+	refreshed.AccessToken = "rotated"
+	if err := server.refreshOAuth(refreshed); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-switched; err != nil {
+		t.Fatal(err)
+	}
+	if _, active, err := cli.Accounts(); err != nil || active != second.String() {
+		t.Fatalf("active after switch during refresh = %q, %v", active, err)
+	}
+	if session, err := cli.GetSession(t.Context(), first, ""); err != nil || session.AccessToken != refreshed.AccessToken {
+		t.Fatalf("first account's session was not refreshed: %v", err)
+	}
+}
+
 func TestKeyringStore_MethodReplacementIsPerAccount(t *testing.T) {
 	backend := newFakeKeyring()
 	store := testKeyringStore(backend)
@@ -279,6 +335,29 @@ func TestKeyringStore_MethodReplacementIsPerAccount(t *testing.T) {
 	}
 	if _, err := store.GetSession(ctx, second, ""); err != nil {
 		t.Fatalf("other account was affected: %v", err)
+	}
+}
+
+func TestRefreshDuringKeyringLogout(t *testing.T) {
+	keys := newFakeKeyring()
+	cli, server := testKeyringStore(keys), testKeyringStore(keys)
+	session := sampleSession(mustDID(t, "did:example:alice"))
+	if err := cli.SaveSession(t.Context(), session); err != nil {
+		t.Fatal(err)
+	}
+	session.AccessToken = "rotated"
+	key := sessionKey(session.AccountDID.String())
+	unlock, err := cli.backend.lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refreshDuringUpdate(t, unlock, func() error {
+		return cli.deleteSecret(key)
+	}, func() error {
+		return server.refreshOAuth(session)
+	})
+	if _, err := cli.backend.Get(cli.service, key); !errors.Is(err, keyring.ErrNotFound) {
+		t.Fatalf("session restored after logout: %v", err)
 	}
 }
 

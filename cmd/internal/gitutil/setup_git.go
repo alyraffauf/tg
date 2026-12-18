@@ -373,6 +373,7 @@ func (c *Client) setLocalConfig(ctx context.Context, mode, key, value string) er
 
 func (c *Client) gitLocalCapture(ctx context.Context, args ...string) (string, string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // executes git subprocess with controlled arguments
+	cmd.Dir = c.Dir
 	// Force C locale so Git's diagnostic messages are consistent across locales.
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stdout, stderr bytes.Buffer

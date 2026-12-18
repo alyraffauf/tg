@@ -14,6 +14,7 @@
 ```bash
 # Build
 go build ./cmd/tg
+go build ./cmd/tgmcp
 
 # Test
 go test ./...
@@ -46,12 +47,11 @@ Without Nix, run the formatters `nix fmt` wraps directly: `gofmt -w .` for Go
 ### Architecture lint
 
 The development shell provides [deslop-please](https://github.com/deterministic-machines/deslop-please).
-The Go module, Python package and website each have a separate project root.
-For quick feedback in `nix develop`, run all three scans from the repository root.
+The Go module and website have separate project roots.
+For quick feedback in `nix develop`, run both scans from the repository root.
 
 ```sh
 deslop-please --lang go
-(cd mcp && deslop-please --lang python)
 (cd website && bun install --frozen-lockfile && deslop-please --lang typescript)
 ```
 

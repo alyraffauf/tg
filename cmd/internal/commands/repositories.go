@@ -340,7 +340,7 @@ Run "tg auth login" first.`,
 			if cmd.Flags().Changed("website") && strings.TrimSpace(website) == "" {
 				return errors.New("website URI must not be empty")
 			}
-			parsedSSHPort, err := parseRepoCreateSSHPort(sshPort, knotHost, defaultProtocol, clone, pushPath)
+			parsedSSHPort, err := app.ParseRepoCreateSSHPort(sshPort, knotHost, defaultProtocol, clone, pushPath)
 			if err != nil {
 				return err
 			}
@@ -369,18 +369,6 @@ Run "tg auth login" first.`,
 	command.Flags().StringVar(&pushPath, "push", "", "Push the repository at this path, such as .")
 	command.Flags().StringVar(&remote, "remote", "origin", "Remote name to use with --push")
 	return command
-}
-
-func parseRepoCreateSSHPort(sshPort, knotHost, cloneProtocol string, clone bool, pushPath string) (int, error) {
-	usesDirectSSH := knotHost != "" && (pushPath != "" || clone && cloneProtocol == "ssh")
-	if !usesDirectSSH {
-		return 0, nil
-	}
-	parsedSSHPort, err := strconv.Atoi(sshPort)
-	if err != nil {
-		return 0, fmt.Errorf("invalid SSH port %q: %w", sshPort, err)
-	}
-	return parsedSSHPort, nil
 }
 
 func renderRepoCreate(cmd *cobra.Command, repo *backend.RepoCreateResult) {
