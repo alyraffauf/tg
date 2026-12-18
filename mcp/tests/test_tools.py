@@ -2761,3 +2761,63 @@ async def test_comment_and_reply_support_attachments(
         "--",
         "key",
     ]
+
+
+async def test_comment_on_pull_request_commit_pin_with_attachments(
+    client: Client, fake_tg: FakeTG
+) -> None:
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    fake_tg.configure(
+        stdout=json.dumps(
+            {
+                "rkey": "c3",
+                "uri": "at://did:plc:repo/org.tangled.feed.comment/c3",
+            }
+        )
+    )
+    await client.call_tool(
+        "comment_on_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "commit": sha,
+            "attachments": ["/tmp/shot.png", "/tmp/repro.mp4"],
+        },
+    )
+    assert fake_tg.requests[0]["arguments"] == [
+        "--json",
+        "pr",
+        "comment",
+        "--repo",
+        "alice.example/repo",
+        "--attach=/tmp/shot.png",
+        "--attach=/tmp/repro.mp4",
+        f"--revision={sha}",
+        "--",
+        "key",
+    ]
+
+    await client.call_tool(
+        "comment_on_pull_request",
+        {
+            "repo": "alice.example/repo",
+            "rkey": "key",
+            "body": "See repro",
+            "reply_to": "c1",
+            "commit": sha,
+            "attachments": ["/tmp/repro.mp4"],
+        },
+    )
+    assert fake_tg.requests[1]["arguments"] == [
+        "--json",
+        "pr",
+        "comment",
+        "--repo",
+        "alice.example/repo",
+        "--body=See repro",
+        "--attach=/tmp/repro.mp4",
+        "--reply-to=c1",
+        f"--revision={sha}",
+        "--",
+        "key",
+    ]

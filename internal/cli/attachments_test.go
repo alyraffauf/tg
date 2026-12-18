@@ -156,6 +156,39 @@ func TestCommentCommandsSupportAttachmentsWithoutEditorAndReplies(t *testing.T) 
 	}
 }
 
+func TestPRCommentRevisionWithAttachments(t *testing.T) {
+	recorder := &attachCommentRecorder{}
+	sha := "0123456789abcdef0123456789abcdef01234567"
+
+	cmd := newPRCommentCommand(recorder)
+	cmd.SetArgs([]string{"123", "--repo", "alice.example/project", "--revision", sha, "-a", "shot.png", "--attach", "demo.mp4"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("pinned attachment-only pr comment error = %v", err)
+	}
+	if recorder.body != "" {
+		t.Fatalf("body = %q, want empty", recorder.body)
+	}
+	if recorder.opts.Revision != sha {
+		t.Fatalf("revision = %q, want %q", recorder.opts.Revision, sha)
+	}
+	if !reflect.DeepEqual(recorder.opts.Attachments, []string{"shot.png", "demo.mp4"}) {
+		t.Fatalf("attachments = %#v", recorder.opts.Attachments)
+	}
+
+	replyCmd := newPRCommentCommand(recorder)
+	replyCmd.SetArgs([]string{"123", "--repo", "alice.example/project", "-r", sha, "-b", "Check this", "-a", "demo.mp4", "--reply-to", "c1"})
+	replyCmd.SetOut(io.Discard)
+	replyCmd.SetErr(io.Discard)
+	if err := replyCmd.Execute(); err != nil {
+		t.Fatalf("pinned reply with attachment error = %v", err)
+	}
+	if recorder.body != "Check this" || recorder.opts.ReplyTo != "c1" || recorder.opts.Revision != sha || !reflect.DeepEqual(recorder.opts.Attachments, []string{"demo.mp4"}) {
+		t.Fatalf("got body=%q opts=%+v", recorder.body, recorder.opts)
+	}
+}
+
 type attachEditRecorder struct {
 	last app.EditTicketInput
 }

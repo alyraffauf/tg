@@ -966,3 +966,94 @@ func TestMultipleMediaUploadsMintFreshSingleUseServiceAuthTokens(t *testing.T) {
 		}
 	})
 }
+
+func TestCommentPullPinnedWithAttachments(t *testing.T) {
+	service, _, remote := migrationService(t)
+	view := service.appview.(testAppview)
+	parentURI := "at://did:plc:repo/org.tangled.feed.comment/parent1"
+	ticketURI := "at://did:plc:repo/" + tangled.IssueCollection + "/3m2zq4c6pmk2a"
+	item := listedTicket(t, "3m2zq4c6pmk2a")
+	item.URI = ticketURI
+	item.CID = testCID
+	item.Value = json.RawMessage(`{"$type":"org.tangled.track.ticket","title":"PR","state":"open","targetBranch":"main","createdAt":"2026-01-01T00:00:00Z"}`)
+	view.ticket = &item
+	view.comments = []tangled.CommentView{{
+		URI:     parentURI,
+		CID:     testCID,
+		Subject: tangled.StrongRef{URI: ticketURI, CID: testCID},
+	}}
+	service.appview = view
+
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "shot.png")
+	vidPath := filepath.Join(dir, "clip.mp4")
+	if err := os.WriteFile(imgPath, testPNGBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(vidPath, testMP4Bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid commit revision must fail before uploading any blobs.
+	_, err := service.CommentPull(context.Background(), migrationTarget(), "3m2zq4c6pmk2a", "", CommentOptions{
+		Revision:    "not-a-valid-rev",
+		Attachments: []string{imgPath},
+	})
+	if err == nil {
+		t.Fatal("expected invalid revision error")
+	}
+	if remote.uploadCalls != 0 {
+		t.Fatalf("uploaded %d blobs before revision validation", remote.uploadCalls)
+	}
+
+	sha := "0123456789abcdef0123456789abcdef01234567"
+	remote.uploadCIDs = []string{testMediaCID1, testMediaCID2}
+	_, err = service.CommentPull(context.Background(), migrationTarget(), "3m2zq4c6pmk2a", "", CommentOptions{
+		Revision:    sha,
+		Attachments: []string{imgPath, vidPath},
+	})
+	if err != nil {
+		t.Fatalf("pinned attachment-only CommentPull() error = %v", err)
+	}
+	record := remote.procedureInputs[0]["record"].(map[string]any)
+	if !reflect.DeepEqual(record["embed"], commitPinEmbed("did:plc:repo", sha)) {
+		t.Fatalf("embed = %#v, want %#v", record["embed"], commitPinEmbed("did:plc:repo", sha))
+	}
+	markup := record["body"].(map[string]any)
+	wantText := "![shot.png](https://tangled.org/blob/did:plc:repo/" + testMediaCID1 + ")\n\n" +
+		`<video src="https://tangled.org/blob/did:plc:repo/` + testMediaCID2 + `" controls></video>`
+	if markup["text"] != wantText {
+		t.Fatalf("comment text = %q, want %q", markup["text"], wantText)
+	}
+	if len(markup["blobs"].([]any)) != 2 {
+		t.Fatalf("comment blobs = %#v, want 2", markup["blobs"])
+	}
+
+	// Combine commit pin, replyTo, inline attached video, and text body.
+	remote.uploadCalls = 0
+	remote.uploadCIDs = []string{testMediaCID3}
+	_, err = service.CommentPull(context.Background(), migrationTarget(), "3m2zq4c6pmk2a", "Repro: ![clip](clip.mp4)", CommentOptions{
+		ReplyTo:     "parent1",
+		Revision:    sha,
+		ImageDir:    dir,
+		Attachments: []string{vidPath},
+	})
+	if err != nil {
+		t.Fatalf("pinned reply with inline attachment error = %v", err)
+	}
+	replyRecord := remote.procedureInputs[1]["record"].(map[string]any)
+	if replyRecord["replyTo"] == nil {
+		t.Fatalf("missing replyTo on %#v", replyRecord)
+	}
+	if !reflect.DeepEqual(replyRecord["embed"], commitPinEmbed("did:plc:repo", sha)) {
+		t.Fatalf("reply embed = %#v, want %#v", replyRecord["embed"], commitPinEmbed("did:plc:repo", sha))
+	}
+	replyMarkup := replyRecord["body"].(map[string]any)
+	wantReplyText := `Repro: <video src="https://tangled.org/blob/did:plc:repo/` + testMediaCID3 + `" controls></video>`
+	if replyMarkup["text"] != wantReplyText {
+		t.Fatalf("reply text = %q, want %q", replyMarkup["text"], wantReplyText)
+	}
+	if len(replyMarkup["blobs"].([]any)) != 1 {
+		t.Fatalf("reply blobs = %#v, want 1", replyMarkup["blobs"])
+	}
+}
