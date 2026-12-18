@@ -750,10 +750,15 @@ func (s *Service) applyTicketBodyEdit(ctx context.Context, repo *tangled.Repo, r
 	return nil
 }
 
-// editTicketLabels resolves label names against the repository's definitions
-// and rewrites the record's tangledLabels. Applied labels without a
-// definition are dropped and reported so the knot accepts the updated record.
+// editTicketLabels resolves label names, keys, or definition AT-URIs against
+// the repository's definitions and rewrites the record's tangledLabels.
+// Non-clear edits drop applied labels without a definition and report a
+// warning so the knot accepts the updated record.
 func (s *Service) editTicketLabels(ctx context.Context, repoDID string, record map[string]any, input LabelEditInput) (bool, []string, error) {
+	if input.ClearLabels && len(input.AddLabels) == 0 {
+		changed, err := applyLabelKeyEdit(record, labelKeyEdit{clear: true})
+		return changed, nil, err
+	}
 	catalog, err := s.loadCompleteLabelCatalog(ctx, repoDID)
 	if err != nil {
 		return false, nil, fmt.Errorf("read label definitions: %w", err)
@@ -763,17 +768,20 @@ func (s *Service) editTicketLabels(ctx context.Context, repoDID string, record m
 		return false, nil, err
 	}
 	var warnings []string
-	var unresolvedKeys []string
-	for _, key := range recordLabelKeys(record) {
-		if _, found := catalog.byKey[key]; !found {
-			unresolvedKeys = append(unresolvedKeys, key)
+	if !edit.clear {
+		var unresolvedKeys []string
+		for _, key := range recordLabelKeys(record) {
+			if _, found := catalog.byKey[key]; !found {
+				unresolvedKeys = append(unresolvedKeys, key)
+			}
+		}
+		if len(unresolvedKeys) > 0 {
+			warnings = append(warnings, "dropped "+unresolvedLabelMessage(unresolvedKeys))
+			edit.remove = append(edit.remove, unresolvedKeys...)
 		}
 	}
-	if len(unresolvedKeys) > 0 {
-		warnings = append(warnings, "dropped "+unresolvedLabelMessage(unresolvedKeys))
-		edit.remove = append(edit.remove, unresolvedKeys...)
-	}
-	return applyLabelKeyEdit(record, edit), warnings, nil
+	changed, err := applyLabelKeyEdit(record, edit)
+	return changed, warnings, err
 }
 
 func ticketRecord(title, body, target string) tangled.Ticket {

@@ -19,35 +19,41 @@ type Label struct {
 	URI   string `json:"uri"`
 }
 
-// LabelEditInput names labels to apply to or remove from a ticket. Names must
-// match exactly one repository label definition.
+// LabelEditInput names labels to apply to, remove from, or replace on a
+// ticket. Each entry matches a repository definition by exact name, key, or
+// definition AT-URI.
 type LabelEditInput struct {
 	AddLabels    []string
 	RemoveLabels []string
+	ClearLabels  bool
 }
 
 func (input LabelEditInput) isEmpty() bool {
-	return len(input.AddLabels) == 0 && len(input.RemoveLabels) == 0
+	return !input.ClearLabels && len(input.AddLabels) == 0 && len(input.RemoveLabels) == 0
 }
 
 var (
 	// ErrIncompleteLabelCatalog prevents name resolution against partial definitions.
 	ErrIncompleteLabelCatalog = errors.New("label definitions are incomplete")
-	// ErrUnknownLabel means no repository label definition has the given name.
+	// ErrUnknownLabel means no repository label definition has the given name or key.
 	ErrUnknownLabel = errors.New("unknown label")
-	// ErrAmbiguousLabel means several repository label definitions share the
-	// given name, so an edit cannot tell which one to apply or remove.
+	// ErrAmbiguousLabel means several repository label definitions match the
+	// given name or key, so an operation cannot tell which one to select.
 	ErrAmbiguousLabel = errors.New("ambiguous label")
 	// ErrConflictingLabelEdit means one edit both adds and removes a label.
 	ErrConflictingLabelEdit = errors.New("label is both added and removed")
+	// ErrConflictingLabelClear means one edit both clears all labels and removes
+	// specific labels.
+	ErrConflictingLabelClear = errors.New("cannot clear all labels and remove specific labels in the same edit")
 )
 
-// labelCatalog indexes one repository's label definitions by record key and
-// by name. Definition names are not unique upstream.
+// labelCatalog indexes one repository's label definitions by record key, URI,
+// and name. Definition names are not unique upstream.
 type labelCatalog struct {
 	repoDID     string
 	definitions []tangled.LabelDefinition
 	byKey       map[string]tangled.LabelDefinition
+	byURI       map[string]tangled.LabelDefinition
 	keysByName  map[string][]string
 	// available is false when the definitions could not be read; applied
 	// labels then render as URIs without per-label warnings.
@@ -59,11 +65,15 @@ func newLabelCatalog(repoDID string, definitions []tangled.LabelDefinition) labe
 		repoDID:     repoDID,
 		definitions: definitions,
 		byKey:       make(map[string]tangled.LabelDefinition, len(definitions)),
+		byURI:       make(map[string]tangled.LabelDefinition, len(definitions)),
 		keysByName:  make(map[string][]string, len(definitions)),
 		available:   true,
 	}
 	for _, definition := range definitions {
 		catalog.byKey[definition.Key] = definition
+		if definition.URI != "" {
+			catalog.byURI[definition.URI] = definition
+		}
 		catalog.keysByName[definition.Name] = append(catalog.keysByName[definition.Name], definition.Key)
 	}
 	return catalog
@@ -155,39 +165,96 @@ func unresolvedLabelMessage(keys []string) string {
 	return "applied label definitions not found: " + strings.Join(keys, ", ")
 }
 
-// filterKeySets resolves filter names to the definition keys that satisfy
-// each name. A shared name matches a ticket carrying any of its definitions.
-func (c labelCatalog) filterKeySets(names []string) ([][]string, error) {
-	keySets := make([][]string, 0, len(names))
-	for _, name := range names {
-		keys := c.keysByName[name]
-		if len(keys) == 0 {
-			return nil, fmt.Errorf("%w %q", ErrUnknownLabel, name)
+// resolveSearchLabels translates filter references (exact name, key, or
+// definition AT-URI) to deduplicated label names for Bobbin's search endpoint.
+// A shared exact name matches a ticket carrying any of its definitions; filters
+// that Bobbin cannot express without matching another definition (such as
+// case-colliding names or one key of a shared name) are rejected.
+func (c labelCatalog) resolveSearchLabels(refs []string) ([]string, error) {
+	resolved := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		name, err := c.searchLabelName(ref)
+		if err != nil {
+			return nil, err
 		}
-		keySets = append(keySets, keys)
+		if !slices.Contains(resolved, name) {
+			resolved = append(resolved, name)
+		}
 	}
-	return keySets, nil
+	return resolved, nil
 }
 
-// editKey resolves a name to the one definition an edit applies or removes.
-func (c labelCatalog) editKey(name string) (string, error) {
-	keys := c.keysByName[name]
-	switch len(keys) {
+func (c labelCatalog) searchLabelName(ref string) (string, error) {
+	if def, found := c.byURI[ref]; found {
+		return c.uniqueSearchName(ref, def)
+	}
+	nameKeys := c.keysByName[ref]
+	keyDef, byKey := c.byKey[ref]
+	if len(nameKeys) > 0 {
+		if byKey && keyDef.Name != ref {
+			return "", c.ambiguousLabelError(ref, append([]string{keyDef.Key}, nameKeys...))
+		}
+		for _, other := range c.definitions {
+			if other.Name != ref && strings.EqualFold(other.Name, ref) {
+				return "", fmt.Errorf("%w %q collides case-insensitively with %q; label search matches names case-insensitively", ErrAmbiguousLabel, ref, other.Name)
+			}
+		}
+		return ref, nil
+	}
+	if byKey {
+		return c.uniqueSearchName(ref, keyDef)
+	}
+	return "", fmt.Errorf("%w %q", ErrUnknownLabel, ref)
+}
+
+func (c labelCatalog) uniqueSearchName(ref string, def tangled.LabelDefinition) (string, error) {
+	for _, other := range c.definitions {
+		if other.Key != def.Key && strings.EqualFold(other.Name, def.Name) {
+			return "", fmt.Errorf("%w %q shares name %q with another label; label search matches names case-insensitively", ErrAmbiguousLabel, ref, def.Name)
+		}
+	}
+	return def.Name, nil
+}
+
+func (c labelCatalog) ambiguousLabelError(ref string, keys []string) error {
+	uris := make([]string, 0, len(keys))
+	for _, key := range keys {
+		uris = append(uris, c.definitionURI(key))
+	}
+	return fmt.Errorf("%w %q matches %s", ErrAmbiguousLabel, ref, strings.Join(uris, ", "))
+}
+
+// editKey resolves a definition AT-URI, record key, or exact label name to the
+// single definition an operation applies or removes.
+func (c labelCatalog) editKey(ref string) (string, error) {
+	if def, found := c.byURI[ref]; found {
+		return def.Key, nil
+	}
+	var matched []string
+	if def, found := c.byKey[ref]; found {
+		matched = append(matched, def.Key)
+	}
+	for _, key := range c.keysByName[ref] {
+		if !slices.Contains(matched, key) {
+			matched = append(matched, key)
+		}
+	}
+	switch len(matched) {
 	case 0:
-		return "", fmt.Errorf("%w %q", ErrUnknownLabel, name)
+		return "", fmt.Errorf("%w %q", ErrUnknownLabel, ref)
 	case 1:
-		return keys[0], nil
+		return matched[0], nil
 	default:
-		uris := make([]string, 0, len(keys))
-		for _, key := range keys {
-			uris = append(uris, c.definitionURI(key))
-		}
-		return "", fmt.Errorf("%w %q matches %s", ErrAmbiguousLabel, name, strings.Join(uris, ", "))
+		return "", c.ambiguousLabelError(ref, matched)
 	}
 }
 
-// checkLabelEditConflicts rejects an edit that names one label on both sides.
+// checkLabelEditConflicts rejects an edit that clears and removes labels
+// together, or names one label on both add and remove sides.
 func checkLabelEditConflicts(input LabelEditInput) error {
+	if input.ClearLabels && len(input.RemoveLabels) > 0 {
+		return ErrConflictingLabelClear
+	}
 	for _, name := range input.AddLabels {
 		if slices.Contains(input.RemoveLabels, name) {
 			return fmt.Errorf("%w: %q", ErrConflictingLabelEdit, name)
@@ -199,33 +266,71 @@ func checkLabelEditConflicts(input LabelEditInput) error {
 type labelKeyEdit struct {
 	add    []string
 	remove []string
+	clear  bool
 }
 
 func (c labelCatalog) resolveLabelEdit(input LabelEditInput) (labelKeyEdit, error) {
-	var edit labelKeyEdit
-	for _, name := range input.AddLabels {
-		key, err := c.editKey(name)
+	if err := checkLabelEditConflicts(input); err != nil {
+		return labelKeyEdit{}, err
+	}
+	edit := labelKeyEdit{clear: input.ClearLabels}
+	for _, ref := range input.AddLabels {
+		key, err := c.editKey(ref)
 		if err != nil {
 			return labelKeyEdit{}, err
 		}
 		edit.add = append(edit.add, key)
 	}
-	for _, name := range input.RemoveLabels {
-		key, err := c.editKey(name)
+	for _, ref := range input.RemoveLabels {
+		key, err := c.editKey(ref)
 		if err != nil {
 			return labelKeyEdit{}, err
+		}
+		if slices.Contains(edit.add, key) {
+			return labelKeyEdit{}, fmt.Errorf("%w: %q", ErrConflictingLabelEdit, ref)
 		}
 		edit.remove = append(edit.remove, key)
 	}
 	return edit, nil
 }
 
+// resolveCreateTicketLabels resolves and deduplicates initial labels for a
+// newly created issue or pull request.
+func (s *Service) resolveCreateTicketLabels(ctx context.Context, repoDID string, refs []string) ([]tangled.LabelToken, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	catalog, err := s.loadCompleteLabelCatalog(ctx, repoDID)
+	if err != nil {
+		return nil, fmt.Errorf("read label definitions: %w", err)
+	}
+	keys := make([]string, 0, len(refs))
+	tokens := make([]tangled.LabelToken, 0, len(refs))
+	for _, ref := range refs {
+		key, err := catalog.editKey(ref)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(keys, key) {
+			continue
+		}
+		keys = append(keys, key)
+		tokens = append(tokens, tangled.LabelToken{Type: tangled.LabelTokenType, Key: key})
+	}
+	return tokens, nil
+}
+
 // applyLabelKeyEdit rewrites a ticket record's tangledLabels in place. It
 // drops duplicate label tokens and omits the field when no labels remain.
-// Non-token entries pass through unchanged so outbound validation can reject
-// unknown union types. It reports whether the stored value changed.
-func applyLabelKeyEdit(record map[string]any, edit labelKeyEdit) bool {
+// Non-token entries pass through unchanged on incremental edits so outbound
+// validation rejects unknown union types; clearing refuses records with
+// unsupported label entries rather than reporting a false no-op. It reports
+// whether the stored value changed.
+func applyLabelKeyEdit(record map[string]any, edit labelKeyEdit) (bool, error) {
 	existing, _ := record["tangledLabels"].([]any)
+	if edit.clear {
+		return applyClearLabelKeyEdit(record, existing, edit.add)
+	}
 	updated := make([]any, 0, len(existing)+len(edit.add))
 	var keptKeys []string
 	changed := false
@@ -251,12 +356,39 @@ func applyLabelKeyEdit(record map[string]any, edit labelKeyEdit) bool {
 		updated = append(updated, map[string]any{"$type": tangled.LabelTokenType, "key": key})
 	}
 
+	setRecordLabels(record, updated)
+	return changed, nil
+}
+
+func applyClearLabelKeyEdit(record map[string]any, existing []any, addKeys []string) (bool, error) {
+	var beforeKeys []string
+	for _, entry := range existing {
+		key, isToken := labelTokenKey(entry)
+		if !isToken {
+			return false, errors.New("ticket contains unsupported label entry; cannot clear labels")
+		}
+		beforeKeys = append(beforeKeys, key)
+	}
+	afterKeys := make([]string, 0, len(addKeys))
+	for _, key := range addKeys {
+		if !slices.Contains(afterKeys, key) {
+			afterKeys = append(afterKeys, key)
+		}
+	}
+	updated := make([]any, 0, len(afterKeys))
+	for _, key := range afterKeys {
+		updated = append(updated, map[string]any{"$type": tangled.LabelTokenType, "key": key})
+	}
+	setRecordLabels(record, updated)
+	return !slices.Equal(beforeKeys, afterKeys), nil
+}
+
+func setRecordLabels(record map[string]any, updated []any) {
 	if len(updated) == 0 {
 		delete(record, "tangledLabels")
-	} else {
-		record["tangledLabels"] = updated
+		return
 	}
-	return changed
+	record["tangledLabels"] = updated
 }
 
 func labelTokenKey(entry any) (string, bool) {

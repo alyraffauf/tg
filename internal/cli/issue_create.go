@@ -17,7 +17,7 @@ type issueCreateService interface {
 
 func newIssueCreateCommand(service issueCreateService) *cobra.Command {
 	var bodyText, bodyFile, repository string
-	var attachments []string
+	var attachments, labels []string
 
 	command := &cobra.Command{
 		Use:   "create [title]",
@@ -26,6 +26,9 @@ func newIssueCreateCommand(service issueCreateService) *cobra.Command {
 
 Without a title or body flag, tg opens $EDITOR. Write the title on the first
 line, leave the second line blank, and write the body below it.
+
+Pass --label (repeatable) to apply repository labels by exact name, key, or
+definition AT-URI.
 
 Attach local images (maximum 1,000,000 bytes each) or MP4 videos (maximum
 5,000,000 bytes each) with repeatable --attach/-a flags. Attached files may be
@@ -38,20 +41,21 @@ using --body or the editor. Remote image URLs are left unchanged.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
-				return createIssueFromEditor(cmd, service, repository, attachments)
+				return createIssueFromEditor(cmd, service, repository, attachments, labels)
 			}
-			return createIssueFromFlags(cmd, service, repository, args[0], bodyText, bodyFile, attachments)
+			return createIssueFromFlags(cmd, service, repository, args[0], bodyText, bodyFile, attachments, labels)
 		},
 	}
 	command.Flags().StringVarP(&bodyText, "body", "b", "", "Issue body")
 	command.Flags().StringVarP(&bodyFile, "body-file", "F", "", "Read issue body from file")
 	command.MarkFlagsMutuallyExclusive("body", "body-file")
 	command.Flags().StringArrayVarP(&attachments, "attach", "a", nil, "Attach an image or MP4 video file (repeatable)")
+	command.Flags().StringArrayVar(&labels, "label", nil, "Label name or key to apply (repeatable)")
 	command.Flags().StringVarP(&repository, "repo", "R", "", "Target repository as handle/repo")
 	return command
 }
 
-func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repository string, attachments []string) error {
+func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repository string, attachments, labels []string) error {
 	if cmd.Flags().Changed("body") || cmd.Flags().Changed("body-file") {
 		return errors.New("title is required when --body or --body-file is used")
 	}
@@ -73,6 +77,7 @@ func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repos
 		Title:       draft.Title,
 		Body:        draft.Body,
 		Attachments: attachments,
+		Labels:      labels,
 	})
 	if err != nil {
 		return fmt.Errorf("%w; draft saved to %s", err, draft.Path)
@@ -81,7 +86,7 @@ func createIssueFromEditor(cmd *cobra.Command, service issueCreateService, repos
 	return outputCreatedIssue(cmd, result)
 }
 
-func createIssueFromFlags(cmd *cobra.Command, service issueCreateService, repository, title, bodyText, bodyFile string, attachments []string) error {
+func createIssueFromFlags(cmd *cobra.Command, service issueCreateService, repository, title, bodyText, bodyFile string, attachments, labels []string) error {
 	body, err := commandBody(bodyText, bodyFile)
 	if err != nil {
 		return err
@@ -97,6 +102,7 @@ func createIssueFromFlags(cmd *cobra.Command, service issueCreateService, reposi
 		Body:        body,
 		ImageDir:    bodyImageDir(bodyFile),
 		Attachments: attachments,
+		Labels:      labels,
 	})
 	if err != nil {
 		return err

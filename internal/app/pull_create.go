@@ -23,6 +23,7 @@ type CreatePullInput struct {
 	Fill        bool
 	Base        string
 	Head        string
+	Labels      []string
 	Target      Target
 	Source      *Target
 }
@@ -217,6 +218,10 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 	if err = s.requireNative(ctx, repo); err != nil {
 		return nil, err
 	}
+	labelTokens, err := s.resolveCreateTicketLabels(ctx, stringValue(repo.Value.RepoDid), in.Labels)
+	if err != nil {
+		return nil, err
+	}
 	change, err := s.resolvePullRange(ctx, in, repo)
 	if err != nil {
 		return nil, err
@@ -226,6 +231,7 @@ func (s *Service) CreatePull(ctx context.Context, in CreatePullInput) (*PRCreate
 		return nil, err
 	}
 	record := ticketRecord(title, body, change.Branch)
+	record.TangledLabels = labelTokens
 	record.Body, err = s.uploadMarkdownMedia(ctx, repo, record.Body, markdownMediaOptions{
 		ImageDir:     in.ImageDir,
 		Attachments:  in.Attachments,

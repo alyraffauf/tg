@@ -61,11 +61,11 @@ func newRootWithAccount(service *app.Service, defaultKnot, defaultSSHPort, defau
 	rootCmd.AddCommand(auth)
 
 	issue := newIssueCommand(service)
-	issue.AddCommand(newIssueListCommand(service), newIssueViewCommand(service), newIssueCreateCommand(service), newIssueCommentCommand(service), newIssueCloseCommand(service), newIssueCompleteCommand(service), newIssueReopenCommand(service), newIssueEditCommand(service), newIssueDeleteCommand(service))
+	issue.AddCommand(newIssueListCommand(service), newIssueViewCommand(service), newIssueCreateCommand(service), newIssueCommentCommand(service), newIssueCloseCommand(service), newIssueCompleteCommand(service), newIssueReopenCommand(service), newIssueEditCommand(service), newIssueLabelCommand(service), newIssueDeleteCommand(service))
 	rootCmd.AddCommand(issue)
 
 	pull := newPRCommand(service)
-	pull.AddCommand(newPRWatchCommand(service), newPRListCommand(service), newPRViewCommand(service), newPRChecksCommand(service), newPRCreateCommand(service), newPRCommentCommand(service), newPRCommentPinCommand(service), newPRDiffCommand(service), newPRCheckoutCommand(service), newPRCloseCommand(service), newPRReopenCommand(service), newPREditCommand(service), newPRUpdateCommand(service), newPRMergeCommand(service), newPRMarkMergedCommand(service), newPRDeleteCommand(service))
+	pull.AddCommand(newPRWatchCommand(service), newPRListCommand(service), newPRViewCommand(service), newPRChecksCommand(service), newPRCreateCommand(service), newPRCommentCommand(service), newPRCommentPinCommand(service), newPRDiffCommand(service), newPRCheckoutCommand(service), newPRCloseCommand(service), newPRReopenCommand(service), newPREditCommand(service), newPRLabelCommand(service), newPRUpdateCommand(service), newPRMergeCommand(service), newPRMarkMergedCommand(service), newPRDeleteCommand(service))
 	rootCmd.AddCommand(pull)
 
 	repo := newRepoCommand(service)
