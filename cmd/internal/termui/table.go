@@ -407,7 +407,7 @@ func renderNarrowSecondaryLine(item backend.Item, theme UITheme, avatars *Avatar
 // Reserve predictable positions even when a page contains only short titles.
 // Keep enough space for a full ID and state. The title takes the remaining cells.
 func defaultListWidths(items []backend.Item, columns []ListColumn, width int) []int {
-	idWidth, stateWidth := 3, lipgloss.Width(StateLabelWithSymbol("completed"))
+	idWidth, stateWidth := 4, lipgloss.Width(StateLabelWithSymbol("completed"))
 	for _, item := range items {
 		idWidth = max(idWidth, lipgloss.Width(SanitizeTerminalText(item.Rkey)))
 		stateWidth = max(stateWidth, lipgloss.Width(StateLabelWithSymbol(SanitizeTerminalText(item.State))))
@@ -425,8 +425,13 @@ func defaultListWidths(items []backend.Item, columns []ListColumn, width int) []
 	if slices.Contains(columns, columnUpdated) {
 		widths = append(widths, len(time.DateOnly))
 	}
-	widths[2] = max(14, available-sumInts(widths))
-	shrinkFlexibleListColumns(columns, widths, available)
+	// Take space from optional columns first. In a three-column pane the
+	// title alone can shrink so that the ticket ID remains copyable.
+	widths[2] = max(1, available-sumInts(widths))
+	if len(columns) > 3 && widths[2] < 14 {
+		widths[2] = 14
+		shrinkFlexibleListColumns(columns, widths, available)
+	}
 	trimWidestListColumns(widths, available)
 	return widths
 }

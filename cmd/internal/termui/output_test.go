@@ -1439,11 +1439,12 @@ func TestTicketPortraitsWithImplicitPager(t *testing.T) {
 }
 
 func TestLongTicketIDsLeaveRoomForTitles(t *testing.T) {
-	for _, width := range []int{60, 65, 80} {
-		items := []backend.Item{{Rkey: strings.Repeat("1", 13), State: "open"}}
+	for _, width := range []int{36, 40, 60, 65, 80} {
+		items := []backend.Item{{Rkey: strings.Repeat("1", 13), State: "completed"}}
 		columns := defaultInteractiveColumns(backend.TicketKindIssue, width)
 		widths := defaultListWidths(items, columns, width)
-		if widths[0] < 13 || widths[2] < 14 || sumInts(widths)+listColumnGap*(len(columns)-1) > width {
+		minTitle := min(14, width-13-11-2*listColumnGap)
+		if widths[0] < 13 || widths[1] < 11 || widths[2] < minTitle || sumInts(widths)+listColumnGap*(len(columns)-1) > width {
 			t.Errorf("column widths at %d = %v", width, widths)
 		}
 	}
@@ -1477,8 +1478,8 @@ func TestTicketListColumnsStayPut(t *testing.T) {
 func checkTicketPages(t *testing.T, width int, kind backend.TicketKind, want string) {
 	t.Helper()
 	items := []backend.Item{
-		{Rkey: "99", Title: "Short", State: "open"},
-		{Rkey: "122", Title: strings.Repeat("界", 100), State: "completed", Author: backend.Author{Handle: "aly.gg"}, Labels: []backend.Label{{Name: "bug"}}, SourceBranch: "fix", TargetBranch: "main"},
+		{Rkey: "999", Title: "Short", State: "open"},
+		{Rkey: "1000", Title: strings.Repeat("界", 100), State: "completed", Author: backend.Author{Handle: "aly.gg"}, Labels: []backend.Label{{Name: "bug"}}, SourceBranch: "fix", TargetBranch: "main"},
 	}
 	var header string
 	for i, item := range items {
