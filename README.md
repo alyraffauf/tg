@@ -41,6 +41,9 @@ go install github.com/alyraffauf/tg/cmd/tg@latest
 # Log in (OAuth, or pass an app password for headless use)
 tg auth login alice.example.com
 
+# View a repository and its README in terminal scrollback
+tg repo view aly.gg/tg --no-pager
+
 # Clone a repository
 tg repo clone microcosm.blue/microcosm-rs
 
@@ -58,6 +61,12 @@ tg pr merge <rkey>                  # merge commit (default; pass --rebase for p
 Inside a cloned Tangled Git or Jujutsu (`jj`) repository (colocated, internal Git-backed, or secondary workspace), `tg` detects the target from configured remotes, checking `origin` first unless you choose a preferred remote for the checkout with `tg repo set-default <remote>` (stored in local Git config as `remote.<name>.tangled-resolved`, compatible with the official `tangled` CLI). It recognizes remotes that identify a repository by `handle/repo` or by repository DID. Hosted Tangled remotes support SSH, Git, HTTP, and HTTPS URLs. Custom Knot remotes support SSH and HTTPS URLs, and `tg` verifies a custom Knot against the repository record before accepting it. In `jj` workspaces, `tg pr create`, `tg pr update`, `tg pipeline status`, `tg pipeline list --revision`, and `tg pipeline trigger` also resolve `jj` bookmarks and revisions (such as `@`, `@-`, `HEAD`, and `bookmark@remote`).
 
 When a repository record contains a repository DID, `tg` writes that DID into new Git remotes. Automatically selected Knots use the `tangled.org` proxy. An explicitly configured Knot uses a direct remote and its configured SSH port. DID remotes stay valid after handle changes, repository renames, and transfers. If `tg` cannot resolve the repository record for an SSH clone, it creates a `handle/repo` remote and prints the resolution error as a warning.
+
+### Terminal output
+
+`tg issue list` and `tg pr list` keep the same column order as you move between pages. Use `--columns rkey,state,title,author,labels` to choose the fields and their order.
+
+On supported terminals, `tg repo view` displays standalone Markdown images from the repository. Kitty and Ghostty 1.4 or later can play GIFs after `tg` exits. Use `--graphics static` for still images and avatars, or `--graphics none` for text only.
 
 ## MCP server
 

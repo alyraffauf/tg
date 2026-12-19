@@ -111,7 +111,7 @@ Accepts a record key, Tangled web URL, or at:// URI. Without --repo or a reposit
 				return err
 			}
 			return termui.OutputPaged(cmd, pipelines, func(pipelines []backend.Pipeline) {
-				RenderPipelineList(cmd.OutOrStdout(), pipelines)
+				renderPipelineTable(cmd.OutOrStdout(), pipelines, true)
 			})
 		},
 	}
@@ -799,20 +799,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 				return err
 			}
 			termui.SetTemplateMeta(cmd, termui.TemplateMeta{Repo: target.String(), IsPull: true})
-			return termui.OutputWithMarkdownPaged(cmd, result, func(w io.Writer, result *backend.ItemListResult) error {
-				err := termui.RenderItemListMarkdown(w, result.Items, columns, "No pull requests found.")
-				termui.RenderCommandRecordWarnings(cmd, result.Warnings)
-				return err
-			}, func(result *backend.ItemListResult) {
-				out := cmd.OutOrStdout()
-				avatars := termui.LoadAvatarsForWriter(ctx, service, out, termui.ItemAuthorDIDs(result.Items))
-				avatars.Transmit(out)
-				termui.RenderListWithColumnsAndAvatars(out, result.Items, columns, avatars, "No pull requests found.")
-				if !termui.IsQuiet(cmd) {
-					termui.RenderListSummaryFooter(out, result, true)
-				}
-				termui.RenderCommandRecordWarnings(cmd, result.Warnings)
-			})
+			return outputTicketList(cmd, service, result, columns, backend.TicketKindPull)
 		},
 	}
 	flags.add(command, service, "open, closed, or merged")
@@ -1318,10 +1305,20 @@ func runPRView(cmd *cobra.Command, args []string, service prViewService, flags p
 	return termui.OutputPaged(cmd, view, func(view *backend.ViewResult) {
 		out := cmd.OutOrStdout()
 		fetcher, _ := service.(termui.AvatarFetcher)
-		avatars := termui.LoadAvatarsForWriter(ctx, fetcher, out, ticketViewAvatarDIDs(view, flags.showComments))
-		avatars.Transmit(out)
-		renderPRView(out, view, avatars, flags.showChecks, flags.showComments)
+		termui.RenderWithAvatars(ctx, out, fetcher, ticketViewAvatarDIDs(view, flags.showComments), func(avatars *termui.AvatarSet) {
+			renderPRView(out, view, avatars, flags.showChecks, flags.showComments)
+		})
 	})
+}
+
+// Pipelines are newest first, including reruns of earlier rounds.
+func headChecks(theme termui.UITheme, view *backend.ViewResult) string {
+	for _, run := range view.Pipelines {
+		if run.Commit == view.Head {
+			return termui.PipelineStatusSummaryWithTheme(theme, run.Workflows) + "  " + termui.SanitizeTerminalText(run.ID)
+		}
+	}
+	return "No pipeline for this head"
 }
 
 func renderPRView(out io.Writer, view *backend.ViewResult, avatars *termui.AvatarSet, showChecks, showComments bool) {
@@ -1333,7 +1330,7 @@ func renderPRView(out io.Writer, view *backend.ViewResult, avatars *termui.Avata
 	}
 	plainFields := []termui.DetailField{
 		{Label: "Title", Value: view.Title},
-		{Label: "Status", Value: view.State},
+		{Label: "State", Value: view.State},
 		{Label: "Author", Value: view.Author.Handle},
 		{Label: "Created", Value: termui.LocalTimestamp(view.CreatedAt)},
 		{Label: "Branch", Value: branch},
@@ -1343,6 +1340,9 @@ func renderPRView(out io.Writer, view *backend.ViewResult, avatars *termui.Avata
 		{Label: "Branch", Value: branch},
 		{Label: "Round", Value: round},
 	}
+	if showChecks && theme.Caps.RichLayout() && view.Head != "" {
+		fields = append(fields, termui.DetailField{Label: "Checks", Value: headChecks(theme, view)})
+	}
 	if assignees := termui.AssigneeNames(view.Assignees); assignees != "" {
 		plainFields = append(plainFields, termui.DetailField{Label: "Assignees", Value: assignees})
 		fields = append(fields, termui.DetailField{Label: "Assignees", Value: assignees})
@@ -1350,13 +1350,11 @@ func renderPRView(out io.Writer, view *backend.ViewResult, avatars *termui.Avata
 	if labels := termui.LabelNames(view.Labels); labels != "" {
 		plainFields = append(plainFields, termui.DetailField{Label: "Labels", Value: labels})
 	}
-	authorMeta := view.Author.Handle
-	if avatars.Has(view.Author.DID) {
-		authorMeta = avatars.Prefix(view.Author.DID, theme.Muted.Render(termui.SanitizeTerminalText(view.Author.Handle)))
-	}
+	author := termui.SanitizeTerminalText(termui.AuthorDisplay(view.Author))
+	authorMeta := avatars.Prefix(view.Author.DID, theme.Title.Render(author))
 	termui.RenderDetailDocument(out, termui.DetailDocument{
-		Title:       view.Title,
-		Identifier:  "#" + view.Rkey,
+		Title:       termui.SanitizeTerminalText(view.Title),
+		Identifier:  "#" + termui.SanitizeTerminalText(view.Rkey),
 		State:       view.State,
 		Meta:        []string{authorMeta, termui.LocalTimestamp(view.CreatedAt)},
 		Fields:      fields,
@@ -1438,7 +1436,7 @@ func renderPullChecksSection(writer io.Writer, pipelines []backend.Pipeline) {
 	} else {
 		_, _ = fmt.Fprintln(writer, "\nChecks:")
 	}
-	RenderPipelineList(writer, pipelines)
+	renderPipelineTable(writer, pipelines, true)
 }
 
 type pullWatchService interface {

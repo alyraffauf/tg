@@ -56,9 +56,9 @@ func newActorProfileCommand(service *app.Service) *cobra.Command {
 			}
 			return termui.OutputPaged(cmd, result, func(profile *backend.ActorProfileResult) {
 				out := cmd.OutOrStdout()
-				avatars := termui.LoadAvatarsForWriter(cmd.Context(), service, out, []string{profile.DID})
-				avatars.Transmit(out)
-				renderActorProfileWithAvatars(out, profile, avatars)
+				termui.RenderWithAvatars(cmd.Context(), out, service, []string{profile.DID}, func(avatars *termui.AvatarSet) {
+					renderActorProfileWithAvatars(out, profile, avatars)
+				})
 			})
 		},
 	}
@@ -853,7 +853,8 @@ func renderRecordListResult(writer io.Writer, list *backend.RecordListResult) {
 func renderRecordHistory(writer io.Writer, history *backend.RecordHistoryResult) {
 	caps := termui.DetectTerminalCaps(writer)
 	rows := buildRecordHistoryRows(history.Versions, caps.RichLayout())
-	termui.RenderTable(writer, []string{"CHANGE", "EDITOR", "CREATED", "CID", "ATTESTATION"}, rows, "No recorded versions.")
+	header := []string{"CHANGE", "EDITOR", "CID", "ATTESTATION", "CREATED"}
+	termui.RenderTableWithPlainOrder(writer, header, rows, "No recorded versions.", 0, 1, 4, 2, 3)
 	renderRecordHistoryValues(writer, caps, history.Versions)
 	renderRecordHistoryWarnings(writer, caps, history.UnreadEditors)
 }
@@ -879,9 +880,9 @@ func buildRecordHistoryRows(versions []backend.RecordHistoryEntry, interactive b
 		rows = append(rows, []string{
 			termui.TerminalCommentText(v.ChangeID),
 			termui.TerminalCommentText(v.Editor),
-			termui.TerminalCommentText(created),
 			termui.TerminalCommentText(cidVal),
 			status,
+			termui.TerminalCommentText(created),
 		})
 	}
 	return rows

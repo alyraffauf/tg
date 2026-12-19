@@ -1860,7 +1860,7 @@ func ConfigureRootWithDefaults(rootCmd *cobra.Command, defaultQuiet bool) {
 	rootCmd.PersistentFlags().String("on-attest-failure", string(backend.DefaultOnAttestFailure), "Action when write attestation fails after retries: defer, rollback, or keep")
 	rootCmd.PersistentFlags().String("color", string(ColorAuto), "When to colorize output: auto, always, or never")
 	rootCmd.PersistentFlags().String("hyperlinks", string(HyperlinksAuto), "When to emit OSC 8 terminal hyperlinks: auto, always, or never")
-	rootCmd.PersistentFlags().String("graphics", string(GraphicsAuto), "Terminal graphics protocol for avatars: auto, kitty, or none")
+	rootCmd.PersistentFlags().String("graphics", string(GraphicsAuto), "Terminal graphics for avatars and README images: auto, kitty, static, or none")
 	rootCmd.PersistentFlags().String("theme", ThemeDefault, `Color theme: default, base16, a built-in/custom Base16 name, or a YAML/TOML scheme path (see "tg config themes")`)
 	rootCmd.PersistentFlags().String("pager", "", "Pager command for terminal output (false, cat, or empty to disable)")
 	rootCmd.PersistentFlags().String("diff-pager", "", "Pager command for diff output (defaults to pager)")

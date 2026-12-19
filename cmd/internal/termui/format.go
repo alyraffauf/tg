@@ -143,7 +143,7 @@ func ShortRecordKey(uri string) string {
 	return uri
 }
 
-func ArtifactAuthorDisplay(author backend.Author) string {
+func AuthorDisplay(author backend.Author) string {
 	if author.Handle != "" {
 		return author.Handle
 	}
@@ -256,6 +256,15 @@ func PipelineStatusSummaryWithTheme(theme UITheme, workflows []backend.PipelineW
 		sep = theme.Subtle.Render(sep)
 	}
 	return strings.Join(parts, sep)
+}
+
+func (theme UITheme) WorkflowStatus(status string) string {
+	status = SanitizeTerminalText(status)
+	label := WorkflowStatusLabel(status)
+	if style, ok := theme.workflowStatusStyle(status); ok {
+		return style.Render(label)
+	}
+	return label
 }
 
 func WorkflowStatusLabel(status string) string {

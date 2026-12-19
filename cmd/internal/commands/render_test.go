@@ -865,10 +865,11 @@ func TestHyperlinksModePoliciesAndValidation(t *testing.T) {
 		var repoBuf bytes.Buffer
 		renderRepoViewDetail(&repoBuf, &backend.RepoItem{
 			Name:    "tg",
+			URI:     "at://did:plc:repo/org.tangled.repo.manifest/self",
 			Author:  "aly.gg",
 			Website: "https://tg.aly.codes",
 			Source:  &backend.RepoSource{Kind: "external", URL: "https://example.com/upstream"},
-		}, "")
+		}, "", "https://forge.example/base/aly.gg/tg", nil)
 		if !strings.Contains(repoBuf.String(), ansi.SetHyperlink("https://tg.aly.codes")) {
 			t.Fatalf("piped repo view missing website OSC 8 link under hyperlinks=always:\n%q", repoBuf.String())
 		}
@@ -878,7 +879,7 @@ func TestHyperlinksModePoliciesAndValidation(t *testing.T) {
 		if strings.Contains(repoBuf.String(), "\x1b[") {
 			t.Fatalf("piped repo view emitted SGR escape under color=never:\n%q", repoBuf.String())
 		}
-		if !strings.Contains(repoBuf.String(), "Name:") {
+		if !strings.Contains(repoBuf.String(), "Name:") || !strings.Contains(repoBuf.String(), "at://did:plc:repo/") || strings.Contains(repoBuf.String(), "forge.example") {
 			t.Fatalf("piped repo view should keep plain key/value layout:\n%s", repoBuf.String())
 		}
 	})
@@ -892,9 +893,13 @@ func TestHyperlinksModePoliciesAndValidation(t *testing.T) {
 		var buf bytes.Buffer
 		renderRepoViewDetail(&buf, &backend.RepoItem{
 			Name:    "tg",
+			URI:     "at://did:plc:repo/org.tangled.repo.manifest/self",
 			Author:  "aly.gg",
 			Website: "https://tg.aly.codes",
-		}, "")
+		}, "", "https://forge.example/base/aly.gg/tg", nil)
+		if !strings.Contains(buf.String(), ansi.SetHyperlink("https://forge.example/base/aly.gg/tg")) || strings.Contains(buf.String(), "at://") {
+			t.Fatalf("repo view should link the repository page: %q", buf.String())
+		}
 		if !strings.Contains(buf.String(), ansi.SetHyperlink("https://tg.aly.codes")) {
 			t.Fatalf("repo view website missing OSC 8 hyperlink:\n%q", buf.String())
 		}
@@ -1023,4 +1028,167 @@ func TestRenderPatchDiffColorizationPreservesBytes(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestPullChecksKeepHistoricalFailureBelowCurrentSummary(t *testing.T) {
+	oldTerm, oldWidth := termui.IsTerminal, termui.TerminalWidth
+	t.Cleanup(func() { termui.IsTerminal, termui.TerminalWidth = oldTerm, oldWidth })
+	termui.IsTerminal = func(io.Writer) bool { return true }
+	termui.TerminalWidth = func(io.Writer) int { return 80 }
+	t.Setenv("NO_COLOR", "1")
+	view := &backend.ViewResult{Rkey: "163", Title: "Title", Head: "abcdef01234", Body: "Review body", Pipelines: []backend.Pipeline{
+		{ID: "previous", Commit: "abcdef09999", Workflows: []backend.PipelineWorkflow{{Name: "test.yml", Status: "failed"}}},
+		{ID: "current", Commit: "abcdef01234", Workflows: []backend.PipelineWorkflow{{Name: "test.yml", Status: "success"}}},
+	}}
+	var out bytes.Buffer
+	renderPRView(&out, view, nil, true, false)
+	top, history, found := strings.Cut(out.String(), view.Body)
+	if !found || !strings.Contains(top, "1 passed") || strings.Contains(top, "failed") || !strings.Contains(history, "test.yml") || !strings.Contains(history, "previous") {
+		t.Fatalf("unexpected check history:\n%s", out.String())
+	}
+	view.Pipelines = view.Pipelines[:1]
+	out.Reset()
+	renderPRView(&out, view, nil, true, false)
+	top, _, _ = strings.Cut(out.String(), view.Body)
+	if !strings.Contains(top, "No pipeline for this head") {
+		t.Fatalf("wrong result on missing head: %s", top)
+	}
+}
+
+func TestPullChecksAndFailuresAtSplitWidth(t *testing.T) {
+	oldTerm, oldWidth := termui.IsTerminal, termui.TerminalWidth
+	t.Cleanup(func() { termui.IsTerminal, termui.TerminalWidth = oldTerm, oldWidth })
+	termui.IsTerminal = func(io.Writer) bool { return true }
+	termui.TerminalWidth = func(io.Writer) int { return 44 }
+	t.Setenv("NO_COLOR", "1")
+	run := backend.Pipeline{
+		ID: "3n4xud2vmn722", Commit: "a0c2a83", CreatedAt: "2026-12-18T18:00:00Z",
+		Workflows: []backend.PipelineWorkflow{
+			{Name: "test.yml", Status: "failed", Error: "public repo: authority temporarily unavailable: repo not found"},
+			{Name: "build.yml", Status: "success"},
+		},
+	}
+	var out bytes.Buffer
+	renderPipelineTable(&out, []backend.Pipeline{run}, true)
+	for _, want := range []string{"COMMIT", "STATUS", run.ID, run.Commit, "1 failed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in checks:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	renderPipelineWorkflows(&out, run.Workflows)
+	before, _, ok := strings.Cut(out.String(), "WORKFLOW")
+	if !ok || !strings.Contains(strings.Join(strings.Fields(before), " "), run.Workflows[0].Error) {
+		t.Fatalf("missing failure before table:\n%s", out.String())
+	}
+}
+
+func TestRepositoryIdentityAndDescription(t *testing.T) {
+	oldTerm, oldWidth := termui.IsTerminal, termui.TerminalWidth
+	t.Cleanup(func() { termui.IsTerminal, termui.TerminalWidth = oldTerm, oldWidth })
+	termui.IsTerminal = func(io.Writer) bool { return true }
+	termui.TerminalWidth = func(io.Writer) int { return 44 }
+	t.Setenv("NO_COLOR", "1")
+	item := backend.RepoItem{Author: "aly.gg", Name: "tg", Description: "A terminal client\nfor Tangled with a \x1b[31mlong description.", Knot: "knot1.tangled.sh"}
+	var out bytes.Buffer
+	renderRepoViewDetail(&out, &item, "", "https://tangled.org/aly.gg/tg", nil)
+	header, _, ok := strings.Cut(out.String(), "Knot:")
+	text := strings.Join(strings.Fields(strings.ReplaceAll(header, "┃", " ")), " ")
+	if !ok || text != "aly.gg/tg A terminal client for Tangled with a long description." {
+		t.Fatalf("unexpected repo heading:\n%s", out.String())
+	}
+	for line := range strings.SplitSeq(out.String(), "\n") {
+		if lipgloss.Width(line) > 44 {
+			t.Errorf("oversized line: %q", line)
+		}
+	}
+	item.Description = ""
+	item.Name = "aly.gg/tg"
+	for _, search := range []bool{true, false} {
+		out.Reset()
+		renderRepoTable(&out, []backend.RepoItem{item}, search)
+		if !strings.Contains(out.String(), "aly.gg/tg") || strings.Contains(out.String(), "aly.gg/aly.gg/") || !strings.Contains(out.String(), "—") {
+			t.Fatalf("unexpected repository table: %s", out.String())
+		}
+	}
+}
+
+func TestCheckColumnsStayPutOnSuccess(t *testing.T) {
+	oldTerm, oldWidth := termui.IsTerminal, termui.TerminalWidth
+	t.Cleanup(func() { termui.IsTerminal, termui.TerminalWidth = oldTerm, oldWidth })
+	termui.IsTerminal = func(io.Writer) bool { return true }
+	termui.TerminalWidth = func(io.Writer) int { return 80 }
+	t.Setenv("NO_COLOR", "1")
+	for _, status := range []string{"success", "failed"} {
+		var out bytes.Buffer
+		renderPipelineTable(&out, []backend.Pipeline{{ID: "3n4xud2vmn722", Commit: "a0c2a83", Workflows: []backend.PipelineWorkflow{{Name: "test.yml", Status: status}}}}, true)
+		fields := strings.Fields(out.String())
+		if len(fields) < 5 || strings.Join(fields[:5], " ") != "ID COMMIT STATUS FAILED CREATED" || strings.Contains(out.String(), "test.yml") != (status == "failed") {
+			t.Fatalf("unexpected check table: %s", out.String())
+		}
+	}
+}
+
+func TestTerminalColumnOrderAndPipeCompatibility(t *testing.T) {
+	oldTerm, oldWidth := termui.IsTerminal, termui.TerminalWidth
+	t.Cleanup(func() { termui.IsTerminal, termui.TerminalWidth = oldTerm, oldWidth })
+	termui.TerminalWidth = func(io.Writer) int { return 160 }
+	t.Setenv("NO_COLOR", "1")
+	for _, tc := range []struct {
+		name, terminal, pipe string
+		render               func(io.Writer)
+	}{
+		{"accounts", "HANDLE ACTIVE DID METHOD", "ACTIVE HANDLE DID METHOD", func(w io.Writer) {
+			renderAuthAccountList(w, []backend.AuthAccountResult{{Handle: "aly.gg", Active: true, DID: "did:web:aly.gg", Method: "oauth"}})
+		}},
+		{"remotes", "REMOTE DEFAULT REPOSITORY HOST", "DEFAULT REMOTE REPOSITORY HOST", func(w io.Writer) {
+			renderRepoDefaultRemote(w, &backend.RepoDefaultRemoteResult{Candidates: []backend.RepoDefaultRemoteCandidate{{Remote: "origin", Preferred: true, Target: "aly.gg/tg", Host: "tangled.org"}}})
+		}},
+		{"repositories", "NAME DESCRIPTION KNOT CREATED", "NAME KNOT DESCRIPTION CREATED", func(w io.Writer) {
+			renderRepoList(w, []backend.RepoItem{{Name: "tg", Description: "Forge", Knot: "knot1.tangled.sh"}})
+		}},
+		{"artifacts", "ID NAME AUTHOR TAG COMMIT SIZE CREATED", "ID NAME TAG COMMIT SIZE AUTHOR CREATED", func(w io.Writer) {
+			renderArtifactList(w, []backend.Artifact{{Name: "build", Author: backend.Author{Handle: "aly.gg"}}}, "empty")
+		}},
+		{"history", "CHANGE EDITOR CID ATTESTATION CREATED", "CHANGE EDITOR CREATED CID ATTESTATION", func(w io.Writer) {
+			renderRecordHistory(w, &backend.RecordHistoryResult{Versions: []backend.RecordHistoryEntry{{Editor: "aly.gg"}}})
+		}},
+		{"commit status", "ID COMMIT STATUS CREATED", "COMMIT PIPELINE STATUS WORKFLOWS CREATED", func(w io.Writer) {
+			renderPipelineStatuses(w, &backend.PipelineStatusesResult{Items: []backend.PipelineCommitStatus{{Commit: "a0c2a83", State: "failed", Pipeline: &backend.Pipeline{ID: "3n4xud2vmn722"}}}})
+		}},
+		{"pipeline list", "ID COMMIT STATUS TRIGGER CREATED", "ID COMMIT TRIGGER STATUS CREATED", func(w io.Writer) {
+			RenderPipelineList(w, []backend.Pipeline{{ID: "3n4xud2vmn722", Commit: "a0c2a83"}})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, tty := range []bool{true, false} {
+				termui.IsTerminal = func(io.Writer) bool { return tty }
+				want := tc.pipe
+				if tty {
+					want = tc.terminal
+				}
+				var out bytes.Buffer
+				tc.render(&out)
+				head, _, _ := strings.Cut(strings.TrimSpace(ansi.Strip(out.String())), "\n")
+				if strings.Join(strings.Fields(head), " ") != want {
+					t.Errorf("tty=%v, want %q, got %q", tty, want, head)
+				}
+			}
+		})
+	}
+}
+
+func TestRepoViewURLUsesConfiguredWebBase(t *testing.T) {
+	service := new(app.Service)
+	if err := service.SetWebURL("https://forge.example/base/"); err != nil {
+		t.Fatal(err)
+	}
+	item := &backend.RepoItem{Author: "aly.gg", Name: "demo project"}
+	if got := repoViewURL(service, item); got != "https://forge.example/base/aly.gg/demo%20project" {
+		t.Fatalf("repository URL = %q", got)
+	}
+	item.Author = ""
+	if got := repoViewURL(service, item); got != "" {
+		t.Fatalf("unexpected URL without owner: %q", got)
+	}
 }

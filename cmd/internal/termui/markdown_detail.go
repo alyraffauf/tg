@@ -77,7 +77,7 @@ func RenderArtifactListMarkdown(writer io.Writer, items []backend.Artifact, empt
 			escapeMarkdownTableProse(ArtifactTagDisplay(item.Tags)),
 			markdownCodeTableCell(ShortCommit(item.Commit)),
 			escapeMarkdownTableProse(FormatByteSize(item.Size)),
-			escapeMarkdownTableProse(ArtifactAuthorDisplay(item.Author)),
+			escapeMarkdownTableProse(AuthorDisplay(item.Author)),
 			escapeMarkdownTableProse(ShortDate(item.CreatedAt)),
 		})
 	}

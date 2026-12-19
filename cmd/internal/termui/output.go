@@ -142,14 +142,14 @@ func OutputWithMarkdownPaged[T any](cmd *cobra.Command, data T, markdown func(io
 	if result, ok := any(data).(interface{ MutationWarnings() []string }); ok {
 		RenderWarnings(CommandWarningWriter(cmd), result.MutationWarnings())
 	}
-	buf := NewTerminalBuffer(origOut)
+	buf := newPagerBuffer(origOut, ui.Pager)
 	cmd.SetOut(buf)
 	defer cmd.SetOut(origOut)
 	if human != nil {
 		human(data)
 	}
 	cmd.SetOut(origOut)
-	return WritePaged(cmd.Context(), ui.Pager, buf.Bytes(), origOut, cmd.ErrOrStderr())
+	return buf.flush(cmd, ui.Pager)
 }
 
 // RenderJSON writes indented JSON to writer. Interactive color terminals
@@ -292,7 +292,30 @@ type terminalBackedWriter interface {
 type terminalBuffer struct {
 	bytes.Buffer
 
-	target io.Writer
+	target         io.Writer
+	implicitPager  bool
+	directGraphics bool
+}
+
+func newPagerBuffer(target io.Writer, pager PagerConfig) *terminalBuffer {
+	return &terminalBuffer{target: target, implicitPager: pager.implicit}
+}
+
+func (b *terminalBuffer) fits() bool {
+	counter := TransientOutput{width: terminalWidthFor(b.target)}
+	if !b.implicitPager || counter.width <= 0 {
+		return false
+	}
+	counter.count(b.Bytes())
+	return counter.occupiedRows() < terminalHeight(b.target)
+}
+
+func (b *terminalBuffer) flush(cmd *cobra.Command, pager PagerConfig) error {
+	if b.directGraphics {
+		_, err := b.WriteTo(b.target)
+		return err
+	}
+	return WritePaged(cmd.Context(), pager, b.Bytes(), b.target, cmd.ErrOrStderr())
 }
 
 func NewTerminalBuffer(target io.Writer) *terminalBuffer {

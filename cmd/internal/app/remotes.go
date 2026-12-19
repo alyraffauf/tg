@@ -115,6 +115,14 @@ func (s *Service) RepoReadme(ctx context.Context, t backend.Target) (string, err
 	return "", nil
 }
 
+// RepoReadmeImage reads from the same repository and default branch as RepoReadme.
+func (s *Service) RepoReadmeImage(ctx context.Context, repoDID, path string) ([]byte, error) {
+	if repoDID == "" || s.ReadVia == "knot" {
+		return nil, errors.New("README images require a repository DID and Bobbin")
+	}
+	return s.Appview.GetBlob(ctx, repoDID, path)
+}
+
 // RepoPermissions inspects the active viewer's advisory role and permissions
 // on a repository (owner, collaborator, reader, or anonymous).
 func (s *Service) RepoPermissions(ctx context.Context, t backend.Target) (*backend.RepoPermissionsResult, error) {

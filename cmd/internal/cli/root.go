@@ -85,7 +85,7 @@ func newRootWithDefaults(service *app.Service, defaults rootDefaults) *cobra.Com
 	_ = rootCmd.RegisterFlagCompletionFunc("act-as", termui.CompleteHandleFlag(service))
 	_ = rootCmd.RegisterFlagCompletionFunc("color", termui.CompleteStaticValues("auto", "always", "never"))
 	_ = rootCmd.RegisterFlagCompletionFunc("hyperlinks", termui.CompleteStaticValues("auto", "always", "never"))
-	_ = rootCmd.RegisterFlagCompletionFunc("graphics", termui.CompleteStaticValues("auto", "kitty", "none"))
+	_ = rootCmd.RegisterFlagCompletionFunc("graphics", termui.CompleteStaticValues("auto", "kitty", "static", "none"))
 	_ = rootCmd.RegisterFlagCompletionFunc("theme", termui.CompleteThemeFlag)
 	_ = rootCmd.RegisterFlagCompletionFunc("template", func(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		ctx := termui.WithTemplateRuntime(context.Background(), rt)

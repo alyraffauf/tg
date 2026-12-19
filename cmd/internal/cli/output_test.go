@@ -874,14 +874,17 @@ func TestRenderListResponsiveWidths(t *testing.T) {
 				}
 			}
 
-			if cols == 40 {
-				if !strings.Contains(out, "┃") {
-					t.Errorf("width 40 should use stacked accent-bar layout:\n%s", out)
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			if len(lines) != 2+len(items) || !strings.Contains(lines[1], "─") {
+				t.Fatalf("expected header, rule and one row per item:\n%s", out)
+			}
+			for _, name := range []string{"ID", "STATE", "TITLE"} {
+				if !strings.Contains(lines[0], name) {
+					t.Errorf("missing %s heading:\n%s", name, out)
 				}
-			} else {
-				if !strings.Contains(out, "─") {
-					t.Errorf("width %d should include header rule:\n%s", cols, out)
-				}
+			}
+			if strings.Contains(out, "markbennett.ca") != (cols >= 60) {
+				t.Errorf("unexpected author visibility at %d columns:\n%s", cols, out)
 			}
 		})
 	}

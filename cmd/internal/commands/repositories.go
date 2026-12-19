@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -213,9 +214,9 @@ func runRepoCollaboratorsList(cmd *cobra.Command, service *app.Service, repoFlag
 		return err
 	}, func(res *backend.CollaboratorListResult) {
 		out := cmd.OutOrStdout()
-		avatars := termui.LoadAvatarsForWriter(ctx, service, out, collaboratorAvatarDIDs(res.Items))
-		avatars.Transmit(out)
-		renderCollaboratorListWithAvatars(out, res.Items, avatars)
+		termui.RenderWithAvatars(ctx, out, service, collaboratorAvatarDIDs(res.Items), func(avatars *termui.AvatarSet) {
+			renderCollaboratorListWithAvatars(out, res.Items, avatars)
+		})
 		termui.RenderCommandRecordWarnings(cmd, res.Warnings)
 	})
 }
@@ -290,11 +291,11 @@ func renderCollaboratorListWithAvatars(writer io.Writer, items []backend.Collabo
 		if item.VerifiedAt != "" {
 			verified = "✓ " + termui.ShortDate(item.VerifiedAt)
 		}
-		subject := termui.SanitizeTerminalText(item.Subject.Handle)
-		addedBy := termui.SanitizeTerminalText(item.AddedBy.Handle)
+		subject := termui.SanitizeTerminalText(termui.AuthorDisplay(item.Subject))
+		addedBy := termui.SanitizeTerminalText(termui.AuthorDisplay(item.AddedBy))
 		if useAvatars {
 			subject = avatars.Prefix(item.Subject.DID, theme.Bold.Render(subject))
-			addedBy = avatars.Prefix(item.AddedBy.DID, theme.Muted.Render(addedBy))
+			addedBy = avatars.Prefix(item.AddedBy.DID, theme.Title.Render(addedBy))
 		}
 		rows = append(rows, []string{
 			subject,
@@ -658,8 +659,17 @@ func renderRepoList(writer io.Writer, items []backend.RepoItem) {
 	renderRepoTable(writer, items, false)
 }
 
+func repoDisplayName(repo *backend.RepoItem) string {
+	name := termui.SanitizeTerminalText(repo.Name)
+	owner := termui.SanitizeTerminalText(repo.Author)
+	if owner == "" || name == "" || strings.HasPrefix(name, owner+"/") {
+		return name
+	}
+	return owner + "/" + name
+}
+
 func renderRepoTable(writer io.Writer, items []backend.RepoItem, includeStars bool) {
-	header := []string{"NAME", "KNOT", "DESCRIPTION", "CREATED"}
+	header := []string{"NAME", "DESCRIPTION", "KNOT", "CREATED"}
 	if includeStars {
 		header[3] = "STARS"
 	}
@@ -675,17 +685,14 @@ func renderRepoTable(writer io.Writer, items []backend.RepoItem, includeStars bo
 				rows[i][0] = repo.Author + "/" + repo.Name
 			}
 		}
-		termui.RenderPlainTable(writer, header, rows)
+		termui.RenderPlainTable(writer, header, rows, 0, 2, 1, 3)
 		return
 	}
 
 	theme := termui.NewTheme(caps)
 	rows := make([][]string, 0, len(items))
 	for _, repo := range items {
-		name := theme.Bold.Render(termui.SanitizeTerminalText(repo.Name))
-		if includeStars {
-			name = theme.Muted.Render(termui.SanitizeTerminalText(repo.Author)) + theme.Subtle.Render("/") + name
-		}
+		name := theme.Heading.Render(repoDisplayName(&repo))
 		if repo.Private {
 			name += "  " + theme.RenderPill("private", theme.DraftColor)
 		}
@@ -699,15 +706,15 @@ func renderRepoTable(writer io.Writer, items []backend.RepoItem, includeStars bo
 		}
 		rows = append(rows, []string{
 			name,
-			termui.SanitizeTerminalText(repo.Knot),
 			termui.SanitizeTerminalText(repo.Description),
+			termui.SanitizeTerminalText(repo.Knot),
 			last,
 		})
 	}
 
 	out := termui.FormatRuledTable(header, rows, theme, termui.RuledTableOptions{
 		RightAlign:  []bool{false, false, false, includeStars},
-		FlexColumns: []int{2, 0, 1},
+		FlexColumns: []int{1, 0, 2},
 		PreStyled:   []bool{true, false, false, includeStars},
 	})
 	out += theme.RenderSummaryFooter(pluralCount(len(items), "repository", "repositories"))
@@ -721,7 +728,7 @@ func repoRows(items []backend.RepoItem, includeStars bool) [][]string {
 		if repo.Private {
 			name += " [private]"
 		}
-		row := []string{name, repo.Knot, repo.Description}
+		row := []string{name, repo.Description, repo.Knot}
 		if includeStars {
 			row = append(row, strconv.FormatInt(repo.Stars, 10))
 		} else {
@@ -948,6 +955,7 @@ func renderRepoDefaultRemote(writer io.Writer, result *backend.RepoDefaultRemote
 			_, _ = fmt.Fprintf(writer, "Unset preferred Git remotes: %s\n", strings.Join(sanitized, ", "))
 		}
 	default:
+		header := []string{"REMOTE", "DEFAULT", "REPOSITORY", "HOST"}
 		rows := make([][]string, 0, len(result.Candidates))
 		for _, candidate := range result.Candidates {
 			preferred := ""
@@ -955,13 +963,13 @@ func renderRepoDefaultRemote(writer io.Writer, result *backend.RepoDefaultRemote
 				preferred = "✓"
 			}
 			rows = append(rows, []string{
-				preferred,
 				termui.SanitizeTerminalText(candidate.Remote),
+				preferred,
 				termui.SanitizeTerminalText(candidate.Target),
 				termui.SanitizeTerminalText(candidate.Host),
 			})
 		}
-		termui.RenderTable(writer, []string{"DEFAULT", "REMOTE", "REPOSITORY", "HOST"}, rows, "No Git remotes point to a Tangled repository.")
+		termui.RenderTableWithPlainOrder(writer, header, rows, "No Git remotes point to a Tangled repository.", 1, 0, 2, 3)
 	}
 }
 
@@ -993,9 +1001,11 @@ func newRepoSetDefaultBranchCommand(service *app.Service) *cobra.Command {
 }
 
 type repoViewService interface {
+	RepoWebURL(handle, name string) string
 	ViewRepo(context.Context, backend.Target) (*backend.RepoItem, error)
 	PipelineStatus(context.Context, backend.Target, ...backend.PipelineStatusOptions) (*backend.PipelineStatusResult, error)
 	RepoReadme(context.Context, backend.Target) (string, error)
+	RepoReadmeImage(context.Context, string, string) ([]byte, error)
 	ResolveRepoWebURL(context.Context, backend.Target) (string, error)
 }
 
@@ -1044,7 +1054,11 @@ func newRepoViewCommand(service repoViewService) *cobra.Command {
 				return termui.RenderRepoViewMarkdown(w, item, readme)
 			}, func(item *backend.RepoItem) {
 				readme := loadRepoReadme(ctx, service, target, termui.CommandWarningWriter(cmd))
-				renderRepoViewDetail(cmd.OutOrStdout(), item, readme)
+				imageCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+				defer cancel()
+				renderRepoViewDetail(cmd.OutOrStdout(), item, readme, repoViewURL(service, item), func(path string) ([]byte, error) {
+					return service.RepoReadmeImage(imageCtx, item.RepoDid, path)
+				})
 			})
 		},
 	}
@@ -1060,7 +1074,16 @@ func loadRepoReadme(ctx context.Context, service repoViewService, target backend
 	return readme
 }
 
-func renderRepoViewDetail(out io.Writer, item *backend.RepoItem, readme string) {
+// ViewRepo has already resolved the owner, even for a bare repository DID.
+func repoViewURL(service repoViewService, item *backend.RepoItem) string {
+	name := strings.TrimPrefix(item.Name, item.Author+"/")
+	if item.Author == "" || name == "" {
+		return ""
+	}
+	return service.RepoWebURL(item.Author, name)
+}
+
+func renderRepoViewDetail(out io.Writer, item *backend.RepoItem, readme, webURL string, loadImage termui.ImageLoader) {
 	theme := termui.ThemeFor(out)
 	plainFields := []termui.DetailField{
 		{Label: "Name", Value: item.Name},
@@ -1069,9 +1092,13 @@ func renderRepoViewDetail(out io.Writer, item *backend.RepoItem, readme string) 
 		{Label: "Knot", Value: item.Knot},
 		{Label: "Created", Value: termui.LocalTimestamp(item.CreatedAt)},
 	}
+	location := termui.DetailField{Label: "URI", Value: termui.SanitizeTerminalText(item.URI)}
+	if webURL != "" {
+		location = termui.DetailField{Label: "URL", Value: termui.RenderHyperlink(theme, webURL)}
+	}
 	fields := []termui.DetailField{
 		{Label: "Knot", Value: item.Knot},
-		{Label: "URI", Value: item.URI},
+		location,
 		{Label: "Created", Value: termui.LocalTimestamp(item.CreatedAt)},
 	}
 	if item.Private {
@@ -1117,12 +1144,12 @@ func renderRepoViewDetail(out io.Writer, item *backend.RepoItem, readme string) 
 		fields = append(fields, termui.DetailField{Label: "Pipeline", Value: summary})
 	}
 	termui.RenderDetailDocument(out, termui.DetailDocument{
-		Title:       item.Name,
-		Identifier:  item.Author,
+		Title:       repoDisplayName(item),
 		Subtitle:    item.Description,
 		Fields:      fields,
 		Labels:      item.Labels,
 		Body:        readme,
+		LoadImage:   loadImage,
 		PlainFields: plainFields,
 	})
 }
@@ -1284,14 +1311,15 @@ func renderArtifactList(writer io.Writer, items []backend.Artifact, emptyMessage
 		rows = append(rows, []string{
 			item.Rkey,
 			item.Name,
+			termui.AuthorDisplay(item.Author),
 			termui.ArtifactTagDisplay(item.Tags),
 			termui.ShortCommit(item.Commit),
 			termui.FormatByteSize(item.Size),
-			termui.ArtifactAuthorDisplay(item.Author),
 			termui.ShortDate(item.CreatedAt),
 		})
 	}
-	termui.RenderTable(writer, []string{"ID", "NAME", "TAG", "COMMIT", "SIZE", "AUTHOR", "CREATED"}, rows, emptyMessage)
+	header := []string{"ID", "NAME", "AUTHOR", "TAG", "COMMIT", "SIZE", "CREATED"}
+	termui.RenderTableWithPlainOrder(writer, header, rows, emptyMessage, 0, 1, 3, 4, 5, 2, 6)
 }
 
 type artifactUploadService interface {

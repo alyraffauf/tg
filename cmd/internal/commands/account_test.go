@@ -964,6 +964,10 @@ func (f *fakeWebService) TargetFromCWD(context.Context) (backend.Target, error) 
 	return f.cwdTarget, f.cwdErr
 }
 
+func (f *fakeWebService) RepoWebURL(_, _ string) string {
+	return f.repoURL
+}
+
 func (f *fakeWebService) ResolveRepoWebURL(_ context.Context, target backend.Target) (string, error) {
 	f.gotTarget = target
 	return f.repoURL, f.err
@@ -1023,6 +1027,10 @@ func (f *fakeWebService) PipelineStatus(context.Context, backend.Target, ...back
 
 func (f *fakeWebService) RepoReadme(context.Context, backend.Target) (string, error) {
 	return "", nil
+}
+
+func (f *fakeWebService) RepoReadmeImage(context.Context, string, string) ([]byte, error) {
+	return nil, errors.New("no image")
 }
 
 func stubBrowserOpener(t *testing.T, fn func(context.Context, string) error) {
@@ -1525,7 +1533,7 @@ func TestAvatarLoadingAndRenderingRespectsGraphicsPolicy(t *testing.T) {
 			Title:  "Render avatars",
 			State:  "open",
 			Author: backend.Author{DID: "did:plc:alice", Handle: "alice.example"},
-		}}, []termui.ListColumn{termui.ColumnRkey, termui.ColumnTitle, termui.ColumnAuthor}, avatars, "empty")
+		}}, []termui.ListColumn{termui.ColumnRkey, termui.ColumnTitle, termui.ColumnAuthor}, avatars, backend.TicketKindIssue, "empty")
 		if !strings.Contains(buf.String(), string(termui.KittyPlaceholderRune)) {
 			t.Fatalf("missing Kitty Unicode placeholder in issue list:\n%q", buf.String())
 		}

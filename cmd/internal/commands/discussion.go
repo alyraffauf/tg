@@ -320,7 +320,7 @@ func renderCommentView(writer io.Writer, view *backend.CommentViewResult) {
 	termui.RenderDetailDocument(writer, termui.DetailDocument{
 		Title:       "Comment",
 		Identifier:  "#" + termui.SanitizeTerminalText(view.Rkey),
-		Meta:        []string{termui.SanitizeTerminalText(view.Author.Handle), termui.LocalTimestamp(view.CreatedAt)},
+		Meta:        []string{termui.SanitizeTerminalText(termui.AuthorDisplay(view.Author)), termui.LocalTimestamp(view.CreatedAt)},
 		Fields:      fields,
 		Body:        termui.TerminalCommentText(view.Body),
 		PlainFields: plainFields,
@@ -987,7 +987,7 @@ Without a handle, tg uses your account.`,
 					Title:       view.Filename,
 					Identifier:  view.Rkey,
 					Subtitle:    view.Description,
-					Meta:        []string{view.Author.Handle, termui.LocalTimestamp(view.CreatedAt)},
+					Meta:        []string{termui.SanitizeTerminalText(termui.AuthorDisplay(view.Author)), termui.LocalTimestamp(view.CreatedAt)},
 					PlainFields: plainFields,
 				})
 				_, _ = fmt.Fprintf(out, "\n%s\n", view.Contents)
