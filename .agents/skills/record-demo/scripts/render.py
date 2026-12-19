@@ -86,7 +86,9 @@ def gif(output, mode, scenes):
     with Image.open(path) as result:
         for i in range(result.n_frames):
             result.seek(i)
-            duration = result.info["duration"] / 1000
+            # Match frameDelay in cmd/internal/termui/readme/animation.go.
+            milliseconds = result.info.get("duration", 0)
+            duration = (100 if milliseconds < 20 else milliseconds) / 1000
             if i in stills:
                 images.append(result.convert("RGB"))
                 samples.append(elapsed + duration / 2)
