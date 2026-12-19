@@ -102,8 +102,8 @@ def main():
     if not args.render_only:
         output.mkdir(parents=True, mode=0o700)
         capture(output, args.themes)
-    seconds = render(output)
-    verify(output, seconds)
+    samples = render(output)
+    verify(output, samples)
     print(f"Review {output}/demo.png, inline.png and playback.png")
 
 

@@ -11,7 +11,7 @@ from PIL import Image, ImageChops
 from render import contact_sheet
 
 
-def verify(output, seconds):
+def verify(output, samples):
     with desktop(output) as term:
         package = Path("cmd/internal/termui/readme").resolve()
         test = Path(__file__).with_name("preview_test.go")
@@ -40,28 +40,30 @@ def verify(output, seconds):
         with term.window(
             "sh",
             "-c",
-            'set -e; cd "$XDG_RUNTIME_DIR"; touch loaded; while [ ! -e ready ]; do sleep .05; done; cat playback && touch started && sleep 120',
+            'set -e; cd "$XDG_RUNTIME_DIR"; touch loaded; while [ ! -e ready ]; do sleep .05; done; cat playback; sleep 120',
         ):
+            screen = term.home / "screen.png"
+            # Ignore the outer cursor and window decorations.
+            region = (250, 310, 1020, 840)
+            term.shot(screen)
+            blank = Image.open(screen).crop(region)
+
+            def first_paint():
+                timestamp = time.monotonic()
+                term.shot(screen)
+                if ImageChops.difference(blank, Image.open(screen).crop(region)).getbbox():
+                    return timestamp
+
             (term.home / "ready").touch()
-            wait_for((term.home / "started").exists, "Kitty playback")
-            start = time.monotonic()
+            start = wait_for(first_paint, "Kitty playback")
             shots = []
-            for delay in [
-                0.7,
-                seconds * 0.25,
-                seconds * 0.5,
-                seconds * 0.75,
-                seconds - 0.7,
-                seconds + 0.7,
-            ]:
+            for delay in samples:
                 time.sleep(max(0, start + delay - time.monotonic()))
-                screen = term.home / "screen.png"
                 term.shot(screen)
                 shots.append(Image.open(screen).convert("RGB"))
             contact_sheet(shots, output / "playback.png")
-            # Ignore the outer cursor and window decorations.
-            center = [shot.crop((250, 310, 1020, 840)) for shot in shots]
-            if not ImageChops.difference(center[0], center[2]).getbbox():
+            center = [shot.crop(region) for shot in shots]
+            if not any(ImageChops.difference(center[0], shot).getbbox() for shot in center[1:-1]):
                 raise RuntimeError("No motion detected. Check playback.png and desktop.log")
             if ImageChops.difference(center[0], center[-1]).getbbox():
                 raise RuntimeError("Opening frame did not repeat. Check playback.png")

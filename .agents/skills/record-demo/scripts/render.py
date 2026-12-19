@@ -41,6 +41,8 @@ def palette(patch):
 def gif(output, mode, scenes):
     # Compute deltas BEFORE quantization so palette drift never invalidates the wallpaper.
     frames = []
+    stills = set()
+    scene_files = {scene["name"] + ".png" for scene in scenes}
     previous = None
     pixels = 0
     header = []
@@ -49,6 +51,9 @@ def gif(output, mode, scenes):
         if image.size != (1800, 1408):
             raise ValueError(f"Unexpected desktop size {image.size} in {name}")
         box = ImageChops.difference(previous, image).getbbox() if previous else (0, 0, *image.size)
+        if name in scene_files:
+            # Identical consecutive images share a GIF frame.
+            stills.add(len(frames) if box else len(frames) - 1)
         if not box and frames:
             frames[-1][2] += hold
             continue
@@ -74,14 +79,22 @@ def gif(output, mode, scenes):
         f"{path}  {seconds:.2f}s  {len(frames)} frames  {pixels:,} pixels  {path.stat().st_size:,} bytes",
         flush=True,
     )
+    # Sample each result halfway through its actual hold, regardless of typing speed.
+    images = []
+    samples = []
+    elapsed = 0
     with Image.open(path) as result:
-        stills = []
         for i in range(result.n_frames):
             result.seek(i)
-            if result.info["duration"] >= 500:
-                stills.append(result.convert("RGB"))
-    contact_sheet(stills, path.with_suffix(".png"))
-    return seconds
+            duration = result.info["duration"] / 1000
+            if i in stills:
+                images.append(result.convert("RGB"))
+                samples.append(elapsed + duration / 2)
+            elapsed += duration
+    contact_sheet(images, path.with_suffix(".png"))
+    if len(samples) > 5:
+        samples = [samples[round(i * (len(samples) - 1) / 4)] for i in range(5)]
+    return [*samples, elapsed + samples[0]]
 
 
 def contact_sheet(images, path):
@@ -94,7 +107,7 @@ def contact_sheet(images, path):
 def render(output):
     scenes = json.loads((output / "timeline.json").read_text())
     gif(output, "demo", scenes)
-    seconds = gif(output, "inline", scenes)
+    samples = gif(output, "inline", scenes)
     # Use relative paths and ffmpeg's safe concat mode.
     with (output / "video.ffconcat").open("w") as stream:
         for name, hold in sequence(scenes, "video"):
@@ -130,4 +143,4 @@ def render(output):
         cwd=output,
         check=True,
     )
-    return seconds
+    return samples

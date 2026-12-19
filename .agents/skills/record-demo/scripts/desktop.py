@@ -127,6 +127,8 @@ class Terminal:
                 width, height = size
                 command = f'[app_id="com.mitchellh.ghostty"] resize set {width} {height}, move position center'
                 sp.run(["swaymsg", command], check=False, stdout=sp.DEVNULL, env=self.env)
+                # GTK can restore its initial size after Sway accepts the request.
+                time.sleep(0.5)
                 tree = sp.check_output(["swaymsg", "-rt", "get_tree"], env=self.env)
                 rect = sp.check_output(
                     ["jq", "-c", '.. | objects | select(.app_id == "com.mitchellh.ghostty") | .rect'],
@@ -139,7 +141,6 @@ class Terminal:
                 return (bounds["width"], bounds["height"]) == size
 
             wait_for(resize, "Ghostty window")
-            time.sleep(0.5)
             yield
 
     def keys(self, *args):
