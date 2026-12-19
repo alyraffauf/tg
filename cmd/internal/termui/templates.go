@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/cmd/internal/backend"
+	"github.com/alyraffauf/tg/internal/base16"
 	"github.com/alyraffauf/tg/internal/template"
 )
 
@@ -853,11 +854,8 @@ func ResolveOutputMode(cmd *cobra.Command) (ResolvedOutputMode, error) {
 	}
 
 	cfg := TemplateRuntimeFromContext(cmd.Context()).Config
-	if jsonOutput {
-		return ResolvedOutputMode{Kind: OutputJSON, Choice: "json", config: cfg}, nil
-	}
-	if markdownOutput {
-		return ResolvedOutputMode{Kind: OutputMarkdown, Choice: "markdown", explicitMD: true, config: cfg}, nil
+	if mode, ok := resolveExplicitStructuredMode(jsonOutput, markdownOutput, templateChanged, templateFlag, cfg); ok {
+		return mode, nil
 	}
 	if cfg.LoadErr != nil {
 		return ResolvedOutputMode{}, cfg.LoadErr
@@ -871,6 +869,19 @@ func ResolveOutputMode(cmd *cobra.Command) (ResolvedOutputMode, error) {
 		choice = "default"
 	}
 	return resolveTemplateChoice(choice, cfg), nil
+}
+
+func resolveExplicitStructuredMode(jsonOutput, markdownOutput, templateChanged bool, templateFlag string, cfg TemplateConfig) (ResolvedOutputMode, bool) {
+	if jsonOutput || (templateChanged && templateFlag == "json") {
+		return ResolvedOutputMode{Kind: OutputJSON, Choice: "json", config: cfg}, true
+	}
+	if markdownOutput {
+		return ResolvedOutputMode{Kind: OutputMarkdown, Choice: "markdown", explicitMD: true, config: cfg}, true
+	}
+	if templateChanged && templateFlag == "markdown" {
+		return ResolvedOutputMode{Kind: OutputMarkdown, Choice: "markdown", named: true, config: cfg}, true
+	}
+	return ResolvedOutputMode{}, false
 }
 
 func resolveTemplateChoice(choice string, cfg TemplateConfig) ResolvedOutputMode {
@@ -906,7 +917,7 @@ func buildTemplateEngine(cfg TemplateConfig, formatName string, meta TemplateMet
 	engine.SetConstant("show_comments", template.BoolValue(meta.ShowComments))
 	engine.SetConstant("show_checks", template.BoolValue(meta.ShowChecks))
 
-	palette := buildTemplatePalette(cfg.Colors)
+	palette := buildTemplatePalette(cfg.Colors, cfg.Base16)
 	allowColor := true
 	if def, ok := cfg.Formats[formatName]; ok && def.Color != nil {
 		allowColor = *def.Color
@@ -925,8 +936,13 @@ var uiColorKeyAliases = map[string]string{
 	"error":      "error heading",
 }
 
-func buildTemplatePalette(colors map[string]template.StyleSpec) *template.Palette {
-	palette := template.DefaultPalette()
+func buildTemplatePalette(colors map[string]template.StyleSpec, b16 *base16.Palette) *template.Palette {
+	var palette *template.Palette
+	if b16 != nil {
+		palette = base16.TemplatePalette(b16)
+	} else {
+		palette = template.DefaultPalette()
+	}
 	normalized := make(map[string]struct{}, len(colors))
 	for key := range colors {
 		normalized[normalizeStyleKey(key)] = struct{}{}
@@ -1466,7 +1482,7 @@ func RenderDynamicInlineTemplate(cmd *cobra.Command, mode ResolvedOutputMode, da
 	if err != nil {
 		return err
 	}
-	palette := buildTemplatePalette(mode.config.Colors)
+	palette := buildTemplatePalette(mode.config.Colors, mode.config.Base16)
 	return writeRenderedTemplate(cmd.OutOrStdout(), nil, tpl, template.Value{}, values, isList, palette, true)
 }
 

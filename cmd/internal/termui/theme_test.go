@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"image/color"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,6 +14,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/alyraffauf/tg/cmd/internal/backend"
+	"github.com/alyraffauf/tg/internal/base16"
+	"github.com/alyraffauf/tg/internal/template"
 )
 
 func TestParseHexColor(t *testing.T) {
@@ -375,4 +379,343 @@ func TestTransientOutputErase(t *testing.T) {
 			t.Fatalf("Erase wrote %q after resize", strings.TrimPrefix(buffer.String(), before))
 		}
 	})
+}
+
+const sampleInlineBase16TOML = `[base16]
+name = "Inline Scheme"
+author = "Bob"
+base00 = "#1e1e2e"
+base01 = "#181825"
+base02 = "#313244"
+base03 = "#45475a"
+base04 = "#585b70"
+base05 = "#cdd6f4"
+base06 = "#f5e0dc"
+base07 = "#b4befe"
+base08 = "#f38ba8"
+base09 = "#fab387"
+base0A = "#f9e2af"
+base0B = "#a6e3a1"
+base0C = "#94e2d5"
+base0D = "#89b4fa"
+base0E = "#cba6f7"
+base0F = "#f2cdcd"
+`
+
+const sampleLocalThemeYAML = `system: "base16"
+name: "Custom Dark"
+author: "Alice"
+variant: "dark"
+palette:
+  base00: "#101112"
+  base01: "#1a1b1c"
+  base02: "#2a2b2c"
+  base03: "#4a4b4c"
+  base04: "#8a8b8c"
+  base05: "#dadbdc"
+  base06: "#eaebec"
+  base07: "#fafbfc"
+  base08: "#e06c75"
+  base09: "#d19a66"
+  base0A: "#e5c07b"
+  base0B: "#98c379"
+  base0C: "#56b6c2"
+  base0D: "#61afef"
+  base0E: "#c678dd"
+  base0F: "#be5046"
+`
+
+func TestLoadConfigBase16ThemePrecedenceAndColorTokens(t *testing.T) {
+	workDir := t.TempDir()
+	schemeFile := filepath.Join(workDir, "local-theme.yaml")
+	if err := os.WriteFile(schemeFile, []byte(sampleLocalThemeYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("inline [base16] activates automatically when ui.theme is unset", func(t *testing.T) {
+		got, err := loadConfigWithTestEnv(t, sampleInlineBase16TOML+`
+[colors]
+heading = { fg = "base0E", bold = true }
+`, nil, FlagSettings{})
+		if err != nil {
+			t.Fatalf("loadConfig error = %v", err)
+		}
+		if got.UI.Base16 == nil || got.UI.Theme != ThemeBase16 {
+			t.Fatalf("expected UI.Base16 to auto-activate with theme=%q, got theme=%q base16=%v", ThemeBase16, got.UI.Theme, got.UI.Base16)
+		}
+		if got.UI.Base16.Hex(0x0D) != "#89b4fa" {
+			t.Fatalf("base0D = %q, want #89b4fa", got.UI.Base16.Hex(0x0D))
+		}
+		wantHeading := color.RGBA{R: 0xcb, G: 0xa6, B: 0xf7, A: 0xff}
+		if got.UI.Colors["heading"].Fg.Color != wantHeading {
+			t.Fatalf("heading fg = %v, want %v (base0E)", got.UI.Colors["heading"].Fg.Color, wantHeading)
+		}
+		if got.Templates.Base16 == nil || got.Templates.Colors["heading"].FG != "#cba6f7" {
+			t.Fatalf("template colors did not resolve base0E: %+v", got.Templates.Colors["heading"])
+		}
+	})
+
+	t.Run("explicit --theme default bypasses inline [base16]", func(t *testing.T) {
+		got, err := loadConfigWithTestEnv(t, sampleInlineBase16TOML, nil, FlagSettings{Theme: "default", ThemeSet: true})
+		if err != nil {
+			t.Fatalf("loadConfig error = %v", err)
+		}
+		if got.UI.Base16 != nil || got.UI.Theme != ThemeDefault {
+			t.Fatalf("expected default theme with nil Base16, got theme=%q base16=%v", got.UI.Theme, got.UI.Base16)
+		}
+	})
+
+	t.Run("env and flag precedence over config file", func(t *testing.T) {
+		cfg := "[ui]\ntheme = \"nord\"\n"
+		got, err := loadConfigWithTestEnv(t, cfg, map[string]string{
+			"TG_UI_THEME": "dracula",
+			"TG_THEME":    "gruvbox-dark-hard",
+		}, FlagSettings{})
+		if err != nil {
+			t.Fatalf("loadConfig error = %v", err)
+		}
+		if got.UI.Theme != "gruvbox-dark-hard" || got.UI.Base16 == nil || got.UI.Base16.Hex(0x08) != "#fb4934" {
+			t.Fatalf("unexpected theme from TG_THEME: theme=%q base16=%+v", got.UI.Theme, got.UI.Base16)
+		}
+
+		gotFlag, err := loadConfigWithTestEnv(t, cfg, map[string]string{"TG_THEME": "dracula"}, FlagSettings{
+			WorkingDirectory: workDir,
+			Theme:            "./local-theme.yaml",
+			ThemeSet:         true,
+		})
+		if err != nil {
+			t.Fatalf("loadConfig --theme path error = %v", err)
+		}
+		if gotFlag.UI.Base16 == nil || gotFlag.UI.Base16.Name != "Custom Dark" {
+			t.Fatalf("unexpected theme from file path: %+v", gotFlag.UI.Base16)
+		}
+	})
+
+	t.Run("validation errors and JSON deferral", func(t *testing.T) {
+		if _, err := loadConfigWithTestEnv(t, "[ui]\ntheme = \"nonexistent-theme\"\n", nil, FlagSettings{}); err == nil || !strings.Contains(err.Error(), "unknown ui.theme") {
+			t.Fatalf("expected unknown ui.theme error, got %v", err)
+		}
+		if _, err := loadConfigWithTestEnv(t, "[ui]\ntheme = \"base16\"\n", nil, FlagSettings{}); err == nil || !strings.Contains(err.Error(), "requires a [base16]") {
+			t.Fatalf("expected missing [base16] error, got %v", err)
+		}
+		if _, err := loadConfigWithTestEnv(t, "[colors]\nheading = \"base0D\"\n", nil, FlagSettings{}); err == nil || !strings.Contains(err.Error(), "requires a base16 theme") {
+			t.Fatalf("expected base0D requires base16 theme error, got %v", err)
+		}
+		if _, err := loadConfigWithTestEnv(t, "[ui]\ntheme = \"nonexistent-theme\"\n", nil, FlagSettings{JSONOutput: true}); err != nil {
+			t.Fatalf("--json should defer theme errors, got %v", err)
+		}
+		if _, err := loadConfigWithTestEnv(t, "[ui]\ntheme = 42\n", nil, FlagSettings{JSONOutput: true}); err != nil {
+			t.Fatalf("--json should defer non-string ui.theme errors, got %v", err)
+		}
+		if _, err := loadConfigWithTestEnv(t, "[ui]\ntheme = 42\n", nil, FlagSettings{MarkdownOutput: true}); err != nil {
+			t.Fatalf("--markdown should defer non-string ui.theme errors, got %v", err)
+		}
+	})
+
+	t.Run("nested [base16.palette], case-insensitive slot overrides, and scalar base16 bypass", func(t *testing.T) {
+		nestedPaletteCfg := `[base16]
+name = "Nested Palette"
+[base16.palette]
+base00 = "#1e1e2e"
+base01 = "#181825"
+base02 = "#313244"
+base03 = "#45475a"
+base04 = "#585b70"
+base05 = "#cdd6f4"
+base06 = "#f5e0dc"
+base07 = "#b4befe"
+base08 = "#f38ba8"
+base09 = "#fab387"
+base0a = "#f9e2af"
+base0b = "#a6e3a1"
+base0c = "#94e2d5"
+base0d = "#111111"
+base0e = "#cba6f7"
+base0f = "#f2cdcd"
+`
+		got, err := loadConfigWithTestEnv(t, nestedPaletteCfg, nil, FlagSettings{
+			ConfigOverrides: []string{`base16.palette.base0D="#abcdef"`},
+		})
+		if err != nil {
+			t.Fatalf("nested [base16.palette] loadConfig error = %v", err)
+		}
+		if got.UI.Base16 == nil || got.UI.Base16.Hex(0x0D) != "#abcdef" {
+			t.Fatalf("base0D override = %+v, want #abcdef", got.UI.Base16)
+		}
+
+		// Flat --config-set overrides nested [base16.palette] slot, and nested --config-set overrides flat [base16] slot.
+		gotCross, err := loadConfigWithTestEnv(t, nestedPaletteCfg, nil, FlagSettings{
+			ConfigOverrides: []string{`base16.base0D="#abcdef"`},
+		})
+		if err != nil {
+			t.Fatalf("flat override over nested [base16.palette] error = %v", err)
+		}
+		if gotCross.UI.Base16 == nil || gotCross.UI.Base16.Hex(0x0D) != "#abcdef" {
+			t.Fatalf("cross-layout base0D override = %+v, want #abcdef", gotCross.UI.Base16)
+		}
+
+		// Lowercase base0d in primary config overridden by uppercase base0D in --config-set.
+		flatLower := strings.Replace(sampleInlineBase16TOML, `base0D = "#89b4fa"`, `base0d = "#111111"`, 1)
+		gotFlat, err := loadConfigWithTestEnv(t, flatLower, nil, FlagSettings{
+			ConfigOverrides: []string{`base16.base0D="#abcdef"`},
+		})
+		if err != nil {
+			t.Fatalf("case-insensitive override error = %v", err)
+		}
+		if gotFlat.UI.Base16 == nil || gotFlat.UI.Base16.Hex(0x0D) != "#abcdef" {
+			t.Fatalf("flat base0D override = %+v, want #abcdef", gotFlat.UI.Base16)
+		}
+
+		gotNestedOverFlat, err := loadConfigWithTestEnv(t, flatLower, nil, FlagSettings{
+			ConfigOverrides: []string{`base16.palette.base0D="#123456"`},
+		})
+		if err != nil {
+			t.Fatalf("nested override over flat [base16] error = %v", err)
+		}
+		if gotNestedOverFlat.UI.Base16 == nil || gotNestedOverFlat.UI.Base16.Hex(0x0D) != "#123456" {
+			t.Fatalf("nested over flat base0D override = %+v, want #123456", gotNestedOverFlat.UI.Base16)
+		}
+
+		// Whole-table base16.palette override (including whitespace-padded quoted keys) followed by flat base16.base0D override honors strict order.
+		gotWholeThenFlat, err := loadConfigWithTestEnv(t, sampleInlineBase16TOML, nil, FlagSettings{
+			ConfigOverrides: []string{`base16.palette={"base0D "="#111111"}`, `base16.base0D="#222222"`},
+		})
+		if err != nil {
+			t.Fatalf("whole-table then flat override error = %v", err)
+		}
+		if gotWholeThenFlat.UI.Base16 == nil || gotWholeThenFlat.UI.Base16.Hex(0x0D) != "#222222" {
+			t.Fatalf("whole-table then flat base0D = %+v, want #222222", gotWholeThenFlat.UI.Base16)
+		}
+
+		// Whitespace-padded quoted slot key in primary config is overridden by a later layer.
+		quotedFlat := strings.Replace(sampleInlineBase16TOML, `base0D = "#89b4fa"`, `"base0D " = "#111111"`, 1)
+		gotQuotedOverride, err := loadConfigWithTestEnv(t, quotedFlat, nil, FlagSettings{
+			ConfigOverrides: []string{`base16.base0D="#333333"`},
+		})
+		if err != nil {
+			t.Fatalf("quoted slot key override error = %v", err)
+		}
+		if gotQuotedOverride.UI.Base16 == nil || gotQuotedOverride.UI.Base16.Hex(0x0D) != "#333333" {
+			t.Fatalf("quoted slot key base0D = %+v, want #333333", gotQuotedOverride.UI.Base16)
+		}
+
+		// Lower-priority `palette = false` is cleared by a higher-priority file with a valid [base16.palette].
+		validOverrideFile := filepath.Join(workDir, "valid-nested-palette.toml")
+		if writeErr := os.WriteFile(validOverrideFile, []byte(nestedPaletteCfg), 0o600); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		gotClearedPalette, err := loadConfigWithTestEnv(t, "[base16]\npalette = false\n", nil, FlagSettings{
+			ConfigFiles: []string{validOverrideFile},
+		})
+		if err != nil {
+			t.Fatalf("higher-priority [base16.palette] over palette=false error = %v", err)
+		}
+		if gotClearedPalette.UI.Base16 == nil || gotClearedPalette.UI.Base16.Hex(0x0D) != "#111111" {
+			t.Fatalf("cleared palette base0D = %+v, want #111111", gotClearedPalette.UI.Base16)
+		}
+
+		// Scalar base16 = false does not block an explicit --theme nord.
+		gotNord, err := loadConfigWithTestEnv(t, "base16 = false\n", nil, FlagSettings{Theme: "nord", ThemeSet: true})
+		if err != nil {
+			t.Fatalf("base16=false with --theme nord error = %v", err)
+		}
+		if gotNord.UI.Theme != "nord" || gotNord.UI.Base16 == nil || gotNord.UI.Base16.Slug != "nord" {
+			t.Fatalf("unexpected nord config: %+v", gotNord.UI)
+		}
+	})
+
+	t.Run("LoadTemplateConfig honors TG_UI_THEME and TG_THEME and overrides invalid file ui.theme", func(t *testing.T) {
+		cfgPath := filepath.Join(workDir, "tpl-colors.toml")
+		if err := os.WriteFile(cfgPath, []byte("[ui]\ntheme = 42\n[colors]\nheading = \"base0D\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("TG_UI_THEME", "dracula")
+		t.Setenv("TG_THEME", "nord")
+		tplCfg, err := LoadTemplateConfig(cfgPath)
+		if err != nil {
+			t.Fatalf("LoadTemplateConfig error = %v", err)
+		}
+		if tplCfg.Base16 == nil || tplCfg.Base16.Slug != "nord" || tplCfg.Colors["heading"].FG != "#81a1c1" {
+			t.Fatalf("LoadTemplateConfig = %+v, want nord base0D (#81a1c1)", tplCfg)
+		}
+	})
+}
+
+func TestBase16ThemeAppliedToUIThemeMarkdownAndTemplates(t *testing.T) {
+	mocha, ok := base16.LookupPreset("catppuccin-mocha")
+	if !ok {
+		t.Fatal("missing built-in catppuccin-mocha preset")
+	}
+	latte, ok := base16.LookupPreset("catppuccin-latte")
+	if !ok {
+		t.Fatal("missing built-in catppuccin-latte preset")
+	}
+
+	caps := TerminalCaps{Interactive: true, ColorEnabled: true, DarkBackground: true, Width: 80}
+	prev := SetTerminalConfig(DefaultTerminalConfig())
+	t.Cleanup(func() { SetTerminalConfig(prev) })
+
+	defaultTheme := NewTheme(caps)
+
+	SetTerminalConfig(TerminalConfig{
+		Color:  ColorAlways,
+		Theme:  mocha.Slug,
+		Base16: &mocha,
+	})
+	mochaTheme := NewTheme(caps)
+
+	if mochaTheme.AccentColor != mocha.Color(0x0D) {
+		t.Errorf("AccentColor = %v, want %v", mochaTheme.AccentColor, mocha.Color(0x0D))
+	}
+	if mochaTheme.OpenColor != mocha.Color(0x0B) {
+		t.Errorf("OpenColor = %v, want %v", mochaTheme.OpenColor, mocha.Color(0x0B))
+	}
+	if mochaTheme.closedColor != mocha.Color(0x08) {
+		t.Errorf("closedColor = %v, want %v", mochaTheme.closedColor, mocha.Color(0x08))
+	}
+	if mochaTheme.MergedColor != mocha.Color(0x0E) {
+		t.Errorf("MergedColor = %v, want %v", mochaTheme.MergedColor, mocha.Color(0x0E))
+	}
+	if mochaTheme.DraftColor != mocha.Color(0x0A) {
+		t.Errorf("DraftColor = %v, want %v", mochaTheme.DraftColor, mocha.Color(0x0A))
+	}
+	if mochaTheme.Identifier.Render("#42") == defaultTheme.Identifier.Render("#42") {
+		t.Error("Base16 identifier styling did not differ from default theme")
+	}
+	if mochaTheme.WorkflowColor("build") == defaultTheme.WorkflowColor("build") {
+		t.Error("Base16 workflow color did not differ from default ANSI workflow color")
+	}
+
+	var mdBuf bytes.Buffer
+	RenderMarkdownWithCaps(&mdBuf, "# Heading\n\nSome `inline` code and [link](https://tangled.org).\n\n```go\nfunc main() {}\n```\n", caps)
+	if !strings.Contains(mdBuf.String(), "\x1b[") || !strings.Contains(mdBuf.String(), "Heading") {
+		t.Fatalf("unexpected Base16 rendered markdown: %q", mdBuf.String())
+	}
+
+	SetTerminalConfig(TerminalConfig{
+		Color:  ColorAlways,
+		Theme:  latte.Slug,
+		Base16: &latte,
+	})
+	latteTheme := NewTheme(caps)
+	if latteTheme.AccentColor != latte.Color(0x0D) {
+		t.Errorf("latte AccentColor = %v, want %v", latteTheme.AccentColor, latte.Color(0x0D))
+	}
+	if latteTheme.Heading.Render("Title") == mochaTheme.Heading.Render("Title") {
+		t.Error("latte and mocha headings should differ")
+	}
+
+	pal := buildTemplatePalette(map[string]template.StyleSpec{
+		"heading": {FG: mocha.Hex(0x0E)},
+	}, &mocha)
+	doc := template.TextStyled("open").Labelled([]string{"state", "open"}).
+		AppendString(" ").
+		Append(template.TextStyled("title").Labelled([]string{"heading"}))
+	rendered := template.Render(doc, pal, template.RenderOptions{Color: true})
+	if !strings.Contains(rendered, "38;2;166;227;161") {
+		t.Errorf("expected base0B RGB in template output, got %q", rendered)
+	}
+	if !strings.Contains(rendered, "38;2;203;166;247") {
+		t.Errorf("expected [colors] override RGB in template output, got %q", rendered)
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/alyraffauf/tg/cmd/internal/backend"
+	"github.com/alyraffauf/tg/internal/base16"
 )
 
 type ListColumn string
@@ -1268,12 +1269,18 @@ func RenderMarkdownWithCaps(writer io.Writer, body string, caps TerminalCaps) {
 		width = DefaultTerminalWidth
 	}
 
-	style := "dark"
-	if !caps.DarkBackground {
-		style = "light"
+	var styleOption glamour.TermRendererOption
+	if b16 := GetTerminalConfig().Base16; b16 != nil {
+		styleOption = glamour.WithStyles(base16.GlamourStyle(b16))
+	} else {
+		style := "dark"
+		if !caps.DarkBackground {
+			style = "light"
+		}
+		styleOption = glamour.WithStandardStyle(style)
 	}
 
-	renderer, err := glamour.NewTermRenderer(glamour.WithStandardStyle(style), glamour.WithWordWrap(width))
+	renderer, err := glamour.NewTermRenderer(styleOption, glamour.WithWordWrap(width))
 	if err != nil {
 		_, _ = fmt.Fprintln(writer, body)
 		return

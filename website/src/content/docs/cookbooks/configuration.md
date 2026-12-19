@@ -6,7 +6,7 @@ description: Config file, environment variables, and flags.
 `tg` resolves configuration values from the following sources, in increasing
 precedence (later sources override earlier ones):
 
-1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`. `quiet` is `false`. `verbose` is `0`. `debug` is `false`. `log` is `""`. `pager` is `["less", "-FRX"]` (`diff-pager` inherits `pager`). `editor` falls back to `nano` (or `notepad` on Windows). `interactive` is `auto`. Under `[write]`, `retries` is `1`, `backoff` is `exponential`, `retry-delay` is `250ms`, and `on-attest-failure` is `defer`. `ui.color` is `auto`. `ui.hyperlinks` is `auto`. `ui.graphics` is `auto`.
+1. **Defaults.** `appview` is `https://api.tangled.org`. `web-url` is `https://tangled.org`. `via` is `bobbin`. `read-auth` is `viewer`. `anonymous` is `false`. `jetstream` is `wss://index.tangled.network`. Repository creation uses `knot1.tangled.sh`. `ssh-port` is `22`. `protocol` is `ssh`. `request-timeout` is `30s`. `quiet` is `false`. `verbose` is `0`. `debug` is `false`. `log` is `""`. `pager` is `["less", "-FRX"]` (`diff-pager` inherits `pager`). `editor` falls back to `nano` (or `notepad` on Windows). `interactive` is `auto`. Under `[write]`, `retries` is `1`, `backoff` is `exponential`, `retry-delay` is `250ms`, and `on-attest-failure` is `defer`. `ui.color` is `auto`. `ui.hyperlinks` is `auto`. `ui.graphics` is `auto`. `ui.theme` is `default`.
 2. **Standard environment variables** — `PAGER` (for `pager`), `VISUAL` then `EDITOR` (for `editor`).
 3. **Primary config file** — `$XDG_CONFIG_HOME/tg/config.toml` (or `~/.config/tg/config.toml`), replaced when `--config` or `TG_CONFIG` is set
 4. **Checkout Git config** — `tangled.user` in `.git/config` (account pinning only, set via `tg auth setup-git --account`)
@@ -51,6 +51,7 @@ on-attest-failure = "defer"
 color = "auto"
 hyperlinks = "auto"
 graphics = "auto"
+theme = "default"
 template = "default"
 
 [colors]
@@ -223,15 +224,20 @@ layers, while commands consume the `tg` keys listed on this page. Dedicated
 flags such as `--appview` or `--request-timeout` still take precedence over
 `--config-set`.
 
-## Terminal output (`[ui]` and `[colors]`)
+## Terminal output (`[ui]`, `[base16]`, and `[colors]`)
 
-Configure interactive colors, styles, OSC 8 hyperlinks, and Kitty terminal graphics under `[ui]` and `[colors]`:
+Configure interactive colors, Base16 themes, styles, OSC 8 hyperlinks, and Kitty terminal graphics under `[ui]`, `[base16]`, and `[colors]`:
 
 - **`ui.color`** (`auto`, `always`, `never`) — Controls ANSI colors and styling. Under `auto` (default), colors are enabled on interactive terminals unless `NO_COLOR` is non-empty, `TERM=dumb`, or the terminal lacks color support. `always` forces styled, colorized output even when piped (e.g. `tg issue list --color=always | less -R`) or when `NO_COLOR` is set. `never` disables colors everywhere, including TTY JSON highlighting and `tg pr diff`.
 - **`ui.hyperlinks`** (`auto`, `always`, `never`) — Controls OSC 8 clickable terminal hyperlinks for URLs (such as profile links, repository websites, login URLs, and browse output). Under `auto` (default), hyperlinks are emitted on interactive terminals unless `NO_COLOR` is set or `TERM=dumb`. Only `http://` and `https://` URLs without control characters are linked.
 - **`ui.graphics`** (`auto`, `kitty`, `none`) — Controls inline circular actor avatars using the Kitty graphics protocol with Unicode placeholders (`U=1`) in views such as `actor profile`, `issue view`, `pr view`, `issue list`, `pr list`, `repo collaborators`, and `auth status`. Under `auto` (default), graphics enable automatically on capable TrueColor terminals (`TERM=xterm-kitty`, `TERM=xterm-ghostty`, or `TERM_PROGRAM=ghostty`/`rex`) outside `tmux`. Avatars are fetched from the actor's PDS (`org.tangled.actor.profile`), cropped and cached as 48×48 PNGs under `$XDG_CACHE_HOME/tg/avatars` for 7 days, with a deterministic circular gradient fallback when no avatar is set.
-- **`[colors]`** — Overrides semantic styles when colors are enabled. Each entry accepts either a color string (sets foreground) or a style table with any combination of `fg`, `bg`, `bold`, `dim`, `italic`, `underline`, `reverse`, and `strikethrough`.
-  - **Color values:** `"default"`, `#RGB`, `#RRGGBB`, `ansi-color-0` through `ansi-color-255`, or standard 16 ANSI color names (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, with optional `bright ` prefix).
+- **`ui.theme`** — Selects the color theme applied across terminal UI chrome, Markdown rendering, JSON highlighting, diffs, template output, and pipeline log streams:
+  - **`default`** (default) — Built-in adaptive light/dark palette.
+  - **Built-in Base16 presets** — Run `tg config themes` to list all curated built-in schemes (including Catppuccin, Dracula, Everforest, Gruvbox, Kanagawa, Nord, One Dark/Light, Rosé Pine, Solarized, and Tokyo Night).
+  - **Custom theme files** — Drop any Base16 (or Base24) YAML or TOML scheme file into `$XDG_CONFIG_HOME/tg/themes/<name>.{yaml,yml,toml}` (overrides a built-in preset of the same name) and select it by name, or pass a file path directly (e.g. `ui.theme = "/path/to/scheme.yaml"`). Supports both Tinted Theming spec 0.11 (`palette: { base00..base0F }`) and legacy flat `base00`–`base0F` YAML files.
+  - **`base16` / inline `[base16]` table** — Define `base00`–`base0F` directly under `[base16]` (or `[base16.palette]`) in `config.toml` with optional `name`, `author`, and `variant` (`dark` or `light`, inferred from `base00` luminance when omitted). An inline `[base16]` table activates automatically when `ui.theme` is unset; pass `--theme default` to bypass it temporarily or `ui.theme = "base16"` to select it explicitly.
+- **`[colors]`** — Overrides semantic styles when colors are enabled (layered on top of `default` or the active Base16 theme). Each entry accepts either a color string (sets foreground) or a style table with any combination of `fg`, `bg`, `bold`, `dim`, `italic`, `underline`, `reverse`, and `strikethrough`.
+  - **Color values:** `"default"`, `#RGB`, `#RRGGBB`, `ansi-color-0` through `ansi-color-255`, standard 16 ANSI color names (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, with optional `bright ` prefix), or Base16 palette tokens (`base00`–`base0F`) when a Base16 theme is active.
   - **Supported keys:** built-in semantic keys (`heading`, `title`, `bold`, `identifier` (`id`), `muted` (`punct`), `subtle` (`rest`), `rule`, `accent` (`prefix`), `active`, `warning` (`warning heading`), `error` (`error heading`), `link` (`hyperlink`), `directory`, `commit` (`commit-hash`), `symlink`, `submodule`, `state open`, `state closed`, `state completed`, `state merged`, `state draft`, `status success`, `status failed`, `status timeout`, `status running`, `status pending`, `status blocked`, `status cancelled`, `json key`, `json string`, `json number`, `json bool`, `json null`, `json punct`, `diff header`, `diff hunk`, `diff added`, `diff removed`) as well as any custom space-separated label selector used with `label("...", expr)` in [Output Templates & Aliases](/cookbooks/templates/).
 
 ## Inspecting configuration
@@ -255,7 +261,11 @@ tg config list write --include-defaults --show-origin
 # Print one effective setting
 tg config get appview
 tg config get ui.color
+tg config get ui.theme
 tg config get write.retries
+
+# List built-in and custom Base16 themes
+tg config themes
 ```
 
 Pass `--json` to `tg config list` or `tg config get` for structured output
@@ -296,6 +306,7 @@ through the `tangled.org` proxy.
 | `TG_COLOR` / `TG_UI_COLOR`           | `ui.color`                | Color output mode (`auto`, `always`, or `never`)                                                                 |
 | `TG_HYPERLINKS` / `TG_UI_HYPERLINKS` | `ui.hyperlinks`           | OSC 8 hyperlink mode (`auto`, `always`, or `never`)                                                              |
 | `TG_GRAPHICS` / `TG_UI_GRAPHICS`     | `ui.graphics`             | Terminal graphics protocol for avatars (`auto`, `kitty`, or `none`)                                              |
+| `TG_THEME` / `TG_UI_THEME`           | `ui.theme`                | Color theme (`default`, `base16`, built-in/custom Base16 name, or YAML/TOML scheme path)                         |
 | `TG_UI_TEMPLATE`                     | `ui.template`             | Default output template (`default`, `json`, `markdown`, name, or expr)                                           |
 | `TG_TEMPLATE`                        | `template`                | Fallback default output template when `TG_UI_TEMPLATE` is unset                                                  |
 | `NO_COLOR`                           | —                         | When non-empty, disables colors under `ui.color = "auto"` and disables hyperlinks under `ui.hyperlinks = "auto"` |
@@ -333,6 +344,7 @@ through the `tangled.org` proxy.
 | `--color`             | When to colorize output: `auto`, `always`, or `never`                             |
 | `--hyperlinks`        | When to emit OSC 8 terminal hyperlinks: `auto`, `always`, or `never`              |
 | `--graphics`          | Terminal graphics protocol for avatars: `auto`, `kitty`, or `none`                |
+| `--theme`             | Color theme: `default`, `base16`, built-in/custom Base16 name, or scheme path     |
 | `-T`, `--template`    | Output template: `default`, `json`, `markdown`, named template, or expr           |
 | `--pager`             | Pager command for terminal output (`false`, `cat`, or empty to disable)           |
 | `--diff-pager`        | Pager command for diff output (defaults to `pager`)                               |

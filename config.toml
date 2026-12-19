@@ -76,9 +76,36 @@ hyperlinks = "auto"
 # Terminal graphics protocol for avatars: "auto" (default), "kitty", or "none".
 graphics = "auto"
 
+# Color theme: "default" (adaptive light/dark), "base16" (inline [base16] table),
+# a built-in/custom Base16 name (see `tg config themes`), or a path to a Base16 YAML/TOML file.
+# theme = "catppuccin-mocha"
+
+# Optional inline Base16 palette (activates automatically when ui.theme is unset,
+# or explicitly via ui.theme = "base16").
+# [base16]
+# name = "Catppuccin Mocha"
+# variant = "dark"
+# base00 = "#1e1e2e"
+# base01 = "#181825"
+# base02 = "#313244"
+# base03 = "#45475a"
+# base04 = "#585b70"
+# base05 = "#cdd6f4"
+# base06 = "#f5e0dc"
+# base07 = "#b4befe"
+# base08 = "#f38ba8"
+# base09 = "#fab387"
+# base0A = "#f9e2af"
+# base0B = "#a6e3a1"
+# base0C = "#94e2d5"
+# base0D = "#89b4fa"
+# base0E = "#cba6f7"
+# base0F = "#f2cdcd"
+
 # Optional semantic style overrides for interactive output.
-# Values may be a color string ("cyan", "bright red", "ansi-color-75", "#7AA2F7", "default")
-# or a style table ({ fg, bg, bold, dim, italic, underline, reverse, strikethrough }).
+# Values may be a color string ("cyan", "bright red", "ansi-color-75", "#7AA2F7", "default",
+# or "base00"-"base0F" when a Base16 theme is active) or a style table
+# ({ fg, bg, bold, dim, italic, underline, reverse, strikethrough }).
 # [colors]
 # heading = { fg = "#F0F6FC", bold = true }
 # identifier = "cyan"

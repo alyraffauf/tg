@@ -3,6 +3,7 @@ package termui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/alyraffauf/tg/cmd/internal/backend"
+	"github.com/alyraffauf/tg/internal/base16"
 )
 
 const (
@@ -132,6 +134,8 @@ type FlagSettings struct {
 	HyperlinksSet      bool
 	Graphics           string
 	GraphicsSet        bool
+	Theme              string
+	ThemeSet           bool
 	Template           string
 	TemplateSet        bool
 	JSONOutput         bool
@@ -197,6 +201,8 @@ var uiEnvKeyMappings = []struct {
 	{env: "TG_HYPERLINKS", path: []string{"ui", "hyperlinks"}},
 	{env: "TG_UI_GRAPHICS", path: []string{"ui", "graphics"}},
 	{env: "TG_GRAPHICS", path: []string{"ui", "graphics"}},
+	{env: "TG_UI_THEME", path: []string{"ui", "theme"}},
+	{env: "TG_THEME", path: []string{"ui", "theme"}},
 }
 
 func LoadConfig(flags FlagSettings) (Settings, error) {
@@ -336,6 +342,7 @@ func defaultConfigTable() configTable {
 			"color":      string(ColorAuto),
 			"hyperlinks": string(HyperlinksAuto),
 			"graphics":   string(GraphicsAuto),
+			"theme":      ThemeDefault,
 		},
 	}
 }
@@ -343,6 +350,7 @@ func defaultConfigTable() configTable {
 var knownConfigSections = map[string]struct{}{
 	"ui":     {},
 	"colors": {},
+	"base16": {},
 }
 
 var knownConfigKeys = map[string]struct{}{
@@ -377,6 +385,7 @@ var knownUIKeys = map[string]struct{}{
 	"hyperlinks": {},
 	"graphics":   {},
 	"template":   {},
+	"theme":      {},
 }
 
 func knownSectionKeys(section string) map[string]struct{} {
@@ -521,6 +530,10 @@ func recordTableOrigins(origins map[string]configOrigin, table configTable, sour
 			if s, ok := value.(string); ok && s != "" {
 				origins["template"] = entry
 			}
+			continue
+		}
+		if key == "base16" {
+			origins["base16"] = entry
 			continue
 		}
 		recordSectionTableOrigins(origins, key, value, entry)
@@ -683,11 +696,13 @@ func applyConfigOverrides(merged configTable, uiValues *configFileUIValues, orig
 		applyOverrideUIValue(uiValues, path, value)
 		recordOverrideUIOrigin(origins, path, originSource, source, rank)
 		var setsAccount bool
-		value, setsAccount = normalizeConfigOverride(path, value)
+		path, value, setsAccount = normalizeConfigOverride(path, value)
 		if setsAccount {
 			accountExplicit = true
 		}
-		setConfigPath(merged, path, value)
+		if !applyBase16ConfigOverride(merged, path, value) {
+			setConfigPath(merged, path, value)
+		}
 		recordOverrideOrigin(origins, path, value, originSource, source, rank)
 	}
 	return accountExplicit, nil
@@ -695,6 +710,10 @@ func applyConfigOverrides(merged configTable, uiValues *configFileUIValues, orig
 
 func recordOverrideOrigin(origins map[string]configOrigin, path []string, value configValue, originSource, source string, rank int) {
 	entry := configOrigin{source: originSource, origin: source, rank: rank}
+	if len(path) > 0 && path[0] == "base16" {
+		origins["base16"] = entry
+		return
+	}
 	switch len(path) {
 	case 1:
 		if _, known := knownConfigKeys[path[0]]; known {
@@ -742,9 +761,9 @@ func recordSectionOverrideOrigins(origins map[string]configOrigin, section strin
 	}
 }
 
-func normalizeConfigOverride(path []string, value configValue) (configValue, bool) {
+func normalizeConfigOverride(path []string, value configValue) ([]string, configValue, bool) {
 	if len(path) == 0 {
-		return value, false
+		return path, value, false
 	}
 	lower := strings.ToLower(path[0])
 	if _, known := knownConfigKeys[lower]; known {
@@ -753,15 +772,68 @@ func normalizeConfigOverride(path []string, value configValue) (configValue, boo
 		value = normalizeWriteOverride(path, value)
 	} else if _, section := knownConfigSections[lower]; section {
 		path[0] = lower
-		if lower == "ui" {
+		switch lower {
+		case "ui":
 			if len(path) > 1 {
 				path[1] = strings.ToLower(path[1])
 			} else {
 				value = normalizeUISectionValue(value)
 			}
+		case "base16":
+			path, value = normalizeBase16Override(path, value)
 		}
 	}
-	return value, path[0] == "account"
+	return path, value, path[0] == "account"
+}
+
+func canonicalBase16Key(key string) string {
+	return strings.ToLower(strings.TrimSpace(key))
+}
+
+func normalizeBase16Override(path []string, value configValue) ([]string, configValue) {
+	for i := 1; i < len(path); i++ {
+		path[i] = canonicalBase16Key(path[i])
+	}
+	if len(path) == 1 {
+		return path, normalizeBase16SectionValue(value)
+	}
+	return path, value
+}
+
+func applyBase16ConfigOverride(merged configTable, path []string, value configValue) bool {
+	if len(path) == 0 || path[0] != "base16" {
+		return false
+	}
+	if len(path) == 2 && path[1] == "palette" {
+		nested, ok := asConfigTable(value)
+		if !ok {
+			return false
+		}
+		b16 := ensureConfigSubtable(merged, "base16")
+		b16["palette"] = nil
+		for slot, entry := range normalizeBase16PaletteTable(nested) {
+			b16[slot] = cloneConfigValue(entry)
+		}
+		return true
+	}
+	if len(path) == 3 && path[1] == "palette" {
+		if _, isSlot := base16.SlotIndex(path[2]); isSlot {
+			b16 := ensureConfigSubtable(merged, "base16")
+			b16["palette"] = nil
+			b16[path[2]] = cloneConfigValue(value)
+			return true
+		}
+	}
+	return false
+}
+
+func ensureConfigSubtable(table configTable, key string) configTable {
+	if existing, ok := asConfigTable(table[key]); ok {
+		return existing
+	}
+	created := make(configTable)
+	table[key] = created
+	return created
 }
 
 func normalizeWriteOverride(path []string, value configValue) configValue {
@@ -799,8 +871,11 @@ func normalizeKnownTopLevelKeys(table configTable) configTable {
 			continue
 		}
 		if _, section := knownConfigSections[lower]; section {
-			if lower == "ui" {
+			switch lower {
+			case "ui":
 				value = normalizeUISectionValue(value)
+			case "base16":
+				value = normalizeBase16SectionValue(value)
 			}
 			assignNormalizedKey(normalized, key, lower, value)
 			continue
@@ -842,6 +917,52 @@ func normalizeUISectionValue(value configValue) configValue {
 		assignNormalizedKey(normalized, key, lower, entry)
 	}
 	return normalized
+}
+
+func normalizeBase16SectionValue(value configValue) configValue {
+	tbl, ok := asConfigTable(value)
+	if !ok {
+		return value
+	}
+	normalized := make(configTable, len(tbl))
+	var paletteTbl configTable
+	var hasValidPalette bool
+	var hasInvalidPalette bool
+	var rawPalette configValue
+	for key, entry := range tbl {
+		lower := canonicalBase16Key(key)
+		if lower == "palette" {
+			if nested, isTable := asConfigTable(entry); isTable {
+				paletteTbl = nested
+				hasValidPalette = true
+			} else if entry != nil {
+				hasInvalidPalette = true
+				rawPalette = entry
+			}
+			continue
+		}
+		assignNormalizedKey(normalized, key, lower, entry)
+	}
+	if hasInvalidPalette {
+		normalized["palette"] = rawPalette
+	} else if hasValidPalette {
+		// Clear any lower-priority invalid `palette = ...` value when this layer defines [base16.palette].
+		normalized["palette"] = nil
+	}
+	maps.Copy(normalized, normalizeBase16PaletteTable(paletteTbl))
+	return normalized
+}
+
+func normalizeBase16PaletteTable(paletteTbl configTable) configTable {
+	slots := make(configTable, len(paletteTbl))
+	for key, entry := range paletteTbl {
+		lower := canonicalBase16Key(key)
+		if _, isSlot := base16.SlotIndex(lower); !isSlot {
+			continue
+		}
+		assignNormalizedKey(slots, key, lower, entry)
+	}
+	return slots
 }
 
 func applyFlagLayer(merged configTable, origins map[string]configOrigin, flags FlagSettings) bool {
@@ -934,6 +1055,9 @@ func applyUIFlagLayer(merged configTable, origins map[string]configOrigin, flags
 	if flags.GraphicsSet {
 		setUIFlag("graphics", "--graphics", flags.Graphics)
 	}
+	if flags.ThemeSet {
+		setUIFlag("theme", "--theme", flags.Theme)
+	}
 	applyUISettingsFlagOrigins(origins, flags)
 }
 
@@ -973,7 +1097,7 @@ func resolveSettings(merged configTable, uiValues configFileUIValues, origins ma
 	if err != nil {
 		return Settings{}, err
 	}
-	uiConfig, err := resolveTerminalConfig(merged, deferColorErrors)
+	uiConfig, err := resolveTerminalConfig(merged, origins, flags.WorkingDirectory, deferColorErrors)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -996,7 +1120,7 @@ func resolveSettings(merged configTable, uiValues configFileUIValues, origins ma
 	if err := backend.ValidateLogFilter(logFilter); err != nil {
 		return Settings{}, err
 	}
-	templates, tplErr := loadTemplateConfigFromTable(merged)
+	templates, tplErr := loadTemplateConfigFromTable(merged, uiConfig.Base16)
 	if tplErr != nil {
 		// Defer template config errors so --json and --markdown callers (including MCP)
 		// continue to work even if a user's [templates], [template-aliases], or [colors]
@@ -1049,12 +1173,12 @@ func finalizeResolvedSettings(resolved *Settings, origins map[string]configOrigi
 	}
 }
 
-func resolveTerminalConfig(merged configTable, deferColorErrors bool) (TerminalConfig, error) {
+func resolveTerminalConfig(merged configTable, origins map[string]configOrigin, workingDir string, deferColorErrors bool) (TerminalConfig, error) {
 	uiTable, ok := asConfigTable(merged["ui"])
 	if !ok {
 		return TerminalConfig{}, fmt.Errorf("invalid ui section %v: expected a TOML table", merged["ui"])
 	}
-	colorRaw, err := resolveUIStringValue(uiTable, "color")
+	colorRaw, err := resolveUIStringValue(uiTable, "color", string(ColorAuto))
 	if err != nil {
 		return TerminalConfig{}, err
 	}
@@ -1062,7 +1186,7 @@ func resolveTerminalConfig(merged configTable, deferColorErrors bool) (TerminalC
 	if err != nil {
 		return TerminalConfig{}, err
 	}
-	hyperlinksRaw, err := resolveUIStringValue(uiTable, "hyperlinks")
+	hyperlinksRaw, err := resolveUIStringValue(uiTable, "hyperlinks", string(HyperlinksAuto))
 	if err != nil {
 		return TerminalConfig{}, err
 	}
@@ -1070,7 +1194,7 @@ func resolveTerminalConfig(merged configTable, deferColorErrors bool) (TerminalC
 	if err != nil {
 		return TerminalConfig{}, err
 	}
-	graphicsRaw, err := resolveUIStringValue(uiTable, "graphics")
+	graphicsRaw, err := resolveUIStringValue(uiTable, "graphics", string(GraphicsAuto))
 	if err != nil {
 		return TerminalConfig{}, err
 	}
@@ -1078,7 +1202,11 @@ func resolveTerminalConfig(merged configTable, deferColorErrors bool) (TerminalC
 	if err != nil {
 		return TerminalConfig{}, err
 	}
-	colors, err := resolveColorOverrides(merged)
+	themeName, b16, err := resolveThemeSetting(uiTable, origins, merged["base16"], workingDir, deferColorErrors)
+	if err != nil {
+		return TerminalConfig{}, err
+	}
+	colors, err := resolveColorOverrides(merged, b16)
 	if err != nil {
 		if !deferColorErrors {
 			return TerminalConfig{}, err
@@ -1089,14 +1217,41 @@ func resolveTerminalConfig(merged configTable, deferColorErrors bool) (TerminalC
 		Color:      colorVal,
 		Hyperlinks: hyperlinksVal,
 		Graphics:   graphicsVal,
+		Theme:      themeName,
+		Base16:     b16,
 		Colors:     colors,
 	}, nil
 }
 
-func resolveUIStringValue(uiTable configTable, key string) (string, error) {
+func resolveThemeSetting(uiTable configTable, origins map[string]configOrigin, inlineRaw configValue, workingDir string, deferColorErrors bool) (string, *base16.Palette, error) {
+	themeRaw, err := resolveUIStringValue(uiTable, "theme", ThemeDefault)
+	if err != nil {
+		if deferColorErrors {
+			return ThemeDefault, nil, nil
+		}
+		return "", nil, err
+	}
+	themeOrigin, hasThemeOrigin := origins["ui.theme"]
+	themeExplicit := hasThemeOrigin && themeOrigin.source != ""
+	themeName, b16, err := resolveBase16Theme(themeRaw, themeExplicit, inlineRaw, workingDir)
+	if err != nil {
+		if deferColorErrors {
+			return ThemeDefault, nil, nil
+		}
+		return "", nil, err
+	}
+	if !themeExplicit && b16 != nil {
+		if b16Origin, ok := origins["base16"]; ok && b16Origin.source != "" {
+			origins["ui.theme"] = b16Origin
+		}
+	}
+	return themeName, b16, nil
+}
+
+func resolveUIStringValue(uiTable configTable, key, defaultVal string) (string, error) {
 	raw, exists := uiTable[key]
 	if !exists || raw == nil {
-		return string(ColorAuto), nil
+		return defaultVal, nil
 	}
 	str, ok := raw.(string)
 	if !ok {
@@ -1105,7 +1260,7 @@ func resolveUIStringValue(uiTable configTable, key string) (string, error) {
 	return str, nil
 }
 
-func resolveColorOverrides(merged configTable) (map[string]StyleSpec, error) {
+func resolveColorOverrides(merged configTable, b16 *base16.Palette) (map[string]StyleSpec, error) {
 	raw, exists := merged["colors"]
 	if !exists || raw == nil {
 		return map[string]StyleSpec{}, nil
@@ -1114,7 +1269,7 @@ func resolveColorOverrides(merged configTable) (map[string]StyleSpec, error) {
 	if !ok {
 		return nil, fmt.Errorf("invalid colors section %v: expected a TOML table", raw)
 	}
-	return parseColorOverrides(table)
+	return parseColorOverrides(table, b16)
 }
 
 func resolveVerboseValue(raw configValue) (int, error) {
@@ -1216,6 +1371,7 @@ func buildConfigEntries(resolved Settings, origins map[string]configOrigin) []ba
 		makeEntry("ui.graphics", string(resolved.UI.Graphics), string(GraphicsAuto)),
 		makeEntry("ui.hyperlinks", string(resolved.UI.Hyperlinks), string(HyperlinksAuto)),
 		makeEntry("ui.template", effectiveTemplate, "default"),
+		makeEntry("ui.theme", resolved.UI.Theme, ThemeDefault),
 		makeEntry("verbose", strconv.Itoa(resolved.Verbose), "0"),
 		makeEntry("via", resolved.Via, "bobbin"),
 		makeEntry("web-url", resolved.WebURL, backend.DefaultWebURL),
@@ -1624,6 +1780,7 @@ func FlagSettingsFromFlagSet(flags *pflag.FlagSet) FlagSettings {
 	colorFlag, _ := flags.GetString("color")
 	hyperlinksFlag, _ := flags.GetString("hyperlinks")
 	graphicsFlag, _ := flags.GetString("graphics")
+	themeFlag, _ := flags.GetString("theme")
 	pager, _ := flags.GetString("pager")
 	diffPager, _ := flags.GetString("diff-pager")
 	noPager, _ := flags.GetBool("no-pager")
@@ -1659,6 +1816,7 @@ func FlagSettingsFromFlagSet(flags *pflag.FlagSet) FlagSettings {
 		Color: colorFlag, ColorSet: flags.Changed("color"),
 		Hyperlinks: hyperlinksFlag, HyperlinksSet: flags.Changed("hyperlinks"),
 		Graphics: graphicsFlag, GraphicsSet: flags.Changed("graphics"),
+		Theme: themeFlag, ThemeSet: flags.Changed("theme"),
 		Template: templateFlag, TemplateSet: templateSet,
 		JSONOutput:     jsonOutput,
 		MarkdownOutput: markdownOutput,
@@ -1703,6 +1861,7 @@ func ConfigureRootWithDefaults(rootCmd *cobra.Command, defaultQuiet bool) {
 	rootCmd.PersistentFlags().String("color", string(ColorAuto), "When to colorize output: auto, always, or never")
 	rootCmd.PersistentFlags().String("hyperlinks", string(HyperlinksAuto), "When to emit OSC 8 terminal hyperlinks: auto, always, or never")
 	rootCmd.PersistentFlags().String("graphics", string(GraphicsAuto), "Terminal graphics protocol for avatars: auto, kitty, or none")
+	rootCmd.PersistentFlags().String("theme", ThemeDefault, `Color theme: default, base16, a built-in/custom Base16 name, or a YAML/TOML scheme path (see "tg config themes")`)
 	rootCmd.PersistentFlags().String("pager", "", "Pager command for terminal output (false, cat, or empty to disable)")
 	rootCmd.PersistentFlags().String("diff-pager", "", "Pager command for diff output (defaults to pager)")
 	rootCmd.PersistentFlags().Bool("no-pager", false, "Disable output paging (overrides pager and diff-pager)")
@@ -1721,4 +1880,36 @@ func CompleteStaticValues(values ...string) func(*cobra.Command, []string, strin
 		}
 		return matches, cobra.ShellCompDirectiveNoFileComp
 	}
+}
+
+func CompleteThemeFlag(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	prefix := strings.ToLower(toComplete)
+	seen := make(map[string]struct{})
+	dirs := themeSearchDirs()
+	shadowed := base16.ShadowedSlugsInDirs(dirs)
+	candidates := []string{ThemeDefault, ThemeBase16}
+	for _, userTheme := range base16.DiscoverInDirs(dirs) {
+		if !isSelectableThemeName(userTheme.Slug) || SanitizeTerminalText(userTheme.Slug) != userTheme.Slug {
+			continue
+		}
+		candidates = append(candidates, userTheme.Slug)
+	}
+	for _, preset := range base16.BuiltinPresets() {
+		if _, masked := shadowed[strings.ToLower(preset.Slug)]; masked {
+			continue
+		}
+		candidates = append(candidates, preset.Slug)
+	}
+	var matches []string
+	for _, name := range candidates {
+		key := strings.ToLower(name)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		if strings.HasPrefix(key, prefix) {
+			matches = append(matches, name)
+		}
+	}
+	return matches, cobra.ShellCompDirectiveDefault
 }

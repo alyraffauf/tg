@@ -22,6 +22,7 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/alyraffauf/tg/cmd/internal/backend"
+	"github.com/alyraffauf/tg/internal/base16"
 )
 
 func unwrapTerminalWriter(w io.Writer) io.Writer {
@@ -386,6 +387,22 @@ type UITheme struct {
 	badgeFallback  color.Color
 	badgeDarkText  color.Color
 	badgeLightText color.Color
+	wcagContrast   bool
+
+	workflowColors []color.Color
+	LogStderr      lipgloss.Style
+}
+
+// WorkflowColor deterministically selects a workflow tag color from the active theme.
+func (theme UITheme) WorkflowColor(workflow string) color.Color {
+	if len(theme.workflowColors) == 0 {
+		return nil
+	}
+	var hash int
+	for _, r := range workflow {
+		hash += int(r)
+	}
+	return theme.workflowColors[hash%len(theme.workflowColors)]
 }
 
 func ThemeFor(writer io.Writer) UITheme {
@@ -398,7 +415,19 @@ func NewTheme(caps TerminalCaps) UITheme {
 		return theme
 	}
 
-	pick := lipgloss.LightDark(caps.DarkBackground)
+	cfg := GetTerminalConfig()
+	if cfg.Base16 != nil {
+		populateBase16Theme(&theme, cfg.Base16)
+	} else {
+		populateDefaultTheme(&theme, caps.DarkBackground)
+	}
+
+	applyColorOverrides(&theme, cfg.Colors)
+	return theme
+}
+
+func populateDefaultTheme(theme *UITheme, darkBackground bool) {
+	pick := lipgloss.LightDark(darkBackground)
 
 	theme.Heading = lipgloss.NewStyle().Bold(true).Foreground(pick(lipgloss.Color("#111827"), lipgloss.Color("#F0F6FC")))
 	theme.Title = lipgloss.NewStyle().Foreground(pick(lipgloss.Color("#1F2937"), lipgloss.Color("#E6EDF3")))
@@ -440,8 +469,59 @@ func NewTheme(caps TerminalCaps) UITheme {
 	theme.badgeDarkText = lipgloss.Color("#0D1117")
 	theme.badgeLightText = lipgloss.Color("#FFFFFF")
 
-	applyColorOverrides(&theme, GetTerminalConfig().Colors)
-	return theme
+	theme.workflowColors = []color.Color{
+		lipgloss.Cyan, lipgloss.Magenta, lipgloss.Green,
+		lipgloss.Yellow, lipgloss.Blue, lipgloss.Red,
+	}
+	theme.LogStderr = lipgloss.NewStyle().Foreground(lipgloss.Yellow)
+}
+
+func populateBase16Theme(theme *UITheme, p *base16.Palette) {
+	theme.Heading = lipgloss.NewStyle().Bold(true).Foreground(p.Color(0x05))
+	theme.Title = lipgloss.NewStyle().Foreground(p.Color(0x05))
+	theme.Bold = lipgloss.NewStyle().Bold(true)
+	theme.AccentColor = p.Color(0x0D)
+	theme.Identifier = lipgloss.NewStyle().Foreground(theme.AccentColor)
+	theme.Muted = lipgloss.NewStyle().Foreground(p.Color(0x04))
+	theme.Subtle = lipgloss.NewStyle().Foreground(p.Color(0x03))
+	theme.rule = lipgloss.NewStyle().Foreground(p.Color(0x02))
+
+	theme.OpenColor = p.Color(0x0B)
+	theme.closedColor = p.Color(0x08)
+	theme.MergedColor = p.Color(0x0E)
+	theme.DraftColor = p.Color(0x0A)
+	theme.runningColor = p.Color(0x0C)
+
+	theme.Active = lipgloss.NewStyle().Bold(true).Foreground(theme.OpenColor)
+	theme.Warning = lipgloss.NewStyle().Bold(true).Foreground(theme.DraftColor)
+	theme.error = lipgloss.NewStyle().Bold(true).Foreground(theme.closedColor)
+	theme.link = theme.Identifier
+	theme.Directory = lipgloss.NewStyle().Bold(true).Foreground(theme.AccentColor)
+	theme.CommitHash = lipgloss.NewStyle().Foreground(p.Color(0x0A))
+	theme.Symlink = lipgloss.NewStyle().Foreground(p.Color(0x0E))
+	theme.Submodule = lipgloss.NewStyle().Foreground(p.Color(0x09))
+
+	theme.jsonKey = lipgloss.NewStyle().Foreground(p.Color(0x0D))
+	theme.jsonString = lipgloss.NewStyle().Foreground(p.Color(0x0B))
+	theme.jsonNumber = lipgloss.NewStyle().Foreground(p.Color(0x09))
+	theme.jsonBool = lipgloss.NewStyle().Foreground(p.Color(0x0E))
+	theme.jsonNull = lipgloss.NewStyle().Foreground(p.Color(0x08))
+	theme.jsonPunct = lipgloss.NewStyle().Foreground(p.Color(0x04))
+
+	theme.DiffHeader = lipgloss.NewStyle().Bold(true).TabWidth(lipgloss.NoTabConversion)
+	theme.DiffHunk = lipgloss.NewStyle().Foreground(p.Color(0x0C)).TabWidth(lipgloss.NoTabConversion)
+	theme.DiffAdded = lipgloss.NewStyle().Foreground(p.Color(0x0B)).TabWidth(lipgloss.NoTabConversion)
+	theme.DiffRemoved = lipgloss.NewStyle().Foreground(p.Color(0x08)).TabWidth(lipgloss.NoTabConversion)
+
+	theme.badgeFallback = p.Color(0x02)
+	theme.badgeDarkText, theme.badgeLightText = base16.BadgeContrastColors(p)
+	theme.wcagContrast = true
+
+	theme.workflowColors = []color.Color{
+		p.Color(0x0C), p.Color(0x0E), p.Color(0x0B),
+		p.Color(0x0A), p.Color(0x0D), p.Color(0x08),
+	}
+	theme.LogStderr = lipgloss.NewStyle().Foreground(p.Color(0x0A))
 }
 
 func applyColorOverrides(theme *UITheme, overrides map[string]StyleSpec) {
@@ -1175,6 +1255,9 @@ func (theme UITheme) RenderRule(width int) string {
 }
 
 func (theme UITheme) contrastForeground(bg color.Color) color.Color {
+	if theme.wcagContrast {
+		return base16.BestContrastColor(bg, theme.badgeDarkText, theme.badgeLightText)
+	}
 	if relativeLuminance(bg) > 0.30 {
 		return theme.badgeDarkText
 	}

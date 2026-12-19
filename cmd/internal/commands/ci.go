@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image/color"
 	"io"
 	"os"
 	"os/signal"
@@ -257,11 +256,6 @@ type pipelineLogsService interface {
 	PipelineLogs(context.Context, backend.Target, string, []string, func(backend.PipelineLogEvent) error, ...backend.PipelineLogsOptions) (backend.PipelineLogsResult, error)
 }
 
-var workflowColors = []color.Color{
-	lipgloss.Cyan, lipgloss.Magenta, lipgloss.Green,
-	lipgloss.Yellow, lipgloss.Blue, lipgloss.Red,
-}
-
 func NewPipelineLogsCommand(service pipelineLogsService) *cobra.Command {
 	var repository string
 	var workflows []string
@@ -323,10 +317,10 @@ func resolvePipelineLogsID(ctx context.Context, args []string, target backend.Ta
 }
 
 func newPipelineLogEventHandler(cmd *cobra.Command, out, errOut io.Writer, mode termui.ResolvedOutputMode) func(backend.PipelineLogEvent) error {
-	var stdoutColor, stderrColor bool
+	var stdoutCaps, stderrCaps termui.TerminalCaps
 	if mode.Kind == termui.OutputHuman {
-		stdoutColor = termui.DetectJSONTerminalCaps(out).ColorEnabled
-		stderrColor = termui.DetectJSONTerminalCaps(errOut).ColorEnabled
+		stdoutCaps = termui.DetectJSONTerminalCaps(out)
+		stderrCaps = termui.DetectJSONTerminalCaps(errOut)
 	}
 	return func(event backend.PipelineLogEvent) error {
 		switch mode.Kind {
@@ -338,25 +332,25 @@ func newPipelineLogEventHandler(cmd *cobra.Command, out, errOut io.Writer, mode 
 			if mode.Inline {
 				return termui.RenderDynamicInlineTemplate(cmd, mode, event, termui.TemplateMeta{})
 			}
-			return renderPipelineLogEventStreams(out, errOut, event, stdoutColor, stderrColor)
+			return renderPipelineLogEventStreams(out, errOut, event, stdoutCaps, stderrCaps)
 		case termui.OutputHuman:
-			return renderPipelineLogEventStreams(out, errOut, event, stdoutColor, stderrColor)
+			return renderPipelineLogEventStreams(out, errOut, event, stdoutCaps, stderrCaps)
 		}
 		return nil
 	}
 }
 
-func renderPipelineLogEventStreams(stdout, stderr io.Writer, event backend.PipelineLogEvent, stdoutColor, stderrColor bool) error {
+func renderPipelineLogEventStreams(stdout, stderr io.Writer, event backend.PipelineLogEvent, stdoutCaps, stderrCaps termui.TerminalCaps) error {
 	switch {
 	case event.Control != nil:
 		if event.Control.Status == "start" {
-			return renderStepHeader(stdout, event.Control, stdoutColor)
+			return renderStepHeader(stdout, event.Control, stdoutCaps)
 		}
 	case event.Data != nil:
 		if event.Data.Stream == "stdout" {
-			return writeLogLines(stdout, event.Data, stdoutColor)
+			return writeLogLines(stdout, event.Data, stdoutCaps)
 		}
-		return writeLogLines(stderr, event.Data, stderrColor)
+		return writeLogLines(stderr, event.Data, stderrCaps)
 	}
 	return nil
 }
@@ -394,55 +388,46 @@ func RenderPipelineLogEventMarkdown(stdout, stderr io.Writer, event backend.Pipe
 	return nil
 }
 
-func renderStepHeader(w io.Writer, control *backend.PipelineLogControl, terminal bool) error {
+func renderStepHeader(w io.Writer, control *backend.PipelineLogControl, caps termui.TerminalCaps) error {
 	sep := "──"
 	tag := control.Workflow
-	if terminal {
+	if caps.ColorEnabled {
+		theme := termui.NewTheme(caps)
 		sep = lipgloss.NewStyle().Faint(true).Render(sep)
-		tag = lipgloss.NewStyle().Foreground(workflowColor(control.Workflow)).Render(tag)
+		tag = lipgloss.NewStyle().Foreground(theme.WorkflowColor(control.Workflow)).Render(tag)
 	}
-	if _, err := fmt.Fprintf(w, "\n%s %s: %s ", sep, tag, control.Content); err != nil {
-		return err
-	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "\n%s %s: %s ", sep, tag, control.Content)
 	if control.Command != nil {
 		command := "$ " + *control.Command
-		if terminal {
+		if caps.ColorEnabled {
 			command = lipgloss.NewStyle().Faint(true).Render(command)
 		}
-		if _, err := fmt.Fprintf(w, "(%s) ", command); err != nil {
-			return err
-		}
+		fmt.Fprintf(&out, "(%s) ", command)
 	}
-	_, err := fmt.Fprintf(w, "%s\n", sep)
-	return err
+	fmt.Fprintf(&out, "%s\n", sep)
+	return termui.WriteStyledWithCaps(w, caps, out.String())
 }
 
-func writeLogLines(w io.Writer, data *backend.PipelineLogData, terminal bool) error {
+func writeLogLines(w io.Writer, data *backend.PipelineLogData, caps termui.TerminalCaps) error {
 	content := strings.TrimRight(data.Content, "\n")
 	if content == "" {
 		return nil
 	}
+	var theme termui.UITheme
 	tag := data.Workflow
-	if terminal {
-		tag = lipgloss.NewStyle().Foreground(workflowColor(data.Workflow)).Render(tag)
+	if caps.ColorEnabled {
+		theme = termui.NewTheme(caps)
+		tag = lipgloss.NewStyle().Foreground(theme.WorkflowColor(data.Workflow)).Render(tag)
 	}
+	var out strings.Builder
 	for line := range strings.SplitSeq(content, "\n") {
-		if terminal && data.Stream == "stderr" {
-			line = lipgloss.NewStyle().Foreground(lipgloss.Yellow).Render(line)
+		if caps.ColorEnabled && data.Stream == "stderr" {
+			line = theme.LogStderr.Render(line)
 		}
-		if _, err := fmt.Fprintf(w, "[%s] %s\n", tag, line); err != nil {
-			return err
-		}
+		fmt.Fprintf(&out, "[%s] %s\n", tag, line)
 	}
-	return nil
-}
-
-func workflowColor(workflow string) color.Color {
-	var hash int
-	for _, r := range workflow {
-		hash += int(r)
-	}
-	return workflowColors[hash%len(workflowColors)]
+	return termui.WriteStyledWithCaps(w, caps, out.String())
 }
 
 func newPipelineSpindleCommand(service *app.Service) *cobra.Command {

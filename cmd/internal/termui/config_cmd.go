@@ -6,14 +6,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/cmd/internal/app"
 	"github.com/alyraffauf/tg/cmd/internal/backend"
+	"github.com/alyraffauf/tg/internal/base16"
 	"github.com/alyraffauf/tg/internal/template"
 )
 
@@ -40,6 +43,7 @@ var ConfigKeys = []string{
 	"ui.graphics",
 	"ui.hyperlinks",
 	"ui.template",
+	"ui.theme",
 	"verbose",
 	"via",
 	"web-url",
@@ -66,6 +70,7 @@ then --config-set), and dedicated command-line flags.`,
 		newConfigGetCommand(service, cfg),
 		newConfigPathCommand(cfg),
 		newConfigTemplatesCommand(),
+		newConfigThemesCommand(service, cfg),
 	)
 	return command
 }
@@ -556,7 +561,235 @@ func renderTemplateDocsHuman(writer io.Writer, docs *backend.TemplateDocsResult)
 	out.WriteString("Keywords: `self`, and in ticket views `show_comments` (with -c) and `show_checks` (with --checks).\n")
 	out.WriteString("Colors: label(\"name\", x) plus a [colors] table; values are labelled with their\n")
 	out.WriteString("field and type, such as `state open`, `id`, `account`, `label`, `title`.\n")
+	out.WriteString("When a Base16 theme is active (`ui.theme` or `[base16]`), `base00`-`base0F` tokens work in `[colors]`.\n")
 	_, _ = io.WriteString(writer, out.String())
+}
+
+func newConfigThemesCommand(service *app.Service, cfg *ResolvedConfig) *cobra.Command {
+	return &cobra.Command{
+		Use:   "themes",
+		Short: "List built-in and custom Base16 color themes",
+		Long: `List the active terminal theme, built-in Base16 presets, and custom Base16 scheme
+files discovered under $XDG_CONFIG_HOME/tg/themes (or ~/.config/tg/themes).
+
+Select a theme with ui.theme in config.toml, TG_THEME / TG_UI_THEME, --theme,
+or by defining an inline [base16] table in config.toml.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			resolved, err := ensureResolvedConfig(cmd, service, cfg)
+			if err != nil {
+				return err
+			}
+			result := buildThemeListResult(resolved.Settings)
+			return OutputWithMarkdown(cmd, result, renderThemeListMarkdown, func(res *backend.ThemeListResult) {
+				renderThemeListHuman(cmd.OutOrStdout(), res)
+			})
+		},
+	}
+}
+
+func buildThemeListResult(settings Settings) *backend.ThemeListResult {
+	active := settings.UI.Theme
+	if active == "" {
+		active = ThemeDefault
+	}
+	if active == ThemeDefault && settings.UI.Base16 != nil {
+		active = ThemeBase16
+	}
+
+	themesDir := ""
+	if dirs := themeSearchDirs(); len(dirs) > 0 {
+		themesDir = dirs[0]
+	}
+
+	items := []backend.ThemeInfo{
+		{
+			Slug:    ThemeDefault,
+			Name:    "Default (adaptive light/dark)",
+			Variant: "adaptive",
+			Source:  "built-in",
+		},
+	}
+	if inlineItem, ok := inlineBase16ThemeInfo(settings.Values["base16"]); ok {
+		items = append(items, inlineItem)
+	}
+	dirs := themeSearchDirs()
+	items = append(items, collectUserAndBuiltinThemes(base16.DiscoverInDirs(dirs), base16.ShadowedSlugsInDirs(dirs))...)
+
+	return &backend.ThemeListResult{
+		ActiveTheme: active,
+		ThemesDir:   themesDir,
+		Items:       items,
+	}
+}
+
+func inlineBase16ThemeInfo(raw configValue) (backend.ThemeInfo, bool) {
+	if raw == nil {
+		return backend.ThemeInfo{}, false
+	}
+	palette, err := parseInlineBase16Palette(raw)
+	if err != nil {
+		return backend.ThemeInfo{}, false
+	}
+	name := palette.Name
+	if name == "" {
+		name = "Inline [base16]"
+	}
+	return backend.ThemeInfo{
+		Slug:    ThemeBase16,
+		Name:    name,
+		Variant: palette.EffectiveVariant(),
+		Source:  "config",
+		Author:  palette.Author,
+		Palette: palette.HexSlice(),
+	}, true
+}
+
+func collectUserAndBuiltinThemes(userThemes []base16.DiscoveredTheme, shadowed map[string]struct{}) []backend.ThemeInfo {
+	presets := base16.BuiltinPresets()
+	items := make([]backend.ThemeInfo, 0, len(userThemes)+len(presets))
+	seen := make(map[string]struct{}, len(userThemes)+len(presets))
+
+	for _, ut := range userThemes {
+		if !isSelectableThemeName(ut.Slug) {
+			continue
+		}
+		key := strings.ToLower(ut.Slug)
+		source := "user"
+		if _, shadows := base16.LookupPreset(ut.Slug); shadows {
+			source = "user (overrides built-in)"
+		}
+		items = append(items, backend.ThemeInfo{
+			Slug:    ut.Slug,
+			Name:    ut.Palette.Name,
+			Variant: ut.Palette.EffectiveVariant(),
+			Source:  source,
+			Author:  ut.Palette.Author,
+			Path:    ut.Path,
+			Palette: ut.Palette.HexSlice(),
+		})
+		seen[key] = struct{}{}
+	}
+
+	for _, preset := range presets {
+		key := strings.ToLower(preset.Slug)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		if _, masked := shadowed[key]; masked {
+			continue
+		}
+		items = append(items, backend.ThemeInfo{
+			Slug:    preset.Slug,
+			Name:    preset.Name,
+			Variant: preset.EffectiveVariant(),
+			Source:  "built-in",
+			Author:  preset.Author,
+			Palette: preset.HexSlice(),
+		})
+	}
+	return items
+}
+
+func renderThemeSwatches(hexes []string) string {
+	if len(hexes) < 16 {
+		return ""
+	}
+	// Show background, foreground, and the 8 Base16 accent slots (base08..base0F).
+	indices := []int{0x00, 0x05, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F}
+	var out strings.Builder
+	for _, idx := range indices {
+		c, ok := parseHexColor(hexes[idx])
+		if !ok {
+			continue
+		}
+		out.WriteString(lipgloss.NewStyle().Foreground(c).Render("██"))
+	}
+	return out.String()
+}
+
+func renderThemeListHuman(writer io.Writer, result *backend.ThemeListResult) {
+	caps := DetectTerminalCaps(writer)
+	theme := NewTheme(caps)
+	active := SanitizeTerminalText(result.ActiveTheme)
+	themesDir := SanitizeTerminalText(result.ThemesDir)
+
+	if caps.RichLayout() {
+		meta := []string{}
+		if themesDir != "" {
+			meta = append(meta, "themes dir: "+themesDir)
+		}
+		header := theme.RenderHeaderBar(theme.Heading.Render("Themes"), theme.RenderPill("active: "+active, theme.AccentColor), meta, caps.Width)
+		_ = WriteStyledWithCaps(writer, caps, header+"\n")
+
+		lastHeader := "NAME"
+		preStyled := []bool{false, false, false, false}
+		if caps.ColorEnabled {
+			lastHeader = "PALETTE"
+			preStyled[3] = true
+		}
+		rows := make([][]string, 0, len(result.Items))
+		for _, item := range result.Items {
+			slug := SanitizeTerminalText(item.Slug)
+			if strings.EqualFold(item.Slug, result.ActiveTheme) {
+				slug = "* " + slug
+			}
+			lastCol := SanitizeTerminalText(item.Name)
+			if caps.ColorEnabled {
+				lastCol = renderThemeSwatches(item.Palette)
+			}
+			rows = append(rows, []string{
+				slug,
+				SanitizeTerminalText(item.Variant),
+				SanitizeTerminalText(item.Source),
+				lastCol,
+			})
+		}
+		RenderRuledTable(writer, []string{"THEME", "VARIANT", "SOURCE", lastHeader}, rows, theme, RuledTableOptions{
+			PreStyled: preStyled,
+		})
+		return
+	}
+
+	_, _ = fmt.Fprintf(writer, "Active theme: %s\n", active)
+	if themesDir != "" {
+		_, _ = fmt.Fprintf(writer, "Themes dir: %s\n", themesDir)
+	}
+	_, _ = fmt.Fprintln(writer)
+	rows := make([][]string, 0, len(result.Items))
+	for _, item := range result.Items {
+		rows = append(rows, []string{
+			SanitizeTerminalText(item.Slug),
+			SanitizeTerminalText(item.Variant),
+			SanitizeTerminalText(item.Source),
+			SanitizeTerminalText(item.Name),
+		})
+	}
+	RenderPlainTable(writer, []string{"THEME", "VARIANT", "SOURCE", "NAME"}, rows)
+}
+
+func renderThemeListMarkdown(writer io.Writer, result *backend.ThemeListResult) error {
+	var out strings.Builder
+	out.WriteString("# Themes\n\n")
+	fmt.Fprintf(&out, "- **Active theme:** %s\n", MarkdownCode(SanitizeTerminalText(result.ActiveTheme)))
+	if result.ThemesDir != "" {
+		fmt.Fprintf(&out, "- **Themes directory:** %s\n", MarkdownCode(SanitizeTerminalText(result.ThemesDir)))
+	}
+	out.WriteByte('\n')
+	rows := make([][]string, 0, len(result.Items))
+	for _, item := range result.Items {
+		rows = append(rows, []string{
+			markdownCodeTableCell(SanitizeTerminalText(item.Slug)),
+			escapeMarkdownTableProse(SanitizeTerminalText(item.Variant)),
+			escapeMarkdownTableProse(SanitizeTerminalText(item.Source)),
+			escapeMarkdownTableProse(SanitizeTerminalText(item.Name)),
+		})
+	}
+	if err := renderMarkdownRawTable(&out, []string{"Theme", "Variant", "Source", "Name"}, rows); err != nil {
+		return err
+	}
+	_, err := io.WriteString(writer, out.String())
+	return err
 }
 
 func renderTemplateDocsMarkdown(writer io.Writer, docs *backend.TemplateDocsResult) error {
@@ -701,6 +934,7 @@ type TemplateConfig struct {
 	Formats map[string]TemplateFormatDef
 	Aliases map[string]string
 	Colors  map[string]template.StyleSpec
+	Base16  *base16.Palette
 	LoadErr error
 }
 
@@ -749,12 +983,13 @@ func (c TemplateConfig) hasUserOverrideForSlot(formatName string, slot, headerSl
 // loadTemplateConfigFromTable parses [ui], [templates], [template-aliases], and
 // [colors] from a merged layered configuration table and validates every
 // template slot, alias, and color specification.
-func loadTemplateConfigFromTable(raw configTable) (TemplateConfig, error) {
+func loadTemplateConfigFromTable(raw configTable, b16 *base16.Palette) (TemplateConfig, error) {
 	cfg := TemplateConfig{
 		Default: "default",
 		Formats: make(map[string]TemplateFormatDef),
 		Aliases: make(map[string]string),
 		Colors:  make(map[string]template.StyleSpec),
+		Base16:  b16,
 	}
 	if err := parseTemplateTable(raw, &cfg); err != nil {
 		return TemplateConfig{}, err
@@ -780,6 +1015,10 @@ func LoadTemplateConfig(configFile string) (TemplateConfig, error) {
 		if err := parseTemplateTOML(data, &cfg); err != nil {
 			return TemplateConfig{}, err
 		}
+	} else if b16, err := resolveStandaloneTemplateBase16(configTable{}); err != nil {
+		return TemplateConfig{}, err
+	} else {
+		cfg.Base16 = b16
 	}
 	if envTpl, ok := os.LookupEnv("TG_TEMPLATE"); ok && strings.TrimSpace(envTpl) != "" {
 		cfg.Default = envTpl
@@ -796,7 +1035,44 @@ func parseTemplateTOML(data []byte, cfg *TemplateConfig) error {
 	if err := toml.Unmarshal(data, &raw); err != nil {
 		return fmt.Errorf("parse config TOML: %w", err)
 	}
-	return parseTemplateTable(configTable(raw), cfg)
+	table := normalizeKnownTopLevelKeys(configTable(raw))
+	if cfg.Base16 == nil {
+		b16, err := resolveStandaloneTemplateBase16(table)
+		if err != nil {
+			return err
+		}
+		cfg.Base16 = b16
+	}
+	return parseTemplateTable(table, cfg)
+}
+
+func resolveStandaloneTemplateBase16(table configTable) (*base16.Palette, error) {
+	themeName := ""
+	themeExplicit := false
+	if envTheme, ok := LookupEnv("TG_UI_THEME"); ok && envTheme != "" {
+		themeName = envTheme
+		themeExplicit = true
+	}
+	if envTheme, ok := LookupEnv("TG_THEME"); ok && envTheme != "" {
+		themeName = envTheme
+		themeExplicit = true
+	}
+	if !themeExplicit {
+		if uiRaw, ok := table["ui"]; ok {
+			if uiTbl, isTable := asConfigTable(uiRaw); isTable {
+				if rawTheme, exists := uiTbl["theme"]; exists {
+					str, ok := rawTheme.(string)
+					if !ok {
+						return nil, fmt.Errorf("invalid config ui.theme: expected string, got %T", rawTheme)
+					}
+					themeName = str
+					themeExplicit = true
+				}
+			}
+		}
+	}
+	_, b16, err := resolveBase16Theme(themeName, themeExplicit, table["base16"], "")
+	return b16, err
 }
 
 func parseTemplateTable(raw configTable, cfg *TemplateConfig) error {
@@ -923,7 +1199,7 @@ func parseColorsSection(raw configValue, cfg *TemplateConfig) error {
 		if strings.TrimSpace(key) == "" {
 			return fmt.Errorf("invalid style key colors.%q: key must not be empty", key)
 		}
-		spec, err := parseTemplateStyleSpec(key, val)
+		spec, err := parseTemplateStyleSpec(key, val, cfg.Base16)
 		if err != nil {
 			return err
 		}
@@ -935,9 +1211,13 @@ func parseColorsSection(raw configValue, cfg *TemplateConfig) error {
 	return nil
 }
 
-func parseTemplateStyleSpec(key string, val configValue) (template.StyleSpec, error) {
+func parseTemplateStyleSpec(key string, val configValue, b16 *base16.Palette) (template.StyleSpec, error) {
 	if s, ok := val.(string); ok {
-		return template.StyleSpec{FG: s}, nil
+		resolved, err := base16.ResolveColorToken(s, b16)
+		if err != nil {
+			return template.StyleSpec{}, fmt.Errorf("invalid color for colors.%q: %w", key, err)
+		}
+		return template.StyleSpec{FG: resolved}, nil
 	}
 	tbl, ok := asConfigTable(val)
 	if !ok {
@@ -945,27 +1225,35 @@ func parseTemplateStyleSpec(key string, val configValue) (template.StyleSpec, er
 	}
 	var spec template.StyleSpec
 	for field, fval := range tbl {
-		if err := applyTemplateStyleField(key, field, fval, &spec); err != nil {
+		if err := applyTemplateStyleField(key, field, fval, b16, &spec); err != nil {
 			return template.StyleSpec{}, err
 		}
 	}
 	return spec, nil
 }
 
-func applyTemplateStyleField(colorKey, field string, val configValue, spec *template.StyleSpec) error {
+func applyTemplateStyleField(colorKey, field string, val configValue, b16 *base16.Palette, spec *template.StyleSpec) error {
 	switch strings.ToLower(strings.TrimSpace(field)) {
 	case "fg":
 		s, ok := val.(string)
 		if !ok {
 			return fmt.Errorf("invalid color for colors.%q.fg: expected string", colorKey)
 		}
-		spec.FG = s
+		resolved, err := base16.ResolveColorToken(s, b16)
+		if err != nil {
+			return fmt.Errorf("invalid color for colors.%q.fg: %w", colorKey, err)
+		}
+		spec.FG = resolved
 	case "bg":
 		s, ok := val.(string)
 		if !ok {
 			return fmt.Errorf("invalid color for colors.%q.bg: expected string", colorKey)
 		}
-		spec.BG = s
+		resolved, err := base16.ResolveColorToken(s, b16)
+		if err != nil {
+			return fmt.Errorf("invalid color for colors.%q.bg: %w", colorKey, err)
+		}
+		spec.BG = resolved
 	case "bold", "dim", "italic", "underline", "reverse", "strikethrough":
 		b, ok := val.(bool)
 		if !ok {
@@ -993,4 +1281,206 @@ func assignTemplateStyleBool(field string, b bool, spec *template.StyleSpec) {
 	case "strikethrough":
 		spec.Strikethrough = &b
 	}
+}
+
+func themeSearchDirs() []string {
+	cfgDirs := configSearchDirs()
+	dirs := make([]string, 0, len(cfgDirs))
+	for _, dir := range cfgDirs {
+		dirs = append(dirs, filepath.Join(dir, "themes"))
+	}
+	return dirs
+}
+
+func isThemeFilePath(raw string) bool {
+	if strings.ContainsAny(raw, `/\`) || strings.HasPrefix(raw, "~") || strings.HasPrefix(raw, ".") {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(raw)) {
+	case ".yaml", ".yml", ".toml":
+		return true
+	default:
+		return false
+	}
+}
+
+func expandThemePath(raw, workingDir string) (string, error) {
+	expanded := raw
+	if raw == "~" || strings.HasPrefix(raw, "~/") || strings.HasPrefix(raw, `~\`) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("expand theme path %q: %w", raw, err)
+		}
+		if raw == "~" {
+			expanded = home
+		} else {
+			expanded = filepath.Join(home, raw[2:])
+		}
+	}
+	return configFilename(workingDir, expanded), nil
+}
+
+func isSelectableThemeName(slug string) bool {
+	trimmed := strings.TrimSpace(slug)
+	if trimmed == "" || trimmed != slug {
+		return false
+	}
+	switch strings.ToLower(trimmed) {
+	case ThemeDefault, ThemeBase16:
+		return false
+	}
+	return !isThemeFilePath(trimmed)
+}
+
+func resolveBase16Theme(themeName string, themeExplicit bool, inlineRaw configValue, workingDir string) (string, *base16.Palette, error) {
+	if !themeExplicit {
+		if inlineRaw == nil {
+			return ThemeDefault, nil, nil
+		}
+		palette, err := parseInlineBase16Palette(inlineRaw)
+		if err != nil {
+			return "", nil, err
+		}
+		return ThemeBase16, palette, nil
+	}
+	return resolveExplicitBase16Theme(strings.TrimSpace(themeName), inlineRaw, workingDir)
+}
+
+func parseInlineBase16Palette(inlineRaw configValue) (*base16.Palette, error) {
+	table, ok := asConfigTable(inlineRaw)
+	if !ok {
+		return nil, fmt.Errorf("invalid base16 section %v: expected a TOML table", inlineRaw)
+	}
+	input, err := extractBase16SchemeInput(table)
+	if err != nil {
+		return nil, err
+	}
+	return base16.FromInput(input, "[base16]")
+}
+
+func extractBase16SchemeInput(table configTable) (base16.SchemeInput, error) {
+	input := base16.SchemeInput{Colors: make(map[string]string, 16)}
+	var paletteSub configTable
+	for _, key := range sortedConfigTableKeys(table) {
+		lower := strings.ToLower(strings.TrimSpace(key))
+		raw := table[key]
+		if handled, err := applyInlineBase16Meta(&input, lower, raw); handled {
+			if err != nil {
+				return base16.SchemeInput{}, err
+			}
+			continue
+		}
+		if lower == "palette" {
+			if raw == nil {
+				continue
+			}
+			nested, ok := asConfigTable(raw)
+			if !ok {
+				return base16.SchemeInput{}, errors.New("invalid [base16].palette: expected a table")
+			}
+			paletteSub = nested
+			continue
+		}
+		if err := applyInlineBase16Slot(input.Colors, key, raw); err != nil {
+			return base16.SchemeInput{}, err
+		}
+	}
+	if err := applyInlineBase16PaletteTable(input.Colors, paletteSub); err != nil {
+		return base16.SchemeInput{}, err
+	}
+	return input, nil
+}
+
+func sortedConfigTableKeys(table configTable) []string {
+	keys := make([]string, 0, len(table))
+	for k := range table {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func applyInlineBase16PaletteTable(colors map[string]string, paletteSub configTable) error {
+	for _, key := range sortedConfigTableKeys(paletteSub) {
+		if err := applyInlineBase16Slot(colors, key, paletteSub[key]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applyInlineBase16Meta(input *base16.SchemeInput, lower string, raw configValue) (bool, error) {
+	var dst *string
+	switch lower {
+	case "system":
+		dst = &input.System
+	case "name":
+		dst = &input.Name
+	case "scheme":
+		dst = &input.Scheme
+	case "author":
+		dst = &input.Author
+	case "slug":
+		dst = &input.Slug
+	case "variant":
+		dst = &input.Variant
+	default:
+		return false, nil
+	}
+	str, ok := raw.(string)
+	if !ok {
+		return true, fmt.Errorf("invalid [base16].%s: expected a string", lower)
+	}
+	*dst = str
+	return true, nil
+}
+
+func applyInlineBase16Slot(colors map[string]string, key string, raw configValue) error {
+	if _, ok := base16.SlotIndex(key); !ok {
+		return nil
+	}
+	str, ok := raw.(string)
+	if !ok {
+		return fmt.Errorf("invalid [base16].%s: expected a hex color string", key)
+	}
+	colors[strings.ToLower(strings.TrimSpace(key))] = str
+	return nil
+}
+
+func resolveExplicitBase16Theme(trimmed string, inlineRaw configValue, workingDir string) (string, *base16.Palette, error) {
+	switch strings.ToLower(trimmed) {
+	case "", ThemeDefault:
+		return ThemeDefault, nil, nil
+	case ThemeBase16:
+		if inlineRaw == nil {
+			return "", nil, errors.New(`ui.theme "base16" requires a [base16] color table in config`)
+		}
+		palette, err := parseInlineBase16Palette(inlineRaw)
+		if err != nil {
+			return "", nil, err
+		}
+		return ThemeBase16, palette, nil
+	}
+	if isThemeFilePath(trimmed) {
+		resolvedPath, err := expandThemePath(trimmed, workingDir)
+		if err != nil {
+			return "", nil, err
+		}
+		palette, err := base16.LoadFile(resolvedPath)
+		if err != nil {
+			return "", nil, err
+		}
+		return trimmed, palette, nil
+	}
+	if path, ok := base16.FindInDirs(themeSearchDirs(), trimmed); ok {
+		palette, err := base16.LoadFile(path)
+		if err != nil {
+			return "", nil, err
+		}
+		return trimmed, palette, nil
+	}
+	if preset, ok := base16.LookupPreset(trimmed); ok {
+		return preset.Slug, &preset, nil
+	}
+	return "", nil, fmt.Errorf("unknown ui.theme %q (use %q, %q, a theme from \"tg config themes\", or a Base16 YAML/TOML file path)", trimmed, ThemeDefault, ThemeBase16)
 }

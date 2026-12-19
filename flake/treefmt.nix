@@ -1,6 +1,7 @@
 _: {
   perSystem = {pkgs, ...}: let
     generatedLexicons = ["internal/tangledlex/*_gen.go"];
+    vendoredBase16Schemes = ["internal/base16/schemes/*.yaml"];
   in {
     treefmt.config = {
       settings.formatter.goimports.options = [
@@ -25,7 +26,7 @@ _: {
         };
         includes = ["go.mod" "**/go.mod"];
       };
-      settings.global.excludes = generatedLexicons;
+      settings.global.excludes = generatedLexicons ++ vendoredBase16Schemes;
       programs = {
         alejandra.enable = true;
         deadnix.enable = true;

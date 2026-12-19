@@ -49,6 +49,8 @@ func clearTGEnv(t *testing.T) {
 		"TG_UI_HYPERLINKS",
 		"TG_GRAPHICS",
 		"TG_UI_GRAPHICS",
+		"TG_THEME",
+		"TG_UI_THEME",
 		"TG_TEMPLATE",
 		"TG_UI_TEMPLATE",
 		"TG_VERBOSE",
@@ -1037,6 +1039,7 @@ func TestConfigUIAndColorsInspectionAndOrigins(t *testing.T) {
 			{Key: "ui.graphics", Value: "kitty", Default: "auto", IsDefault: false, Source: backend.ConfigSourceFlag, Origin: "--config-set"},
 			{Key: "ui.hyperlinks", Value: "auto", Default: "auto", IsDefault: true, Source: backend.ConfigSourceDefault},
 			{Key: "ui.template", Value: "default", Default: "default", IsDefault: true, Source: backend.ConfigSourceDefault},
+			{Key: "ui.theme", Value: "default", Default: "default", IsDefault: true, Source: backend.ConfigSourceDefault},
 		}
 		if len(result.Items) != len(want) {
 			t.Fatalf("items = %+v, want %+v", result.Items, want)
@@ -1085,7 +1088,7 @@ func TestConfigUIAndColorsInspectionAndOrigins(t *testing.T) {
 		}
 
 		matches, _ := termui.CompleteConfigKeyArg(nil, nil, "ui.")
-		if strings.Join(matches, ",") != "ui.color,ui.graphics,ui.hyperlinks,ui.template" {
+		if strings.Join(matches, ",") != "ui.color,ui.graphics,ui.hyperlinks,ui.template,ui.theme" {
 			t.Fatalf("completion matches = %v", matches)
 		}
 
@@ -1370,6 +1373,341 @@ func TestConfigPagerEditorInteractiveOrigins(t *testing.T) {
 		}
 		if setting.Value != "delta" || setting.Source != backend.ConfigSourceConfig || setting.Origin != primaryPath {
 			t.Fatalf("diff-pager = %+v", setting)
+		}
+	})
+}
+
+func TestConfigThemesCommandAndOrigins(t *testing.T) {
+	clearTGEnv(t)
+	dir := t.TempDir()
+	xdg := filepath.Join(dir, "xdg")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
+
+	themesDir := filepath.Join(xdg, "tg", "themes")
+	if err := os.MkdirAll(themesDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	userThemeYAML := `system: "base16"
+name: "My Custom Nord"
+author: "Tester"
+variant: "dark"
+palette:
+  base00: "#101112"
+  base01: "#1a1b1c"
+  base02: "#2a2b2c"
+  base03: "#4a4b4c"
+  base04: "#8a8b8c"
+  base05: "#dadbdc"
+  base06: "#eaebec"
+  base07: "#fafbfc"
+  base08: "#e06c75"
+  base09: "#d19a66"
+  base0A: "#e5c07b"
+  base0B: "#98c379"
+  base0C: "#56b6c2"
+  base0D: "#61afef"
+  base0E: "#c678dd"
+  base0F: "#be5046"
+`
+	if err := os.WriteFile(filepath.Join(themesDir, "nord.yaml"), []byte(userThemeYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	primaryPath := filepath.Join(xdg, "tg", "config.toml")
+	cfgTOML := `[base16]
+name = "Inline Test"
+base00 = "#1e1e2e"
+base01 = "#181825"
+base02 = "#313244"
+base03 = "#45475a"
+base04 = "#585b70"
+base05 = "#cdd6f4"
+base06 = "#f5e0dc"
+base07 = "#b4befe"
+base08 = "#f38ba8"
+base09 = "#fab387"
+base0A = "#f9e2af"
+base0B = "#a6e3a1"
+base0C = "#94e2d5"
+base0D = "#89b4fa"
+base0E = "#cba6f7"
+base0F = "#f2cdcd"
+`
+	if err := os.WriteFile(primaryPath, []byte(cfgTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("config themes json includes active inline base16, user override, and built-ins", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if err := ExecuteWith([]string{"config", "themes", "--json"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("config themes --json error = %v stderr=%q", err, stderr.String())
+		}
+		var result backend.ThemeListResult
+		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+			t.Fatalf("unmarshal: %v\n%s", err, stdout.String())
+		}
+		if result.ActiveTheme != "base16" {
+			t.Errorf("ActiveTheme = %q, want base16", result.ActiveTheme)
+		}
+		// config get ui.theme --json must agree with config themes --json when [base16] auto-activates.
+		stdout.Reset()
+		stderr.Reset()
+		if err := ExecuteWith([]string{"config", "get", "ui.theme", "--json"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("config get ui.theme --json error = %v stderr=%q", err, stderr.String())
+		}
+		var themeSetting backend.ConfigSetting
+		if err := json.Unmarshal(stdout.Bytes(), &themeSetting); err != nil {
+			t.Fatalf("unmarshal ui.theme: %v", err)
+		}
+		if themeSetting.Value != "base16" || themeSetting.Source != backend.ConfigSourceConfig {
+			t.Fatalf("config get ui.theme = %+v, want value=base16 source=config", themeSetting)
+		}
+		bySlug := make(map[string]backend.ThemeInfo, len(result.Items))
+		for _, item := range result.Items {
+			bySlug[item.Slug] = item
+		}
+		if _, ok := bySlug["default"]; !ok {
+			t.Error("missing default theme entry")
+		}
+		if inline, ok := bySlug["base16"]; !ok || inline.Source != "config" || len(inline.Palette) != 16 {
+			t.Errorf("unexpected inline base16 entry: %+v", inline)
+		}
+		if nord, ok := bySlug["nord"]; !ok || nord.Source != "user (overrides built-in)" || nord.Name != "My Custom Nord" {
+			t.Errorf("unexpected user-shadowed nord entry: %+v", nord)
+		}
+		if mocha, ok := bySlug["catppuccin-mocha"]; !ok || mocha.Source != "built-in" || mocha.Variant != "dark" || len(mocha.Palette) != 16 {
+			t.Errorf("unexpected catppuccin-mocha entry: %+v", mocha)
+		}
+	})
+
+	t.Run("config themes human, color swatches, and markdown output", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		if err := ExecuteWith([]string{"--theme", "catppuccin-mocha", "config", "themes"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("config themes error = %v stderr=%q", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "Active theme: catppuccin-mocha") || !strings.Contains(stdout.String(), "catppuccin-latte") {
+			t.Fatalf("unexpected plain output:\n%s", stdout.String())
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := ExecuteWith([]string{"--color=always", "--theme", "catppuccin-mocha", "config", "themes"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("config themes --color=always error = %v stderr=%q", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "\x1b[") || !strings.Contains(stdout.String(), "██") {
+			t.Fatalf("expected color swatches in --color=always output:\n%q", stdout.String())
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := ExecuteWith([]string{"--theme", "catppuccin-mocha", "config", "themes", "--markdown"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("config themes --markdown error = %v stderr=%q", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "# Themes") || !strings.Contains(stdout.String(), "`catppuccin-mocha`") {
+			t.Fatalf("unexpected markdown output:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("ui.theme origins and --theme completion", func(t *testing.T) {
+		t.Setenv("TG_UI_THEME", "dracula")
+		t.Setenv("TG_THEME", "gruvbox-dark-hard")
+		var stdout, stderr bytes.Buffer
+		if err := ExecuteWith([]string{"config", "get", "ui.theme", "--json"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("config get ui.theme error = %v stderr=%q", err, stderr.String())
+		}
+		var setting backend.ConfigSetting
+		if err := json.Unmarshal(stdout.Bytes(), &setting); err != nil {
+			t.Fatal(err)
+		}
+		if setting.Value != "gruvbox-dark-hard" || setting.Source != backend.ConfigSourceEnv || setting.Origin != "TG_THEME" {
+			t.Fatalf("ui.theme = %+v, want gruvbox-dark-hard from TG_THEME", setting)
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := ExecuteWith([]string{"--theme", "catppuccin-mocha", "config", "get", "ui.theme", "--json"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("--theme config get ui.theme error = %v stderr=%q", err, stderr.String())
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &setting); err != nil {
+			t.Fatal(err)
+		}
+		if setting.Value != "catppuccin-mocha" || setting.Source != backend.ConfigSourceFlag || setting.Origin != "--theme" {
+			t.Fatalf("--theme ui.theme = %+v, want catppuccin-mocha from --theme", setting)
+		}
+
+		matches, _ := termui.CompleteThemeFlag(nil, nil, "catppuccin-")
+		if !strings.Contains(strings.Join(matches, ","), "catppuccin-mocha") || !strings.Contains(strings.Join(matches, ","), "catppuccin-latte") {
+			t.Fatalf("CompleteThemeFlag(catppuccin-) = %v", matches)
+		}
+	})
+
+	t.Run("nested [base16.palette], ANSI sanitization in human output, and -T json deferral", func(t *testing.T) {
+		nestedCfg := filepath.Join(dir, "nested-ansi.toml")
+		nestedTOML := `[base16]
+name = "Clean\x1b[31mEvil"
+[base16.palette]
+base00 = "#1e1e2e"
+base01 = "#181825"
+base02 = "#313244"
+base03 = "#45475a"
+base04 = "#585b70"
+base05 = "#cdd6f4"
+base06 = "#f5e0dc"
+base07 = "#b4befe"
+base08 = "#f38ba8"
+base09 = "#fab387"
+base0A = "#f9e2af"
+base0B = "#a6e3a1"
+base0C = "#94e2d5"
+base0D = "#89b4fa"
+base0E = "#cba6f7"
+base0F = "#f2cdcd"
+`
+		if err := os.WriteFile(nestedCfg, []byte(nestedTOML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		if err := ExecuteWith([]string{"--config", nestedCfg, "--color=never", "config", "themes"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("nested [base16.palette] config themes error = %v stderr=%q", err, stderr.String())
+		}
+		if strings.Contains(stdout.String(), "\x1b[") {
+			t.Fatalf("human themes output leaked raw ANSI escape: %q", stdout.String())
+		}
+		if !strings.Contains(stdout.String(), "CleanEvil") {
+			t.Fatalf("expected sanitized inline name in output:\n%s", stdout.String())
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := ExecuteWith([]string{"--config", nestedCfg, "config", "themes", "--markdown"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("nested [base16.palette] config themes --markdown error = %v stderr=%q", err, stderr.String())
+		}
+		if strings.Contains(stdout.String(), "\x1b") {
+			t.Fatalf("markdown themes output leaked raw ANSI escape: %q", stdout.String())
+		}
+		if !strings.Contains(stdout.String(), "CleanEvil") {
+			t.Fatalf("expected sanitized inline name in markdown output:\n%s", stdout.String())
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := ExecuteWith([]string{"--config", nestedCfg, "config", "themes", "--json"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("nested [base16.palette] config themes --json error = %v stderr=%q", err, stderr.String())
+		}
+		var res backend.ThemeListResult
+		if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		foundRaw := false
+		for _, item := range res.Items {
+			if item.Slug == "base16" && item.Name == "Clean\x1b[31mEvil" {
+				foundRaw = true
+			}
+		}
+		if !foundRaw {
+			t.Fatalf("expected JSON to preserve raw inline name, got %+v", res.Items)
+		}
+
+		// Unknown theme combined with [colors] base0D token must still succeed under -T json and -T markdown.
+		badThemeCfg := filepath.Join(dir, "bad-theme-colors.toml")
+		if err := os.WriteFile(badThemeCfg, []byte("[ui]\ntheme = \"missing-theme\"\n[colors]\nheading = \"base0D\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, format := range []string{"json", "markdown"} {
+			stdout.Reset()
+			stderr.Reset()
+			if err := ExecuteWith([]string{"--config", badThemeCfg, "-T", format, "config", "get", "appview"}, nil, &stdout, &stderr); err != nil {
+				t.Fatalf("-T %s should defer unknown theme + base0D token error, got %v stderr=%q", format, err, stderr.String())
+			}
+		}
+	})
+
+	t.Run("invalid custom theme shadows built-in preset consistently", func(t *testing.T) {
+		shadowXDG := filepath.Join(dir, "shadow-xdg")
+		shadowThemesDir := filepath.Join(shadowXDG, "tg", "themes")
+		if err := os.MkdirAll(shadowThemesDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(shadowThemesDir, "nord.yaml"), []byte("not: valid: base16"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("XDG_CONFIG_HOME", shadowXDG)
+
+		var stdout, stderr bytes.Buffer
+		if err := ExecuteWith([]string{"config", "themes", "--json"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("config themes --json error = %v stderr=%q", err, stderr.String())
+		}
+		var res backend.ThemeListResult
+		if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		for _, item := range res.Items {
+			if item.Slug == "nord" {
+				t.Fatalf("expected shadowed invalid nord.yaml to hide built-in nord from config themes, got %+v", item)
+			}
+		}
+
+		matches, _ := termui.CompleteThemeFlag(nil, nil, "nor")
+		for _, match := range matches {
+			if strings.HasPrefix(match, "nord\t") || match == "nord" {
+				t.Fatalf("expected shadowed invalid nord.yaml to hide built-in nord from completion, got %v", matches)
+			}
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := ExecuteWith([]string{"--theme", "nord", "config", "get", "ui.theme"}, nil, &stdout, &stderr); err == nil {
+			t.Fatal("expected --theme nord to fail against invalid user nord.yaml")
+		}
+	})
+
+	t.Run("discovery, completion, and markdown config get respect naming and sanitization", func(t *testing.T) {
+		edgeXDG := filepath.Join(dir, "edge-xdg")
+		edgeThemesDir := filepath.Join(edgeXDG, "tg", "themes")
+		if err := os.MkdirAll(edgeThemesDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, filename := range []string{"default.yaml", "base16.yaml", "custom.toml.yaml", "evil\x1b[31m.yaml"} {
+			if err := os.WriteFile(filepath.Join(edgeThemesDir, filename), []byte(userThemeYAML), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("XDG_CONFIG_HOME", edgeXDG)
+
+		var stdout, stderr bytes.Buffer
+		if err := ExecuteWith([]string{"config", "themes", "--json"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("config themes --json error = %v stderr=%q", err, stderr.String())
+		}
+		var res backend.ThemeListResult
+		if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		for _, item := range res.Items {
+			if item.Slug == "custom.toml" || (item.Slug == "default" && item.Source != "built-in") || (item.Slug == "base16" && item.Source != "config") {
+				t.Fatalf("unexpected unselectable custom theme listed: %+v", item)
+			}
+		}
+
+		matches, _ := termui.CompleteThemeFlag(nil, nil, "")
+		for _, match := range matches {
+			if match == "custom.toml" || strings.Contains(match, "\x1b") {
+				t.Fatalf("CompleteThemeFlag leaked unselectable or unsanitized stem %q in %v", match, matches)
+			}
+		}
+
+		// Markdown config get ui.theme must sanitize terminal control sequences in a theme path value.
+		escThemePath := filepath.Join(dir, "safe\x1b[31m.yaml")
+		if err := os.WriteFile(escThemePath, []byte(userThemeYAML), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		stderr.Reset()
+		if err := ExecuteWith([]string{"--theme", escThemePath, "config", "get", "ui.theme", "--markdown"}, nil, &stdout, &stderr); err != nil {
+			t.Fatalf("config get ui.theme --markdown error = %v stderr=%q", err, stderr.String())
+		}
+		if strings.Contains(stdout.String(), "\x1b") {
+			t.Fatalf("config get ui.theme --markdown leaked raw ESC: %q", stdout.String())
 		}
 	})
 }

@@ -132,13 +132,15 @@ func renderAuthMarkdownValue(writer io.Writer, data any) (bool, error) {
 func renderConfigMarkdownValue(writer io.Writer, data any) (bool, error) {
 	switch v := data.(type) {
 	case backend.ConfigSetting:
-		_, err := io.WriteString(writer, MarkdownCode(v.Value)+"\n")
+		_, err := io.WriteString(writer, MarkdownCode(SanitizeTerminalText(v.Value))+"\n")
 		return true, err
 	case *backend.ConfigListResult:
 		return true, renderConfigListMarkdown(writer, v.Items, false)
 	case *backend.ConfigPathResult:
-		_, err := io.WriteString(writer, MarkdownCode(v.Path)+"\n")
+		_, err := io.WriteString(writer, MarkdownCode(SanitizeTerminalText(v.Path))+"\n")
 		return true, err
+	case *backend.ThemeListResult:
+		return true, renderThemeListMarkdown(writer, v)
 	default:
 		return false, nil
 	}
@@ -155,9 +157,9 @@ func renderConfigListMarkdown(writer io.Writer, items []backend.ConfigSetting, s
 	}
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
-		row := []string{markdownCodeTableCell(item.Key), markdownCodeTableCell(item.Value)}
+		row := []string{markdownCodeTableCell(item.Key), markdownCodeTableCell(SanitizeTerminalText(item.Value))}
 		if showOrigin {
-			row = append(row, markdownCodeTableCell(formatConfigOrigin(item)))
+			row = append(row, markdownCodeTableCell(SanitizeTerminalText(formatConfigOrigin(item))))
 		}
 		rows = append(rows, row)
 	}

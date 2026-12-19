@@ -94,7 +94,7 @@ Built-in aliases are always available (and can be overridden):
 
 ## Color labels
 
-Attach semantic labels with `label("name", content)` and style them under `[colors]` (colors and OSC-8 hyperlinks are automatically suppressed when stdout is piped or `NO_COLOR` is set):
+Attach semantic labels with `label("name", content)` and style them under `[colors]` (colors and OSC-8 hyperlinks are automatically suppressed when stdout is piped or `NO_COLOR` is set). When a Base16 theme is active (`ui.theme`, `--theme`, or `[base16]`), the default template palette derives from that scheme and `[colors]` entries may also reference `base00`–`base0F` tokens:
 
 ```toml
 [colors]

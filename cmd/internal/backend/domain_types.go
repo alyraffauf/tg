@@ -768,6 +768,24 @@ type ConfigPathResult struct {
 	Origin string `json:"origin,omitempty"`
 }
 
+// ThemeInfo describes one available terminal color theme.
+type ThemeInfo struct {
+	Slug    string   `json:"slug"`
+	Name    string   `json:"name"`
+	Variant string   `json:"variant"`
+	Source  string   `json:"source"`
+	Author  string   `json:"author,omitempty"`
+	Path    string   `json:"path,omitempty"`
+	Palette []string `json:"palette,omitempty"`
+}
+
+// ThemeListResult is returned by `tg config themes`.
+type ThemeListResult struct {
+	ActiveTheme string      `json:"activeTheme"`
+	ThemesDir   string      `json:"themesDir,omitempty"`
+	Items       []ThemeInfo `json:"items"`
+}
+
 // GitCredentialResult contains credentials for a Git HTTPS request.
 // MatchesRequestedHost is false when the request is not for the current
 // repository's recorded Knot.

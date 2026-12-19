@@ -6,15 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/colorprofile"
 	"github.com/spf13/cobra"
 
 	"github.com/alyraffauf/tg/cmd/internal/app"
 	"github.com/alyraffauf/tg/cmd/internal/backend"
 	"github.com/alyraffauf/tg/cmd/internal/termui"
+	"github.com/alyraffauf/tg/internal/base16"
 )
 
 func TestPipelineRetryCommandFlags(t *testing.T) {
@@ -217,10 +220,12 @@ func TestPipelineLogEventStreamColorPolicyIndependent(t *testing.T) {
 	errEvent := backend.PipelineLogEvent{
 		Data: &backend.PipelineLogData{Workflow: "build", Stream: "stderr", Content: "warn\n"},
 	}
-	if err := renderPipelineLogEventStreams(&stdout, &stderr, outEvent, true, false); err != nil {
+	stdoutCaps := termui.TerminalCaps{Interactive: true, ColorEnabled: true, DarkBackground: true}
+	stderrCaps := termui.TerminalCaps{}
+	if err := renderPipelineLogEventStreams(&stdout, &stderr, outEvent, stdoutCaps, stderrCaps); err != nil {
 		t.Fatal(err)
 	}
-	if err := renderPipelineLogEventStreams(&stdout, &stderr, errEvent, true, false); err != nil {
+	if err := renderPipelineLogEventStreams(&stdout, &stderr, errEvent, stdoutCaps, stderrCaps); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(stdout.String(), "\x1b[") {
@@ -1150,4 +1155,59 @@ func TestSecretDeleteFormats(t *testing.T) {
 			t.Fatalf("markdown = %q", stdout.String())
 		}
 	})
+}
+
+func TestPipelineLogsDownsampleTrueColorForANSI16Profile(t *testing.T) {
+	mocha, ok := base16.LookupPreset("catppuccin-mocha")
+	if !ok {
+		t.Fatal("missing catppuccin-mocha preset")
+	}
+	prevCfg := termui.SetTerminalConfig(termui.TerminalConfig{
+		Color:  termui.ColorAlways,
+		Theme:  mocha.Slug,
+		Base16: &mocha,
+	})
+	t.Cleanup(func() { termui.SetTerminalConfig(prevCfg) })
+
+	origIsTerm := termui.IsTerminal
+	origDetect := termui.DetectColorProfile
+	t.Cleanup(func() {
+		termui.IsTerminal = origIsTerm
+		termui.DetectColorProfile = origDetect
+		termui.TerminalCacheMu.Lock()
+		clear(termui.ColorProfileCache)
+		termui.TerminalCacheMu.Unlock()
+	})
+
+	outFile, err := os.CreateTemp(t.TempDir(), "log-out-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = outFile.Close() }()
+
+	termui.IsTerminal = func(io.Writer) bool { return true }
+	termui.DetectColorProfile = func(*os.File) colorprofile.Profile { return colorprofile.ANSI }
+	termui.TerminalCacheMu.Lock()
+	clear(termui.ColorProfileCache)
+	termui.TerminalCacheMu.Unlock()
+
+	cmd := &cobra.Command{}
+	handler := newPipelineLogEventHandler(cmd, outFile, outFile, termui.ResolvedOutputMode{Kind: termui.OutputHuman})
+	if handleErr := handler(backend.PipelineLogEvent{
+		Data: &backend.PipelineLogData{Workflow: "build", Stream: "stderr", Content: "warn line\n"},
+	}); handleErr != nil {
+		t.Fatalf("handler error = %v", handleErr)
+	}
+
+	raw, err := os.ReadFile(outFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := string(raw)
+	if !strings.Contains(output, "\x1b[") || !strings.Contains(output, "warn line") {
+		t.Fatalf("expected ANSI-styled log output, got %q", output)
+	}
+	if strings.Contains(output, "38;2;") {
+		t.Fatalf("ANSI-16 profile should downsample truecolor RGB sequences, got %q", output)
+	}
 }

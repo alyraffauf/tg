@@ -18,6 +18,13 @@ import (
 	"charm.land/lipgloss/v2"
 	xterm "github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
+
+	"github.com/alyraffauf/tg/internal/base16"
+)
+
+const (
+	ThemeDefault = "default"
+	ThemeBase16  = "base16"
 )
 
 type colorMode string
@@ -102,6 +109,8 @@ type TerminalConfig struct {
 	Color      colorMode
 	Hyperlinks hyperlinksMode
 	Graphics   graphicsMode
+	Theme      string
+	Base16     *base16.Palette
 	Colors     map[string]StyleSpec
 }
 
@@ -110,6 +119,7 @@ func DefaultTerminalConfig() TerminalConfig {
 		Color:      ColorAuto,
 		Hyperlinks: HyperlinksAuto,
 		Graphics:   GraphicsAuto,
+		Theme:      ThemeDefault,
 	}
 }
 
@@ -133,6 +143,13 @@ func SetTerminalConfig(cfg TerminalConfig) TerminalConfig {
 	}
 	if cfg.Graphics == "" {
 		cfg.Graphics = GraphicsAuto
+	}
+	if cfg.Theme == "" {
+		cfg.Theme = ThemeDefault
+	}
+	if cfg.Base16 != nil {
+		cloned := *cfg.Base16
+		cfg.Base16 = &cloned
 	}
 	if cfg.Colors != nil {
 		cfg.Colors = maps.Clone(cfg.Colors)
@@ -236,7 +253,7 @@ func normalizeStyleKey(raw string) string {
 }
 
 //nolint:forbidigo // Viper exposes untyped config maps for [colors]
-func parseColorOverrides(raw map[string]any) (map[string]StyleSpec, error) {
+func parseColorOverrides(raw map[string]any, b16 *base16.Palette) (map[string]StyleSpec, error) {
 	if len(raw) == 0 {
 		return map[string]StyleSpec{}, nil
 	}
@@ -252,7 +269,7 @@ func parseColorOverrides(raw map[string]any) (map[string]StyleSpec, error) {
 		if normalized == "" {
 			return nil, fmt.Errorf("invalid style key colors.%q: key must not be empty", key)
 		}
-		spec, err := parseStyleSpec(key, raw[key])
+		spec, err := parseStyleSpec(key, raw[key], b16)
 		if err != nil {
 			return nil, err
 		}
@@ -264,22 +281,22 @@ func parseColorOverrides(raw map[string]any) (map[string]StyleSpec, error) {
 }
 
 //nolint:forbidigo // TOML config tables expose untyped values for [colors] entries
-func parseStyleSpec(key string, raw any) (StyleSpec, error) {
+func parseStyleSpec(key string, raw any, b16 *base16.Palette) (StyleSpec, error) {
 	if value, ok := raw.(string); ok {
-		fg, err := parseConfigColor(value)
+		fg, err := parseConfigColorWithPalette(value, b16)
 		if err != nil {
 			return StyleSpec{}, fmt.Errorf("invalid color for colors.%q: %w", key, err)
 		}
 		return StyleSpec{Fg: fg}, nil
 	}
 	if table, ok := asConfigTable(raw); ok {
-		return parseStyleTable(key, table)
+		return parseStyleTable(key, table, b16)
 	}
 	return StyleSpec{}, fmt.Errorf("invalid style for colors.%q: expected a color string or style table", key)
 }
 
 //nolint:forbidigo // Viper exposes untyped table entries for [colors] style tables
-func parseStyleTable(key string, table map[string]any) (StyleSpec, error) {
+func parseStyleTable(key string, table map[string]any, b16 *base16.Palette) (StyleSpec, error) {
 	var spec StyleSpec
 	fields := make([]string, 0, len(table))
 	for field := range table {
@@ -288,7 +305,7 @@ func parseStyleTable(key string, table map[string]any) (StyleSpec, error) {
 	slices.Sort(fields)
 
 	for _, field := range fields {
-		if err := applyStyleTableField(&spec, key, field, table[field]); err != nil {
+		if err := applyStyleTableField(&spec, key, field, table[field], b16); err != nil {
 			return StyleSpec{}, err
 		}
 	}
@@ -296,18 +313,18 @@ func parseStyleTable(key string, table map[string]any) (StyleSpec, error) {
 }
 
 //nolint:forbidigo // Viper exposes untyped style table field values
-func applyStyleTableField(spec *StyleSpec, key, field string, rawValue any) error {
+func applyStyleTableField(spec *StyleSpec, key, field string, rawValue any, b16 *base16.Palette) error {
 	name := strings.ToLower(strings.TrimSpace(field))
 	switch name {
 	case "fg":
-		parsed, err := parseColorField(key, "fg", rawValue)
+		parsed, err := parseColorField(key, "fg", rawValue, b16)
 		if err != nil {
 			return err
 		}
 		spec.Fg = parsed
 		return nil
 	case "bg":
-		parsed, err := parseColorField(key, "bg", rawValue)
+		parsed, err := parseColorField(key, "bg", rawValue, b16)
 		if err != nil {
 			return err
 		}
@@ -335,12 +352,12 @@ func applyStyleTableField(spec *StyleSpec, key, field string, rawValue any) erro
 }
 
 //nolint:forbidigo // Viper exposes untyped style table field values
-func parseColorField(key, field string, raw any) (StyleColor, error) {
+func parseColorField(key, field string, raw any, b16 *base16.Palette) (StyleColor, error) {
 	str, ok := raw.(string)
 	if !ok {
 		return StyleColor{}, fmt.Errorf("invalid %s for colors.%q: expected a color string", field, key)
 	}
-	parsed, err := parseConfigColor(str)
+	parsed, err := parseConfigColorWithPalette(str, b16)
 	if err != nil {
 		return StyleColor{}, fmt.Errorf("invalid %s for colors.%q: %w", field, key, err)
 	}
@@ -357,10 +374,21 @@ func parseBoolField(key, field string, raw any) (*bool, error) {
 }
 
 func parseConfigColor(raw string) (StyleColor, error) {
+	return parseConfigColorWithPalette(raw, nil)
+}
+
+func parseConfigColorWithPalette(raw string, b16 *base16.Palette) (StyleColor, error) {
 	trimmed := strings.TrimSpace(raw)
 	lower := strings.ToLower(trimmed)
 	if lower == "default" {
 		return StyleColor{Set: true, isDefault: true}, nil
+	}
+	if _, ok := base16.SlotIndex(lower); ok {
+		if b16 == nil {
+			return StyleColor{}, fmt.Errorf("%q requires a base16 theme", raw)
+		}
+		c, _ := b16.Slot(lower)
+		return StyleColor{Set: true, Color: c}, nil
 	}
 	if strings.HasPrefix(trimmed, "#") {
 		rgba, ok := parseHexColor(trimmed)
