@@ -3,7 +3,7 @@
     <p>A command-line client for <a href="https://tangled.org">Tangled</a>, the git forge built on atproto.</p>
 </div>
 
-![A tg terminal session listing and viewing labeled issues on tangled.org/core, browsing and inspecting pull requests, searching repositories across Knots, and checking Spindle pipeline status.](assets/demo.gif)
+![In Ghostty, tg lists issues and pull requests, pipes issue data to jq, shows CI checks and contributor activity, and renders the README with links and code blocks.](assets/demo.gif)
 
 `tg` is an analogue to the GitHub CLI (`gh`). It reads from the Bobbin appview and writes through authenticated PDS records and Knot RPCs.
 
