@@ -25,6 +25,11 @@ func TestLoadConfigTerminalUIPrecedence(t *testing.T) {
 			wantGraphics:   GraphicsAuto,
 		},
 		{
+			name:      "static graphics keep images without animation",
+			env:       map[string]string{"TG_GRAPHICS": "static"},
+			wantColor: ColorAuto, wantHyperlinks: HyperlinksAuto, wantGraphics: graphicsStatic,
+		},
+		{
 			name: "config file [ui] section",
 			cfg: `[ui]
 color = "always"

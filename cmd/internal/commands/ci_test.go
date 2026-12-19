@@ -267,6 +267,53 @@ func TestRenderSpindleInfoAndMarkdown(t *testing.T) {
 	}
 }
 
+func TestCommitStatusShowsWorkflowCountsOnce(t *testing.T) {
+	oldTerm, oldWidth := termui.IsTerminal, termui.TerminalWidth
+	t.Cleanup(func() { termui.IsTerminal, termui.TerminalWidth = oldTerm, oldWidth })
+	termui.IsTerminal = func(io.Writer) bool { return true }
+	termui.TerminalWidth = func(io.Writer) int { return 100 }
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	renderPipelineStatuses(&out, &backend.PipelineStatusesResult{Items: []backend.PipelineCommitStatus{
+		{Commit: "0123456", State: "running", Pipeline: &backend.Pipeline{ID: "pipe1", Workflows: []backend.PipelineWorkflow{{Status: "failed"}, {Status: "running"}}}},
+		{Commit: "abcdef0", State: "pending", Pipeline: &backend.Pipeline{ID: "pipe2"}},
+	}})
+	text := out.String()
+	if strings.Count(text, "running") != 1 || !strings.Contains(text, "1 failed") || !strings.Contains(text, "pending") || strings.Contains(text, "STATE") {
+		t.Fatalf("expected one workflow summary and a fallback for a pending pipeline:\n%s", text)
+	}
+}
+
+func TestNarrowPipelineStatusKeepsRunningState(t *testing.T) {
+	oldTerm, oldWidth := termui.IsTerminal, termui.TerminalWidth
+	t.Cleanup(func() { termui.IsTerminal, termui.TerminalWidth = oldTerm, oldWidth })
+	termui.IsTerminal = func(io.Writer) bool { return true }
+	termui.TerminalWidth = func(io.Writer) int { return 36 }
+	t.Setenv("NO_COLOR", "1")
+	run := backend.Pipeline{ID: "3n4xud2vmn722", Commit: "a0c2a83", Workflows: []backend.PipelineWorkflow{{Status: "failed"}, {Status: "running"}}}
+	var out bytes.Buffer
+	renderPipelineStatuses(&out, &backend.PipelineStatusesResult{Items: []backend.PipelineCommitStatus{
+		{Commit: run.Commit, State: "running", Pipeline: &run},
+	}})
+	RenderPipelineList(&out, []backend.Pipeline{run})
+	renderPipelineTable(&out, []backend.Pipeline{run}, true)
+	if strings.Count(out.String(), "● running") != 3 || strings.Count(out.String(), run.ID) != 3 {
+		t.Fatalf("expected active pipeline ID and status in all three tables:\n%s", out.String())
+	}
+}
+
+func TestCommitStatusStylesFallback(t *testing.T) {
+	old := termui.SetTerminalConfig(termui.TerminalConfig{Color: termui.ColorAlways})
+	t.Cleanup(func() { termui.SetTerminalConfig(old) })
+	var out bytes.Buffer
+	renderPipelineStatuses(&out, &backend.PipelineStatusesResult{Items: []backend.PipelineCommitStatus{
+		{Commit: "abcdef0", State: "\x1b[2Jpending", Pipeline: &backend.Pipeline{ID: "pipe2"}},
+	}})
+	if !strings.Contains(out.String(), "○ pending\x1b[") || strings.Contains(out.String(), "\x1b[2J") {
+		t.Fatalf("expected a sanitized and styled pending status, got %q", out.String())
+	}
+}
+
 func TestRenderPipelineStatusesPlainAndMarkdown(t *testing.T) {
 	result := &backend.PipelineStatusesResult{
 		Items: []backend.PipelineCommitStatus{{
@@ -294,7 +341,7 @@ func TestRenderPipelineStatusesPlainAndMarkdown(t *testing.T) {
 	if err := termui.RenderPipelineStatusesMarkdown(&md, result); err != nil {
 		t.Fatalf("renderPipelineStatusesMarkdown() error = %v", err)
 	}
-	for _, want := range []string{"| Commit | Pipeline | State | Status | Created |", "`0123456`", "`pipe1`", "failed"} {
+	for _, want := range []string{"| Commit | Pipeline | Status | Workflows | Created |", "`0123456`", "`pipe1`", "failed"} {
 		if !strings.Contains(md.String(), want) {
 			t.Errorf("markdown output missing %q:\n%s", want, md.String())
 		}

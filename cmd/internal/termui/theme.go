@@ -216,7 +216,7 @@ func resolveCapsGraphics(mode graphicsMode, caps TerminalCaps) bool {
 		return false
 	case graphicsKitty:
 		return capable
-	case GraphicsAuto, "":
+	case GraphicsAuto, graphicsStatic, "":
 		return capable && supportsKittyGraphics()
 	default:
 		return false
@@ -857,7 +857,7 @@ func (theme UITheme) RenderSummaryFooter(parts ...string) string {
 		if strings.Contains(part, "\x1b[") {
 			clean = append(clean, part)
 		} else {
-			clean = append(clean, theme.Muted.Render(part))
+			clean = append(clean, theme.Title.Render(part))
 		}
 	}
 	if len(clean) == 0 {
@@ -1348,6 +1348,30 @@ func supportsKittyGraphics() bool {
 	return false
 }
 
+// Static Kitty placements predate animation support in Ghostty. An unknown
+// version still gets a poster, including over SSH where version info may be lost.
+func animateReadmeGIFs() bool {
+	mode := GetTerminalConfig().Graphics
+	if mode != GraphicsAuto {
+		return mode == graphicsKitty
+	}
+	term, _ := LookupEnv("TERM")
+	if term == "xterm-kitty" {
+		return true
+	}
+	program, _ := LookupEnv("TERM_PROGRAM")
+	isGhostty := program == "ghostty" || (term == "xterm-ghostty" && program == "")
+	if !isGhostty {
+		return false
+	}
+	version, _ := LookupEnv("TERM_PROGRAM_VERSION")
+	major, rest, _ := strings.Cut(version, ".")
+	minor, _, _ := strings.Cut(rest, ".")
+	majorNum, majorErr := strconv.Atoi(major)
+	minorNum, minorErr := strconv.Atoi(minor)
+	return majorErr == nil && minorErr == nil && (majorNum > 1 || majorNum == 1 && minorNum >= 4)
+}
+
 // kittyImageID deterministically maps key to a 24-bit non-zero Kitty image ID
 // so it can be encoded as an RGB foreground color on Unicode placeholder cells.
 func kittyImageID(key string) uint32 {
@@ -1402,6 +1426,25 @@ type AvatarSet struct {
 	ids   map[string]uint32
 	pngs  map[string][]byte
 	order []string
+}
+
+// RenderWithAvatars measures the text layout before bypassing the default pager.
+// Only the rendering callback can run twice. Keep warnings and requests outside it.
+func RenderWithAvatars(ctx context.Context, writer io.Writer, fetcher AvatarFetcher, dids []string, render func(*AvatarSet)) {
+	target := writer
+	if buf, ok := writer.(*terminalBuffer); ok && buf.implicitPager && len(dids) > 0 && fetcher != nil && DetectTerminalCaps(buf.target).graphicsEnabled {
+		start := buf.Len()
+		render(nil)
+		if !buf.fits() && !buf.directGraphics {
+			return
+		}
+		buf.directGraphics = true
+		buf.Truncate(start)
+		target = buf.target
+	}
+	avatars := LoadAvatarsForWriter(ctx, fetcher, target, dids)
+	avatars.Transmit(writer)
+	render(avatars)
 }
 
 func LoadAvatarsForWriter(ctx context.Context, fetcher AvatarFetcher, writer io.Writer, dids []string) *AvatarSet {
@@ -1542,6 +1585,13 @@ func (t *TransientOutput) Erase() {
 	}
 	_, _ = io.WriteString(t.out, sequence+ansi.EraseScreenBelow)
 	t.rows, t.column = 0, 0
+}
+
+func (t *TransientOutput) occupiedRows() int {
+	if t.column > 0 {
+		return t.rows + 1
+	}
+	return t.rows
 }
 
 // count advances the tracked cursor position over p, wrapping at the

@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/alyraffauf/tg/cmd/internal/backend"
+	"github.com/alyraffauf/tg/cmd/internal/termui/readme"
 	"github.com/alyraffauf/tg/internal/base16"
 )
 
@@ -21,6 +22,7 @@ type ListColumn string
 
 const (
 	ColumnRkey      = "rkey"
+	columnID        = "id" // Short heading for the same key in default terminal output.
 	columnState     = "state"
 	ColumnTitle     = "title"
 	ColumnAuthor    = "author"
@@ -33,7 +35,8 @@ const (
 )
 
 const (
-	narrowListBreakpoint = 64
+	narrowListBreakpoint = 36
+	authorListBreakpoint = 60
 	mediumListBreakpoint = 92
 	wideListBreakpoint   = 118
 	listColumnGap        = 2
@@ -137,7 +140,7 @@ func (column ListColumn) header() string {
 
 func (column ListColumn) plainValue(item backend.Item) string {
 	switch column {
-	case ColumnRkey:
+	case ColumnRkey, columnID:
 		return sanitizeSingleLine(item.Rkey)
 	case columnState:
 		return sanitizeSingleLine(item.State)
@@ -180,10 +183,10 @@ func itemBranchSummary(item backend.Item) string {
 // colored label badges, and width-aware column sizing; piped output uses
 // plain tab-aligned columns.
 func RenderListWithColumns(writer io.Writer, items []backend.Item, columns []ListColumn, emptyMessage string) {
-	RenderListWithColumnsAndAvatars(writer, items, columns, nil, emptyMessage)
+	RenderListWithColumnsAndAvatars(writer, items, columns, nil, backend.TicketKindIssue, emptyMessage)
 }
 
-func RenderListWithColumnsAndAvatars(writer io.Writer, items []backend.Item, columns []ListColumn, avatars *AvatarSet, emptyMessage string) {
+func RenderListWithColumnsAndAvatars(writer io.Writer, items []backend.Item, columns []ListColumn, avatars *AvatarSet, kind backend.TicketKind, emptyMessage string) {
 	if len(items) == 0 {
 		_, _ = fmt.Fprintln(writer, emptyMessage)
 		return
@@ -207,7 +210,7 @@ func RenderListWithColumnsAndAvatars(writer io.Writer, items []backend.Item, col
 
 	activeColumns := columns
 	if len(activeColumns) == 0 {
-		activeColumns = defaultInteractiveColumns(items, caps.Width)
+		activeColumns = defaultInteractiveColumns(kind, caps.Width)
 	}
 	if caps.Width > 0 && !columnsFitSingleLine(activeColumns, caps.Width) {
 		_ = WriteStyledWithCaps(writer, caps, renderNarrowExplicitItemList(items, activeColumns, theme, avatars, caps.Width))
@@ -216,7 +219,16 @@ func RenderListWithColumnsAndAvatars(writer io.Writer, items []backend.Item, col
 	_ = WriteStyledWithCaps(writer, caps, renderRuledItemList(items, activeColumns, theme, avatars, caps.Width))
 }
 
-func ItemAuthorDIDs(items []backend.Item) []string {
+// ListAuthorDIDs skips profile lookups when a table omits the author.
+func ListAuthorDIDs(out io.Writer, items []backend.Item, columns []ListColumn) []string {
+	width := DetectTerminalCaps(out).Width
+	if len(columns) == 0 {
+		if width >= narrowListBreakpoint && width < authorListBreakpoint {
+			return nil
+		}
+	} else if !slices.Contains(columns, ColumnAuthor) {
+		return nil
+	}
 	dids := make([]string, 0, len(items))
 	for _, item := range items {
 		if item.Author.DID != "" {
@@ -250,27 +262,23 @@ func renderPipedItemList(writer io.Writer, items []backend.Item, columns []ListC
 	RenderPlainTable(writer, header, rows)
 }
 
-func defaultInteractiveColumns(items []backend.Item, width int) []ListColumn {
-	hasLabels := slices.ContainsFunc(items, func(item backend.Item) bool {
-		return len(item.Labels) > 0
-	})
-	switch {
-	case width > 0 && width < mediumListBreakpoint:
-		if hasLabels {
-			return []ListColumn{ColumnRkey, ColumnTitle, columnState, columnLabels}
-		}
-		return []ListColumn{ColumnRkey, ColumnTitle, columnState, ColumnAuthor}
-	case width > 0 && width < wideListBreakpoint:
-		if hasLabels {
-			return []ListColumn{ColumnRkey, ColumnTitle, columnState, ColumnAuthor, columnLabels}
-		}
-		return []ListColumn{ColumnRkey, ColumnTitle, columnState, ColumnAuthor, columnUpdated}
-	default:
-		if hasLabels {
-			return []ListColumn{ColumnRkey, ColumnTitle, columnState, ColumnAuthor, columnUpdated, columnLabels}
-		}
-		return []ListColumn{ColumnRkey, ColumnTitle, columnState, ColumnAuthor, columnUpdated}
+// Only the terminal width and command determine the default columns. A
+// different page, an empty label set or a missing branch must not move them.
+func defaultInteractiveColumns(kind backend.TicketKind, width int) []ListColumn {
+	if width <= 0 {
+		width = DefaultTerminalWidth
 	}
+	columns := []ListColumn{columnID, columnState, ColumnTitle}
+	if width >= authorListBreakpoint {
+		columns = append(columns, ColumnAuthor, columnLabels)
+	}
+	if width >= wideListBreakpoint && kind == backend.TicketKindPull {
+		columns = append(columns, columnBranch)
+	}
+	if width >= mediumListBreakpoint {
+		columns = append(columns, columnUpdated)
+	}
+	return columns
 }
 
 func renderRuledItemList(items []backend.Item, columns []ListColumn, theme UITheme, avatars *AvatarSet, maxWidth int) string {
@@ -301,10 +309,7 @@ func renderRuledItemList(items []backend.Item, columns []ListColumn, theme UIThe
 				builder.WriteString(gap)
 			}
 			cell := renderListCell(item, column, theme, avatars, width)
-			if colIndex < len(columns)-1 {
-				cell = padCellRight(cell, width)
-			}
-			builder.WriteString(cell)
+			builder.WriteString(alignTableCell(cell, width, colIndex, len(columns), column == columnID))
 		}
 		builder.WriteByte('\n')
 	}
@@ -312,27 +317,13 @@ func renderRuledItemList(items []backend.Item, columns []ListColumn, theme UIThe
 }
 
 func formatListHeaderRow(columns []ListColumn, widths []int, theme UITheme, gap string) string {
-	headerStyle := theme.Muted
-	if theme.Caps.ColorEnabled {
-		headerStyle = headerStyle.Bold(true)
+	header := make([]string, len(columns))
+	rightAlign := make([]bool, len(columns))
+	for i, column := range columns {
+		header[i] = column.header()
+		rightAlign[i] = column == columnID
 	}
-	var builder strings.Builder
-	for colIndex, column := range columns {
-		width := widths[colIndex]
-		if width <= 0 {
-			continue
-		}
-		if colIndex > 0 {
-			builder.WriteString(gap)
-		}
-		label := TruncateDisplayWidth(column.header(), width)
-		cell := headerStyle.Render(label)
-		if colIndex < len(columns)-1 {
-			cell = padCellRight(cell, width)
-		}
-		builder.WriteString(cell)
-	}
-	return builder.String()
+	return formatRuledTableHeader(header, widths, theme, RuledTableOptions{RightAlign: rightAlign}, gap)
 }
 
 // renderNarrowExplicitItemList stacks explicitly selected columns in order
@@ -383,13 +374,11 @@ func renderNarrowItemList(items []backend.Item, theme UITheme, avatars *AvatarSe
 			builder.WriteString(bar + " " + theme.Identifier.Render(combined) + "\n")
 		}
 
-		title := theme.Title.Render(TruncateDisplayWidth(item.Title, contentWidth))
+		title := renderListCell(item, ColumnTitle, theme, avatars, contentWidth)
 		builder.WriteString(bar + " " + title + "\n")
 
 		secondary := renderNarrowSecondaryLine(item, theme, avatars, contentWidth)
-		if secondary != "" {
-			builder.WriteString(bar + " " + secondary + "\n")
-		}
+		builder.WriteString(bar + " " + secondary + "\n")
 	}
 	return builder.String()
 }
@@ -406,62 +395,51 @@ func renderStateAccentBar(state string, theme UITheme) string {
 }
 
 func renderNarrowSecondaryLine(item backend.Item, theme UITheme, avatars *AvatarSet, budget int) string {
-	if budget <= 0 {
-		return ""
+	if budget < 6 {
+		return renderListCell(item, ColumnAuthor, theme, avatars, budget)
 	}
-
-	metaParts := make([]string, 0, 2)
-	if author := sanitizeSingleLine(item.Author.Handle); author != "" {
-		metaParts = append(metaParts, author)
-	}
-	if date := ShortDate(item.UpdatedAt); date != "" {
-		metaParts = append(metaParts, date)
-	}
-	metaPlain := strings.Join(metaParts, " · ")
-
-	hasMeta := metaPlain != ""
-	hasLabels := len(item.Labels) > 0
-	if !hasMeta && !hasLabels {
-		return ""
-	}
-
-	ph := avatars.Placeholder(item.Author.DID)
-	if hasMeta && !hasLabels {
-		if ph != "" && budget > 4 {
-			return ph + " " + theme.Muted.Render(TruncateDisplayWidth(metaPlain, budget-3))
-		}
-		return theme.Muted.Render(TruncateDisplayWidth(metaPlain, budget))
-	}
-	if !hasMeta && hasLabels {
-		return theme.renderLabelBadges(item.Labels, budget)
-	}
-
-	// On narrow screens, show author + badges if both fit; otherwise prefer badges.
-	return renderNarrowAuthorWithBadges(item, theme, ph, budget)
+	authorWidth := budget * 3 / 5
+	author := renderListCell(item, ColumnAuthor, theme, avatars, authorWidth)
+	labels := renderListCell(item, columnLabels, theme, avatars, budget-authorWidth-2)
+	return padCellRight(author, authorWidth) + "  " + labels
 }
 
-func renderNarrowAuthorWithBadges(item backend.Item, theme UITheme, ph string, budget int) string {
-	authorPlain := sanitizeSingleLine(item.Author.Handle)
-	if authorPlain == "" {
-		return theme.renderLabelBadges(item.Labels, budget)
+// Reserve predictable positions even when a page contains only short titles.
+// Keep enough space for a full ID and state. The title takes the remaining cells.
+func defaultListWidths(items []backend.Item, columns []ListColumn, width int) []int {
+	idWidth, stateWidth := 4, lipgloss.Width(StateLabelWithSymbol("completed"))
+	for _, item := range items {
+		idWidth = max(idWidth, lipgloss.Width(SanitizeTerminalText(item.Rkey)))
+		stateWidth = max(stateWidth, lipgloss.Width(StateLabelWithSymbol(SanitizeTerminalText(item.State))))
 	}
-	authorPrefix := ""
-	prefixWidth := 0
-	if ph != "" && budget > 12 {
-		authorPrefix = ph + " "
-		prefixWidth = 3
+	widths := []int{idWidth, stateWidth, 0}
+	if slices.Contains(columns, ColumnAuthor) {
+		// Allow room for a portrait and a handle, then a compact badge.
+		widths = append(widths, min(maxAuthorColumnWidth, width/4+1), min(18, width/7))
 	}
-	authorBudget := max(1, min(lipgloss.Width(authorPlain), max(8, budget/2)-prefixWidth))
-	authorText := authorPrefix + theme.Muted.Render(TruncateDisplayWidth(authorPlain, authorBudget))
-	remaining := budget - lipgloss.Width(authorText) - 2
-	if remaining < 8 {
-		return theme.renderLabelBadges(item.Labels, budget)
+	available := width - listColumnGap*(len(columns)-1)
+	if slices.Contains(columns, columnBranch) {
+		branchWidth := available - sumInts(widths) - minTitleColumnWidth - len(time.DateOnly)
+		widths = append(widths, max(len("BRANCH"), min(maxBranchColumnWidth, branchWidth)))
 	}
-	badges := theme.renderLabelBadges(item.Labels, remaining)
-	return authorText + "  " + badges
+	if slices.Contains(columns, columnUpdated) {
+		widths = append(widths, len(time.DateOnly))
+	}
+	// Take space from optional columns first. In a three-column pane the
+	// title alone can shrink so that the ticket ID remains copyable.
+	widths[2] = max(1, available-sumInts(widths))
+	if len(columns) > 3 && widths[2] < 14 {
+		widths[2] = 14
+		shrinkFlexibleListColumns(columns, widths, available)
+	}
+	trimWidestListColumns(widths, available)
+	return widths
 }
 
 func computeListColumnWidths(items []backend.Item, columns []ListColumn, theme UITheme, avatars *AvatarSet, maxWidth int) []int {
+	if maxWidth > 0 && len(columns) > 0 && columns[0] == columnID {
+		return defaultListWidths(items, columns, maxWidth)
+	}
 	widths := naturalListColumnWidths(items, columns, theme, avatars)
 	if maxWidth <= 0 {
 		return widths
@@ -506,7 +484,7 @@ func capListColumnWidths(columns []ListColumn, widths []int) {
 			if widths[colIndex] > maxBranchColumnWidth {
 				widths[colIndex] = maxBranchColumnWidth
 			}
-		case ColumnRkey, columnState, ColumnTitle, ColumnAssignees, columnUpdated, columnCreated, columnLabels, columnComments:
+		case columnID, ColumnRkey, columnState, ColumnTitle, ColumnAssignees, columnUpdated, columnCreated, columnLabels, columnComments:
 		}
 	}
 }
@@ -553,8 +531,13 @@ func shrinkFlexibleListColumns(columns []ListColumn, widths []int, available int
 			continue
 		}
 		floor := 10
-		if candidate == ColumnTitle {
+		switch candidate {
+		case ColumnTitle:
 			floor = 14
+		case columnLabels:
+			floor = len("LABELS")
+		case ColumnAuthor:
+			floor = 8
 		}
 		if reducible := widths[idx] - floor; reducible > 0 {
 			widths[idx] -= min(excess, reducible)
@@ -585,12 +568,12 @@ func naturalCellWidth(item backend.Item, column ListColumn, theme UITheme, avata
 	case columnState:
 		return lipgloss.Width(StateLabelWithSymbol(sanitizeSingleLine(item.State)))
 	case ColumnAuthor:
-		width := lipgloss.Width(column.plainValue(item))
+		width := lipgloss.Width(SanitizeTerminalText(AuthorDisplay(item.Author)))
 		if avatars.Has(item.Author.DID) {
 			width += 3
 		}
 		return width
-	case ColumnRkey, ColumnTitle, ColumnAssignees, columnUpdated, columnCreated, columnComments, columnBranch:
+	case columnID, ColumnRkey, ColumnTitle, ColumnAssignees, columnUpdated, columnCreated, columnComments, columnBranch:
 		return lipgloss.Width(column.plainValue(item))
 	default:
 		return lipgloss.Width(column.plainValue(item))
@@ -600,9 +583,12 @@ func naturalCellWidth(item backend.Item, column ListColumn, theme UITheme, avata
 func renderListCell(item backend.Item, column ListColumn, theme UITheme, avatars *AvatarSet, width int) string {
 	switch column {
 	case columnLabels:
+		if len(item.Labels) == 0 {
+			return theme.Title.Render("—")
+		}
 		return theme.renderLabelBadges(item.Labels, width)
 	case columnState:
-		label := TruncateDisplayWidth(StateLabelWithSymbol(item.State), width)
+		label := TruncateDisplayWidth(StateLabelWithSymbol(SanitizeTerminalText(item.State)), width)
 		if !theme.Caps.ColorEnabled {
 			return label
 		}
@@ -610,20 +596,22 @@ func renderListCell(item backend.Item, column ListColumn, theme UITheme, avatars
 			return style.Render(label)
 		}
 		return theme.Muted.Render(label)
-	case ColumnRkey:
-		return theme.Identifier.Render(TruncateDisplayWidth(column.plainValue(item), width))
-	case ColumnTitle:
-		return theme.Title.Render(TruncateDisplayWidth(column.plainValue(item), width))
+	case ColumnRkey, columnID:
+		return theme.Identifier.Render(TruncateDisplayWidth(SanitizeTerminalText(column.plainValue(item)), width))
 	case ColumnAuthor:
-		plain := column.plainValue(item)
+		plain := SanitizeTerminalText(AuthorDisplay(item.Author))
 		if ph := avatars.Placeholder(item.Author.DID); ph != "" && width > 3 {
-			return ph + " " + theme.Muted.Render(TruncateDisplayWidth(plain, width-3))
+			return ph + " " + theme.Title.Render(TruncateDisplayWidth(plain, width-3))
 		}
-		return theme.Muted.Render(TruncateDisplayWidth(plain, width))
-	case ColumnAssignees, columnUpdated, columnCreated, columnComments, columnBranch:
-		return theme.Muted.Render(TruncateDisplayWidth(column.plainValue(item), width))
+		return theme.Title.Render(TruncateDisplayWidth(plain, width))
+	case ColumnTitle, ColumnAssignees, columnUpdated, columnCreated, columnComments, columnBranch:
+		value := SanitizeTerminalText(column.plainValue(item))
+		if value == "" {
+			return theme.Title.Render("—")
+		}
+		return theme.Title.Render(TruncateDisplayWidth(value, width))
 	default:
-		return TruncateDisplayWidth(column.plainValue(item), width)
+		return TruncateDisplayWidth(SanitizeTerminalText(column.plainValue(item)), width)
 	}
 }
 
@@ -677,17 +665,16 @@ func RenderListSummaryFooter(writer io.Writer, result *backend.ItemListResult, p
 		}
 		parts = append(parts, fmt.Sprintf("%d open · %d closed · %d %s", counts.Open, counts.Closed, counts.Completed, completedLabel))
 	}
-	if len(parts) == 0 {
-		return
-	}
-	theme := NewTheme(caps)
-	_ = WriteStyledWithCaps(writer, caps, "\n"+theme.Muted.Render(strings.Join(parts, " · "))+"\n")
+	_ = WriteStyledWithCaps(writer, caps, NewTheme(caps).RenderSummaryFooter(parts...))
 }
 
 type RuledTableOptions struct {
 	RightAlign  []bool
 	FlexColumns []int
 	PreStyled   []bool
+	// CompactCell can replace a cell that would be truncated. Return "" to
+	// keep the original. The replacement uses the same styling as the column.
+	CompactCell func(row, column int) string
 }
 
 // ShortDate renders an ISO 8601 timestamp as the date in the user's timezone.
@@ -713,6 +700,12 @@ func LocalTimestamp(timestamp string) string {
 // column styling; when piped or redirected it falls back to a plain
 // tab-aligned table. emptyMessage is shown when rows is empty.
 func RenderTable(writer io.Writer, header []string, rows [][]string, emptyMessage string) {
+	RenderTableWithPlainOrder(writer, header, rows, emptyMessage)
+}
+
+// RenderTableWithPlainOrder keeps the established order for pipes while
+// letting commands declare headers and values in terminal reading order.
+func RenderTableWithPlainOrder(writer io.Writer, header []string, rows [][]string, emptyMessage string, plainOrder ...int) {
 	if len(rows) == 0 {
 		_, _ = fmt.Fprintln(writer, emptyMessage)
 		return
@@ -724,14 +717,25 @@ func RenderTable(writer io.Writer, header []string, rows [][]string, emptyMessag
 		return
 	}
 
-	RenderPlainTable(writer, header, rows)
+	RenderPlainTable(writer, header, rows, plainOrder...)
 }
 
-func RenderPlainTable(writer io.Writer, header []string, rows [][]string) {
+// RenderPlainTable applies the same optional column order to the header and every row.
+func RenderPlainTable(writer io.Writer, header []string, rows [][]string, order ...int) {
 	tw := tabwriter.NewWriter(writer, 0, 0, 3, ' ', tabwriter.TabIndent)
-	_, _ = fmt.Fprintln(tw, strings.Join(header, "\t"))
-	for _, row := range rows {
+	fields := make([]string, len(order))
+	write := func(row []string) {
+		if len(order) > 0 {
+			for i, index := range order {
+				fields[i] = row[index]
+			}
+			row = fields
+		}
 		_, _ = fmt.Fprintln(tw, strings.Join(row, "\t"))
+	}
+	write(header)
+	for _, row := range rows {
+		write(row)
 	}
 	_ = tw.Flush()
 }
@@ -778,10 +782,6 @@ func FormatRuledTable(header []string, rows [][]string, theme UITheme, opts Rule
 }
 
 func formatRuledTableHeader(header []string, widths []int, theme UITheme, opts RuledTableOptions, gap string) string {
-	headerStyle := theme.Muted
-	if theme.Caps.ColorEnabled {
-		headerStyle = headerStyle.Bold(true)
-	}
 	var builder strings.Builder
 	for colIndex, title := range header {
 		width := widths[colIndex]
@@ -792,14 +792,14 @@ func formatRuledTableHeader(header []string, widths []int, theme UITheme, opts R
 			builder.WriteString(gap)
 		}
 		label := TruncateDisplayWidth(title, width)
-		cell := headerStyle.Render(label)
+		cell := theme.Heading.Render(label)
 		cell = alignTableCell(cell, width, colIndex, len(header), tableColumnRightAligned(header, colIndex, opts))
 		builder.WriteString(cell)
 	}
 	return builder.String()
 }
 
-func formatRuledTableRow(header, row []string, _ int, widths []int, theme UITheme, opts RuledTableOptions, gap string) string {
+func formatRuledTableRow(header, row []string, rowIndex int, widths []int, theme UITheme, opts RuledTableOptions, gap string) string {
 	var builder strings.Builder
 	for colIndex := range header {
 		width := widths[colIndex]
@@ -814,6 +814,15 @@ func formatRuledTableRow(header, row []string, _ int, widths []int, theme UIThem
 			raw = row[colIndex]
 		}
 		text, preStyled := tableCellText(opts, colIndex, raw)
+		if opts.CompactCell != nil && lipgloss.Width(text) > width {
+			if compact := opts.CompactCell(rowIndex, colIndex); compact != "" {
+				text, preStyled = tableCellText(opts, colIndex, compact)
+			}
+		}
+		// Keep unselected marker columns blank. Other empty cells denote missing data.
+		if text == "" && header[colIndex] != "ACTIVE" && header[colIndex] != "DEFAULT" {
+			text = "—"
+		}
 		cell := RenderRuledTableCell(header[colIndex], text, width, theme, preStyled)
 		cell = alignTableCell(cell, width, colIndex, len(header), tableColumnRightAligned(header, colIndex, opts))
 		builder.WriteString(cell)
@@ -955,7 +964,7 @@ func styleTableCellValue(columnHeader, raw, plain string, theme UITheme) string 
 	switch columnName {
 	case "title", "account", "name", "filename", "workflow", "handle", "branch", "tag", "collaborator", "editor", "month", "remote":
 		return theme.Bold.Render(plain)
-	case "subject", "trigger", "description":
+	case "subject", "trigger", "description", "author", "added by":
 		return theme.Title.Render(plain)
 	case "id", "rkey", "pipeline", "uri", "service", "round":
 		return theme.Identifier.Render(plain)
@@ -963,9 +972,9 @@ func styleTableCellValue(columnHeader, raw, plain string, theme UITheme) string 
 		return theme.CommitHash.Render(plain)
 	case "change":
 		return theme.Symlink.Render(plain)
-	case "did", "method", "knot", "host", "author", "added by", "type", "endpoint", "key", "cid",
+	case "did", "method", "knot", "host", "type", "endpoint", "key", "cid",
 		"updated", "created", "added", "date", "committed", "started", "finished", "effective", "size", "age", "last commit":
-		return styleMutedOrDash(raw, plain, theme)
+		return theme.Title.Render(plain)
 	case "commits", "commit repos", "issues", "prs", "repos":
 		if strings.TrimSpace(raw) == "0" {
 			return theme.Subtle.Render(plain)
@@ -1000,22 +1009,14 @@ func styleSemanticTableCell(columnName, raw, plain string, theme UITheme) (strin
 			return theme.Subtle.Render(plain), true
 		}
 		return lipgloss.NewStyle().Foreground(theme.OpenColor).Render(plain), true
-	case "error":
-		if trimmed != "" {
+	case "error", "failed":
+		if trimmed != "" && trimmed != "—" {
 			return theme.error.Render(plain), true
 		}
 		return plain, true
 	default:
 		return "", false
 	}
-}
-
-func styleMutedOrDash(raw, plain string, theme UITheme) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "—" || trimmed == "-" {
-		return theme.Subtle.Render(plain)
-	}
-	return theme.Muted.Render(plain)
 }
 
 func LabelNames(labels []backend.Label) string {
@@ -1034,6 +1035,9 @@ type DetailField struct {
 	Value string
 }
 
+// ImageLoader reads a repository-relative path from the README's repository.
+type ImageLoader func(string) ([]byte, error)
+
 type DetailDocument struct {
 	Title       string
 	TitlePrefix string
@@ -1044,6 +1048,7 @@ type DetailDocument struct {
 	Fields      []DetailField
 	Labels      []backend.Label
 	Body        string
+	LoadImage   ImageLoader
 	PlainFields []DetailField
 }
 
@@ -1068,8 +1073,11 @@ func RenderDetailDocument(writer io.Writer, doc DetailDocument) {
 	if titleLine := formatDetailTitleLine(doc.TitlePrefix, doc.Title, doc.Identifier, theme, contentWidth); titleLine != "" {
 		headerLines = append(headerLines, titleLine)
 	}
-	if doc.Subtitle != "" {
-		headerLines = append(headerLines, theme.Muted.Render(wrapTextHard(doc.Subtitle, contentWidth)))
+	if description := strings.Join(strings.Fields(SanitizeTerminalText(doc.Subtitle)), " "); description != "" {
+		headerLines = append(headerLines, theme.Title.Render(wrapTextHard(description, contentWidth)))
+		if len(doc.Fields) > 0 || len(doc.Labels) > 0 {
+			headerLines = append(headerLines, "")
+		}
 	}
 	if summary := formatDetailSummaryLine(doc.State, doc.Meta, theme, contentWidth); summary != "" {
 		headerLines = append(headerLines, summary)
@@ -1088,7 +1096,7 @@ func RenderDetailDocument(writer io.Writer, doc DetailDocument) {
 	}
 
 	_ = WriteStyledWithCaps(writer, caps, "\n"+theme.RenderRule(width)+"\n\n")
-	RenderMarkdownWithCaps(writer, doc.Body, caps)
+	renderMarkdown(writer, doc.Body, caps, doc.LoadImage)
 }
 
 func renderDetailMetaLines(doc DetailDocument, theme UITheme, contentWidth int) []string {
@@ -1111,11 +1119,11 @@ func renderDetailMetaLines(doc DetailDocument, theme UITheme, contentWidth int) 
 func renderStackedDetailMeta(doc DetailDocument, theme UITheme, contentWidth int) []string {
 	lines := make([]string, 0, len(doc.Fields)*2+2)
 	for _, field := range doc.Fields {
-		lines = append(lines, theme.Muted.Render(wrapTextHard(field.Label+":", contentWidth)))
+		lines = append(lines, theme.Title.Render(wrapTextHard(field.Label+":", contentWidth)))
 		lines = append(lines, wrapTextHard(field.Value, contentWidth))
 	}
 	if len(doc.Labels) > 0 {
-		lines = append(lines, theme.Muted.Render(wrapTextHard("Labels:", contentWidth)))
+		lines = append(lines, theme.Title.Render(wrapTextHard("Labels:", contentWidth)))
 		lines = append(lines, theme.renderWrappedLabelBadges(doc.Labels, contentWidth, ""))
 	}
 	return lines
@@ -1124,7 +1132,7 @@ func renderStackedDetailMeta(doc DetailDocument, theme UITheme, contentWidth int
 func renderAlignedDetailMeta(doc DetailDocument, theme UITheme, contentWidth, keyWidth int) []string {
 	valueWidth := contentWidth - keyWidth
 	indent := strings.Repeat(" ", keyWidth)
-	labelStyle := theme.Muted.Width(keyWidth)
+	labelStyle := theme.Title.Width(keyWidth)
 
 	lines := make([]string, 0, len(doc.Fields)+1)
 	for _, field := range doc.Fields {
@@ -1183,7 +1191,7 @@ func formatDetailSummaryLine(state string, meta []string, theme UITheme, maxWidt
 		if strings.Contains(part, "\x1b[") {
 			styledParts = append(styledParts, part)
 		} else {
-			styledParts = append(styledParts, theme.Muted.Render(part))
+			styledParts = append(styledParts, theme.Title.Render(part))
 		}
 	}
 	sep := theme.Subtle.Render(" · ")
@@ -1221,7 +1229,7 @@ func renderDetail(writer io.Writer, fields []DetailField, body string) {
 	keyWidth := labelColumnWidth(fields)
 	labelStyle := lipgloss.NewStyle().Width(keyWidth)
 	if caps.ColorEnabled {
-		labelStyle = theme.Muted.Width(keyWidth)
+		labelStyle = theme.Title.Width(keyWidth)
 	}
 
 	var out strings.Builder
@@ -1258,7 +1266,19 @@ func labelColumnWidth(fields []DetailField) int {
 	return maxLabelLength + 2
 }
 
+// Only the implicit pager may be bypassed for inline graphics.
+func canShowReadmeImages(writer io.Writer, caps TerminalCaps) bool {
+	if buf, ok := writer.(*terminalBuffer); ok {
+		return buf.implicitPager && DetectTerminalCaps(buf.target).graphicsEnabled
+	}
+	return caps.graphicsEnabled
+}
+
 func RenderMarkdownWithCaps(writer io.Writer, body string, caps TerminalCaps) {
+	renderMarkdown(writer, body, caps, nil)
+}
+
+func renderMarkdown(writer io.Writer, body string, caps TerminalCaps, loadImage ImageLoader) {
 	if !caps.ColorEnabled {
 		_, _ = fmt.Fprintln(writer, body)
 		return
@@ -1286,12 +1306,26 @@ func RenderMarkdownWithCaps(writer io.Writer, body string, caps TerminalCaps) {
 		return
 	}
 
-	rendered, err := renderer.Render(body)
+	var images readme.Images
+	source := body
+	if loadImage != nil && canShowReadmeImages(writer, caps) {
+		source, images = readme.Prepare(body, width, animateReadmeGIFs(), loadImage)
+	}
+	rendered, err := renderer.Render(source)
 	if err != nil {
 		_, _ = fmt.Fprintln(writer, body)
 		return
 	}
 
+	rendered, commands := images.Place(rendered)
+	if len(commands) > 0 {
+		if buf, ok := writer.(*terminalBuffer); ok {
+			buf.directGraphics = true
+		}
+		for _, command := range commands {
+			_, _ = io.WriteString(writer, command)
+		}
+	}
 	_ = WriteStyledWithCaps(writer, caps, strings.TrimSpace(rendered)+"\n")
 }
 

@@ -719,3 +719,60 @@ func TestBase16ThemeAppliedToUIThemeMarkdownAndTemplates(t *testing.T) {
 		t.Errorf("expected [colors] override RGB in template output, got %q", rendered)
 	}
 }
+
+func TestReadmeAnimationPolicy(t *testing.T) {
+	fakeTerminal(t, 80, 30)
+	for _, tc := range []struct {
+		mode            graphicsMode
+		term            string
+		images, animate bool
+	}{
+		{GraphicsAuto, "xterm-kitty", true, true},
+		{GraphicsAuto, "xterm-ghostty", true, false},
+		{GraphicsAuto, "xterm-256color", false, false},
+		{graphicsKitty, "xterm-256color", true, true},
+		{graphicsStatic, "xterm-kitty", true, false},
+		{graphicsStatic, "xterm-256color", false, false},
+		{GraphicsNone, "xterm-kitty", false, false},
+	} {
+		t.Run(string(tc.mode)+"/"+tc.term, func(t *testing.T) {
+			LookupEnv = func(key string) (string, bool) {
+				if key == "TERM" {
+					return tc.term, true
+				}
+				return "", false
+			}
+			cfg := DefaultTerminalConfig()
+			cfg.Graphics = tc.mode
+			old := SetTerminalConfig(cfg)
+			t.Cleanup(func() { SetTerminalConfig(old) })
+			caps := DetectTerminalCaps(io.Discard)
+			if caps.graphicsEnabled != tc.images || animateReadmeGIFs() != tc.animate {
+				t.Fatalf("images=%v, animation=%v", caps.graphicsEnabled, animateReadmeGIFs())
+			}
+		})
+	}
+}
+
+func TestGhosttyReadmeAnimation(t *testing.T) {
+	fakeTerminal(t, 80, 30)
+	old := SetTerminalConfig(DefaultTerminalConfig())
+	t.Cleanup(func() { SetTerminalConfig(old) })
+	for _, tc := range []struct {
+		term, program, version string
+		animate                bool
+	}{
+		{"xterm-ghostty", "ghostty", "1.3.9", false},
+		{"xterm-ghostty", "ghostty", "1.4.0", true},
+		{"xterm-256color", "ghostty", "1.10.0", true},
+		{"xterm-ghostty", "", "1.4.1", true},
+		{"xterm-ghostty", "ghostty", "unknown", false},
+		{"xterm-ghostty", "other", "2.0.0", false},
+	} {
+		env := map[string]string{"TERM": tc.term, "TERM_PROGRAM": tc.program, "TERM_PROGRAM_VERSION": tc.version}
+		LookupEnv = func(key string) (string, bool) { v, ok := env[key]; return v, ok }
+		if !DetectTerminalCaps(io.Discard).graphicsEnabled || animateReadmeGIFs() != tc.animate {
+			t.Errorf("expected images with animation=%v for %v", tc.animate, env)
+		}
+	}
+}

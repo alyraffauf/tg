@@ -1272,7 +1272,7 @@ func (s *Client) PipelineStatuses(ctx context.Context, target Target, commits []
 		}
 		items = append(items, PipelineCommitStatus{
 			Commit:   commit,
-			State:    pipelineAggregateState(copyPipeline.Workflows),
+			State:    PipelineAggregateState(copyPipeline.Workflows),
 			Pipeline: &copyPipeline,
 		})
 	}
@@ -1383,9 +1383,9 @@ func workflowStatusByField(workflows []PipelineWorkflow, selector string, byID b
 	return matched, succeeded
 }
 
-// pipelineAggregateState derives a single pipeline state from its workflows,
+// PipelineAggregateState derives a single pipeline state from its workflows,
 // treating any unfinished workflow as unfinished even if another has failed.
-func pipelineAggregateState(workflows []PipelineWorkflow) string {
+func PipelineAggregateState(workflows []PipelineWorkflow) string {
 	statuses := make(map[string]bool, len(workflows))
 	for _, workflow := range workflows {
 		statuses[workflow.Status] = true

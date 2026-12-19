@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1292,7 +1295,7 @@ func TestRenderDetailDocument(t *testing.T) {
 		Body: "Verify commits with `git verify-commit`.",
 		PlainFields: []DetailField{
 			{"Title", "RSA-signed commits fail verification in knotmirror"},
-			{"Status", "open"},
+			{"State", "open"},
 			{"Author", "ethanholz.com"},
 		},
 	}
@@ -1309,7 +1312,7 @@ func TestRenderDetailDocument(t *testing.T) {
 		if strings.Contains(out, "┃") {
 			t.Fatalf("piped output should not contain terminal accent bar:\n%s", out)
 		}
-		for _, want := range []string{"Title:", "Status:", "Author:", "Verify commits with `git verify-commit`."} {
+		for _, want := range []string{"Title:", "State:", "Author:", "Verify commits with `git verify-commit`."} {
 			if !strings.Contains(out, want) {
 				t.Errorf("piped output missing %q:\n%s", want, out)
 			}
@@ -1376,4 +1379,202 @@ func TestRenderDetailDocument(t *testing.T) {
 			t.Fatalf("empty title hid identifier:\n%s", buf.String())
 		}
 	})
+}
+
+type portraitFetcher struct{ calls int }
+
+func (f *portraitFetcher) ActorAvatars(_ context.Context, dids []string) map[string][]byte {
+	f.calls++
+	return map[string][]byte{dids[0]: {1, 2, 3}}
+}
+
+func TestTicketPortraitsWithImplicitPager(t *testing.T) {
+	for _, tt := range []struct {
+		name                 string
+		rows                 int
+		explicit, wantImages bool
+	}{
+		{"fits", 20, false, true}, {"full terminal", 2, false, false}, {"custom pager", 20, true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeTerminal(t, 80, tt.rows)
+			cfg := DefaultTerminalConfig()
+			cfg.Graphics = graphicsKitty
+			previous := SetTerminalConfig(cfg)
+			t.Cleanup(func() { SetTerminalConfig(previous) })
+			var out bytes.Buffer
+			pager := defaultPagerConfig()
+			if tt.explicit {
+				pager = PagerConfig{Program: ProgramSpec{Name: "cat"}}
+			}
+			cmd := &cobra.Command{}
+			cmd.SetContext(WithUISettings(t.Context(), UISettings{Pager: pager}))
+			cmd.SetOut(&out)
+			fake := new(portraitFetcher)
+			items := []backend.Item{{Rkey: "122", Title: strings.Repeat("界", 35), State: "open", Author: backend.Author{DID: "did:plc:example", Handle: "example.test"}, Labels: []backend.Label{{Name: "enhancement"}}}}
+			if !tt.explicit {
+				t.Setenv("PATH", t.TempDir())
+			}
+			if err := OutputPaged(cmd, items, func(items []backend.Item) {
+				writer := cmd.OutOrStdout()
+				RenderWithAvatars(t.Context(), writer, fake, ListAuthorDIDs(writer, items, nil), func(portraits *AvatarSet) {
+					RenderListWithColumnsAndAvatars(writer, items, nil, portraits, backend.TicketKindIssue, "empty")
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			text := out.String()
+			if !tt.wantImages {
+				var expected bytes.Buffer
+				RenderListWithColumnsAndAvatars(&expected, items, nil, nil, backend.TicketKindIssue, "empty")
+				if text != expected.String() {
+					t.Errorf("paged output %q, want %q", text, expected.String())
+				}
+			}
+			if !strings.Contains(text, "example.test") || strings.Contains(text, "\x1b_G") != tt.wantImages || strings.ContainsRune(text, KittyPlaceholderRune) != tt.wantImages || (fake.calls == 1) != tt.wantImages {
+				t.Fatalf("fetches %d, output %q", fake.calls, text)
+			}
+		})
+	}
+}
+
+func TestLongTicketIDsLeaveRoomForTitles(t *testing.T) {
+	for _, width := range []int{36, 40, 60, 65, 80} {
+		items := []backend.Item{{Rkey: strings.Repeat("1", 13), State: "completed"}}
+		columns := defaultInteractiveColumns(backend.TicketKindIssue, width)
+		widths := defaultListWidths(items, columns, width)
+		minTitle := min(14, width-13-11-2*listColumnGap)
+		if widths[0] < 13 || widths[1] < 11 || widths[2] < minTitle || sumInts(widths)+listColumnGap*(len(columns)-1) > width {
+			t.Errorf("column widths at %d = %v", width, widths)
+		}
+	}
+}
+
+func TestTicketListColumnsStayPut(t *testing.T) {
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{44, "ID STATE TITLE"},
+		{59, "ID STATE TITLE"},
+		{60, "ID STATE TITLE AUTHOR LABELS"},
+		{80, "ID STATE TITLE AUTHOR LABELS"},
+		{92, "ID STATE TITLE AUTHOR LABELS UPDATED"},
+		{120, "ID STATE TITLE AUTHOR LABELS UPDATED"},
+	} {
+		t.Run(strconv.Itoa(tc.width), func(t *testing.T) {
+			fakeTerminal(t, tc.width, 24)
+			for _, kind := range []backend.TicketKind{backend.TicketKindIssue, backend.TicketKindPull} {
+				want := tc.want
+				if kind == backend.TicketKindPull && tc.width >= 118 {
+					want = "ID STATE TITLE AUTHOR LABELS BRANCH UPDATED"
+				}
+				checkTicketPages(t, tc.width, kind, want)
+			}
+		})
+	}
+}
+
+func checkTicketPages(t *testing.T, width int, kind backend.TicketKind, want string) {
+	t.Helper()
+	items := []backend.Item{
+		{Rkey: "999", Title: "Short", State: "open"},
+		{Rkey: "1000", Title: strings.Repeat("界", 100), State: "completed", Author: backend.Author{Handle: "aly.gg"}, Labels: []backend.Label{{Name: "bug"}}, SourceBranch: "fix", TargetBranch: "main"},
+	}
+	var header string
+	for i, item := range items {
+		var out bytes.Buffer
+		RenderListWithColumnsAndAvatars(&out, []backend.Item{item}, nil, nil, kind, "empty")
+		lines := strings.Split(strings.Trim(ansi.Strip(out.String()), "\n"), "\n")
+		if len(lines) != 3 || strings.Join(strings.Fields(lines[0]), " ") != want || lipgloss.Width(lines[2]) > width {
+			t.Fatalf("%s at width %d: unexpected table:\n%s", kind, width, out.String())
+		}
+		if i == 0 {
+			header = lines[0]
+		} else if lines[0] != header {
+			t.Errorf("columns moved between pages:\n%s\n%s", header, lines[0])
+		}
+		if width >= 60 {
+			if i == 0 && strings.Count(lines[2], "—") < 2 {
+				t.Errorf("missing author and labels should be explicit: %s", lines[2])
+			}
+			if i == 1 && (!strings.Contains(lines[2], "aly.gg") || !strings.Contains(lines[2], "bug")) {
+				t.Errorf("missing author or label: %s", lines[2])
+			}
+		}
+	}
+}
+
+func TestReadmeImages(t *testing.T) {
+	var imageData bytes.Buffer
+	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 160, 90))); err != nil {
+		t.Fatal(err)
+	}
+	const readme = "Before [source][ref]\n\n[![diagram](./docs/a%20b.png)](https://example.org)\n\nAfter\n\n[ref]: https://example.org"
+	for _, tc := range []struct {
+		name                                 string
+		paged, explicit, disabled, wantImage bool
+	}{
+		{"direct", false, false, false, true},
+		{"implicit pager", true, false, false, true},
+		{"explicit pager", true, true, false, false},
+		{"graphics disabled", false, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeTerminal(t, 44, 10)
+			cfg := DefaultTerminalConfig()
+			cfg.Graphics = graphicsKitty
+			if tc.disabled {
+				cfg.Graphics = GraphicsNone
+			}
+			prev := SetTerminalConfig(cfg)
+			t.Cleanup(func() { SetTerminalConfig(prev) })
+			var pager PagerConfig
+			if tc.paged {
+				pager = defaultPagerConfig()
+			}
+			if tc.explicit {
+				pager = PagerConfig{Program: ProgramSpec{Name: "cat"}}
+			}
+			var out bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&out)
+			cmd.SetContext(WithUISettings(t.Context(), UISettings{Pager: pager}))
+			calls := 0
+			doc := DetailDocument{Title: "repo", Body: readme, LoadImage: func(name string) ([]byte, error) {
+				calls++
+				if name != "docs/a b.png" {
+					t.Fatalf("unexpected image %q", name)
+				}
+				return imageData.Bytes(), nil
+			}}
+			if err := OutputPaged(cmd, doc, func(d DetailDocument) { RenderDetailDocument(cmd.OutOrStdout(), d) }); err != nil {
+				t.Fatal(err)
+			}
+			raw := out.String()
+			if (calls == 1) != tc.wantImage || strings.Contains(raw, "\x1b_G") != tc.wantImage || strings.ContainsRune(raw, KittyPlaceholderRune) != tc.wantImage {
+				t.Fatalf("image calls %d, expected graphics %v, output %.300q", calls, tc.wantImage, raw)
+			}
+			text := ansi.Strip(raw)
+			if !strings.Contains(text, "diagram") || strings.Contains(text, "TGIMG") || !strings.Contains(text, "After") {
+				t.Fatalf("lost README text: %q", text)
+			}
+			if tc.wantImage {
+				assertReadmeGrid(t, text)
+			}
+		})
+	}
+}
+
+func assertReadmeGrid(t *testing.T, text string) {
+	t.Helper()
+	start := strings.IndexRune(text, KittyPlaceholderRune)
+	if start < strings.Index(text, "diagram") || start > strings.Index(text, "After") {
+		t.Fatal("image out of order")
+	}
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.ContainsRune(line, KittyPlaceholderRune) && ansi.StringWidth(line) > 44 {
+			t.Errorf("image exceeds terminal width: %q", line)
+		}
+	}
 }

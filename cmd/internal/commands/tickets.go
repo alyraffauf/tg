@@ -617,6 +617,27 @@ func (flags *ListFlags) Options(command *cobra.Command) (app.ListOptions, error)
 	}, nil
 }
 
+func outputTicketList(cmd *cobra.Command, service termui.AvatarFetcher, result *backend.ItemListResult, columns []termui.ListColumn, kind backend.TicketKind) error {
+	empty := "No issues found."
+	if kind == backend.TicketKindPull {
+		empty = "No pull requests found."
+	}
+	return termui.OutputWithMarkdownPaged(cmd, result, func(w io.Writer, result *backend.ItemListResult) error {
+		err := termui.RenderItemListMarkdown(w, result.Items, columns, empty)
+		termui.RenderCommandRecordWarnings(cmd, result.Warnings)
+		return err
+	}, func(result *backend.ItemListResult) {
+		out := cmd.OutOrStdout()
+		termui.RenderWithAvatars(cmd.Context(), out, service, termui.ListAuthorDIDs(out, result.Items, columns), func(avatars *termui.AvatarSet) {
+			termui.RenderListWithColumnsAndAvatars(out, result.Items, columns, avatars, kind, empty)
+			if !termui.IsQuiet(cmd) {
+				termui.RenderListSummaryFooter(out, result, kind == backend.TicketKindPull)
+			}
+		})
+		termui.RenderCommandRecordWarnings(cmd, result.Warnings)
+	})
+}
+
 func NewIssueListCommand(service *app.Service) *cobra.Command {
 	var flags ListFlags
 	command := &cobra.Command{
@@ -645,20 +666,7 @@ Without a repository, tg uses the origin remote in the current directory.`,
 				return err
 			}
 			termui.SetTemplateMeta(cmd, termui.TemplateMeta{Repo: target.String()})
-			return termui.OutputWithMarkdownPaged(cmd, result, func(w io.Writer, result *backend.ItemListResult) error {
-				err := termui.RenderItemListMarkdown(w, result.Items, columns, "No issues found.")
-				termui.RenderCommandRecordWarnings(cmd, result.Warnings)
-				return err
-			}, func(result *backend.ItemListResult) {
-				out := cmd.OutOrStdout()
-				avatars := termui.LoadAvatarsForWriter(ctx, service, out, termui.ItemAuthorDIDs(result.Items))
-				avatars.Transmit(out)
-				termui.RenderListWithColumnsAndAvatars(out, result.Items, columns, avatars, "No issues found.")
-				if !termui.IsQuiet(cmd) {
-					termui.RenderListSummaryFooter(out, result, false)
-				}
-				termui.RenderCommandRecordWarnings(cmd, result.Warnings)
-			})
+			return outputTicketList(cmd, service, result, columns, backend.TicketKindIssue)
 		},
 	}
 	flags.add(command, service, "open, closed or completed")
@@ -906,9 +914,9 @@ comment in your browser, use "tg browse --comment <record-key | at://...>".`,
 			return termui.OutputPaged(cmd, view, func(view *backend.ViewResult) {
 				out := cmd.OutOrStdout()
 				fetcher, _ := service.(termui.AvatarFetcher)
-				avatars := termui.LoadAvatarsForWriter(ctx, fetcher, out, ticketViewAvatarDIDs(view, showComments))
-				avatars.Transmit(out)
-				renderIssueView(out, view, avatars, showComments)
+				termui.RenderWithAvatars(ctx, out, fetcher, ticketViewAvatarDIDs(view, showComments), func(avatars *termui.AvatarSet) {
+					renderIssueView(out, view, avatars, showComments)
+				})
 			})
 		},
 	}
@@ -922,7 +930,7 @@ func renderIssueView(out io.Writer, view *backend.ViewResult, avatars *termui.Av
 	theme := termui.ThemeFor(out)
 	plainFields := []termui.DetailField{
 		{Label: "Title", Value: view.Title},
-		{Label: "Status", Value: view.State},
+		{Label: "State", Value: view.State},
 		{Label: "Author", Value: view.Author.Handle},
 		{Label: "Created", Value: termui.LocalTimestamp(view.CreatedAt)},
 	}
@@ -934,13 +942,11 @@ func renderIssueView(out io.Writer, view *backend.ViewResult, avatars *termui.Av
 	if labels := termui.LabelNames(view.Labels); labels != "" {
 		plainFields = append(plainFields, termui.DetailField{Label: "Labels", Value: labels})
 	}
-	authorMeta := view.Author.Handle
-	if avatars.Has(view.Author.DID) {
-		authorMeta = avatars.Prefix(view.Author.DID, theme.Muted.Render(termui.SanitizeTerminalText(view.Author.Handle)))
-	}
+	author := termui.SanitizeTerminalText(termui.AuthorDisplay(view.Author))
+	authorMeta := avatars.Prefix(view.Author.DID, theme.Title.Render(author))
 	termui.RenderDetailDocument(out, termui.DetailDocument{
-		Title:       view.Title,
-		Identifier:  "#" + view.Rkey,
+		Title:       termui.SanitizeTerminalText(view.Title),
+		Identifier:  "#" + termui.SanitizeTerminalText(view.Rkey),
 		State:       view.State,
 		Meta:        []string{authorMeta, termui.LocalTimestamp(view.CreatedAt)},
 		Fields:      fields,
@@ -989,7 +995,11 @@ func renderTicketCommentsWithAvatars(writer io.Writer, comments []backend.Commen
 		_, _ = fmt.Fprintf(writer, "\nComments (%d):\n", len(comments))
 	}
 	for _, comment := range comments {
-		header := termui.TerminalCommentText(fmt.Sprintf("%s · %s · %s", comment.Author.Handle, termui.LocalTimestamp(comment.CreatedAt), comment.Rkey))
+		author := comment.Author.Handle
+		if caps.RichLayout() {
+			author = termui.SanitizeTerminalText(termui.AuthorDisplay(comment.Author))
+		}
+		header := termui.TerminalCommentText(fmt.Sprintf("%s · %s · %s", author, termui.LocalTimestamp(comment.CreatedAt), comment.Rkey))
 		if comment.ReplyTo != "" {
 			header += " (reply to " + termui.TerminalCommentText(termui.ShortRecordKey(comment.ReplyTo)) + ")"
 		}
@@ -997,7 +1007,7 @@ func renderTicketCommentsWithAvatars(writer io.Writer, comments []backend.Commen
 			header += " (pinned to " + termui.TerminalCommentText(termui.ShortCommit(comment.Commit.OID)) + ")"
 		}
 		if caps.RichLayout() {
-			styledHeader := avatars.Prefix(comment.Author.DID, theme.Muted.Render(header))
+			styledHeader := avatars.Prefix(comment.Author.DID, theme.Title.Render(header))
 			_ = termui.WriteStyledWithCaps(writer, caps, "\n"+theme.RenderRule(width)+"\n"+styledHeader+"\n\n")
 		} else {
 			_, _ = fmt.Fprintf(writer, "\n--- %s ---\n", header)

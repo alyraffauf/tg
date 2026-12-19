@@ -220,30 +220,122 @@ Without a repository, tg detects the remote from the current Git or jj checkout.
 }
 
 func RenderPipelineList(writer io.Writer, pipelines []backend.Pipeline) {
+	renderPipelineTable(writer, pipelines, false)
+}
+
+// A PR usually has one shared trigger. Keep it above the table so each
+// pipeline can show which workflows to request with pipeline logs -w.
+func sharedPullTrigger(pipelines []backend.Pipeline) string {
+	trigger := termui.PipelineTrigger(pipelines[0].Trigger)
+	for _, run := range pipelines[1:] {
+		if termui.PipelineTrigger(run.Trigger) != trigger {
+			return ""
+		}
+	}
+	return trigger
+}
+
+func failedWorkflows(workflows []backend.PipelineWorkflow) string {
+	var failed []string
+	for _, job := range workflows {
+		if job.Status == "failed" || job.Status == "timeout" {
+			failed = append(failed, job.Name)
+		}
+	}
+	return strings.Join(failed, ", ")
+}
+
+func renderPipelineTable(out io.Writer, pipelines []backend.Pipeline, checks bool) {
 	if len(pipelines) == 0 {
-		termui.RenderTable(writer, []string{"ID", "COMMIT", "TRIGGER", "STATUS", "CREATED"}, nil, "No pipelines found.")
+		_, _ = fmt.Fprintln(out, "No pipelines found.")
 		return
 	}
-	caps := termui.DetectTerminalCaps(writer)
-	theme := termui.NewTheme(caps)
+	theme := termui.ThemeFor(out)
+	if !theme.Caps.RichLayout() {
+		renderPlainPipelines(out, theme, pipelines)
+		return
+	}
+	width := theme.Caps.Width
+	if width <= 0 {
+		width = termui.DefaultTerminalWidth
+	}
+	details := []string{"TRIGGER"}
+	if checks {
+		details[0] = "FAILED"
+		switch shared := sharedPullTrigger(pipelines); shared {
+		case "":
+			details = append(details, "TRIGGER")
+		case "unknown":
+		default:
+			_, _ = fmt.Fprintln(out, ansi.Wrap(termui.SanitizeTerminalText(shared), width, ""))
+		}
+	}
 	rows := make([][]string, 0, len(pipelines))
-	for _, pipeline := range pipelines {
+	for _, run := range pipelines {
+		detail := termui.PipelineTrigger(run.Trigger)
+		if checks {
+			detail = failedWorkflows(run.Workflows)
+		}
+		row := []string{
+			run.ID,
+			termui.ShortCommit(run.Commit),
+			termui.PipelineStatusSummaryWithTheme(theme, run.Workflows),
+			detail,
+		}
+		if len(details) > 1 {
+			row = append(row, termui.PipelineTrigger(run.Trigger))
+		}
+		row = append(row, termui.ShortDate(run.CreatedAt))
+		rows = append(rows, row)
+	}
+	renderPipelineRows(out, theme, details, rows, func(row int) string {
+		state := backend.PipelineAggregateState(pipelines[row].Workflows)
+		// Keep the leading failure count for a finished run. While active,
+		// a failure alone would make the pipeline look finished.
+		if state == "failed" {
+			return ""
+		}
+		return state
+	})
+}
+
+// Pipeline lists, checks and commit lookups share the same leading columns.
+// Only the detail columns between the status and date vary by command.
+func renderPipelineRows(out io.Writer, theme termui.UITheme, details []string, rows [][]string, stateFor func(int) string) {
+	header := []string{"ID", "COMMIT", "STATUS"}
+	header = append(header, details...)
+	header = append(header, "CREATED")
+	width := theme.Caps.Width
+	// A split pane still needs the complete ID for the next command.
+	switch {
+	case width > 0 && width < 56:
+		header = header[:3]
+	case width > 0 && width < 72:
+		header = header[:4]
+	}
+	termui.RenderRuledTable(out, header, rows, theme, termui.RuledTableOptions{
+		PreStyled: []bool{false, false, true}, FlexColumns: []int{4, 3, 2},
+		CompactCell: func(row, column int) string {
+			if column != 2 {
+				return ""
+			}
+			return theme.WorkflowStatus(stateFor(row))
+		},
+	})
+}
+
+func renderPlainPipelines(out io.Writer, theme termui.UITheme, pipelines []backend.Pipeline) {
+	rows := make([][]string, 0, len(pipelines))
+	for _, run := range pipelines {
 		rows = append(rows, []string{
-			pipeline.ID,
-			termui.ShortCommit(pipeline.Commit),
-			termui.PipelineTrigger(pipeline.Trigger),
-			termui.PipelineStatusSummaryWithTheme(theme, pipeline.Workflows),
-			termui.ShortDate(pipeline.CreatedAt),
+			run.ID,
+			termui.ShortCommit(run.Commit),
+			termui.PipelineTrigger(run.Trigger),
+			termui.PipelineStatusSummaryWithTheme(theme, run.Workflows),
+			termui.ShortDate(run.CreatedAt),
 		})
 	}
-	header := []string{"ID", "COMMIT", "TRIGGER", "STATUS", "CREATED"}
-	if caps.RichLayout() {
-		termui.RenderRuledTable(writer, header, rows, theme, termui.RuledTableOptions{
-			PreStyled: []bool{false, false, false, true},
-		})
-		return
-	}
-	termui.RenderPlainTable(writer, header, rows)
+	termui.RenderPlainTable(out, []string{"ID", "COMMIT", "TRIGGER", "STATUS", "CREATED"}, rows)
 }
 
 func pipelineStatusSummary(writer io.Writer, workflows []backend.PipelineWorkflow) string {
@@ -617,7 +709,7 @@ func runPipelineBranchStatus(cmd *cobra.Command, service pipelineStatusService, 
 }
 
 func renderPipelineStatuses(writer io.Writer, result *backend.PipelineStatusesResult) {
-	header := []string{"COMMIT", "PIPELINE", "STATE", "STATUS", "CREATED"}
+	header := []string{"COMMIT", "PIPELINE", "STATUS", "WORKFLOWS", "CREATED"}
 	if result == nil || len(result.Items) == 0 {
 		termui.RenderTable(writer, header, nil, "No pipelines found for the requested commits.")
 		return
@@ -634,17 +726,18 @@ func renderPipelineStatuses(writer io.Writer, result *backend.PipelineStatusesRe
 			summary = termui.PipelineStatusSummaryWithTheme(theme, item.Pipeline.Workflows)
 			created = termui.ShortDate(item.Pipeline.CreatedAt)
 		}
-		rows = append(rows, []string{
-			termui.ShortCommit(item.Commit),
-			pipelineID,
-			item.State,
-			summary,
-			created,
-		})
+		if caps.RichLayout() {
+			if summary == "" || summary == "unknown" {
+				summary = theme.WorkflowStatus(item.State)
+			}
+			rows = append(rows, []string{pipelineID, termui.ShortCommit(item.Commit), summary, created})
+		} else {
+			rows = append(rows, []string{termui.ShortCommit(item.Commit), pipelineID, item.State, summary, created})
+		}
 	}
 	if caps.RichLayout() {
-		termui.RenderRuledTable(writer, header, rows, theme, termui.RuledTableOptions{
-			PreStyled: []bool{false, false, false, true},
+		renderPipelineRows(writer, theme, nil, rows, func(row int) string {
+			return result.Items[row].State
 		})
 		return
 	}
@@ -799,20 +892,34 @@ func renderPipelineDetail(writer io.Writer, pipeline *backend.Pipeline) {
 }
 
 func renderPipelineWorkflows(writer io.Writer, workflows []backend.PipelineWorkflow) {
+	caps := termui.DetectTerminalCaps(writer)
+	if caps.Width <= 0 {
+		caps.Width = termui.DefaultTerminalWidth
+	}
+	header := []string{"WORKFLOW", "STATUS", "STARTED", "FINISHED"}
+	if !caps.RichLayout() {
+		header = append(header, "ERROR")
+	}
 	rows := make([][]string, 0, len(workflows))
 	for _, workflow := range workflows {
-		rows = append(rows, []string{
+		row := []string{
 			workflow.Name,
 			termui.WorkflowStatusLabel(workflow.Status),
 			termui.LocalTimestamp(workflow.StartedAt),
 			termui.LocalTimestamp(workflow.FinishedAt),
-			workflow.Error,
-		})
+		}
+		if !caps.RichLayout() {
+			row = append(row, workflow.Error)
+		} else if workflow.Error != "" {
+			message := termui.SanitizeTerminalText(workflow.Name + ": " + workflow.Error)
+			_, _ = fmt.Fprintln(writer, "\n"+ansi.Wrap(message, caps.Width, ""))
+		}
+		rows = append(rows, row)
 	}
-	if len(rows) == 0 || !termui.DetectTerminalCaps(writer).RichLayout() {
+	if len(rows) == 0 || !caps.RichLayout() {
 		_, _ = fmt.Fprintln(writer)
 	}
-	termui.RenderTable(writer, []string{"WORKFLOW", "STATUS", "STARTED", "FINISHED", "ERROR"}, rows, "No workflows found.")
+	termui.RenderTable(writer, header, rows, "No workflows found.")
 }
 
 func NewSecretCommand(service *app.Service) *cobra.Command {
@@ -1085,7 +1192,7 @@ func renderSecretList(writer io.Writer, items []backend.SecretItem) {
 	for _, item := range items {
 		rows = append(rows, []string{
 			termui.SanitizeTerminalText(item.Key),
-			termui.SanitizeTerminalText(termui.SecretCreator(item.CreatedBy)),
+			termui.SanitizeTerminalText(termui.AuthorDisplay(item.CreatedBy)),
 			termui.ShortDate(item.CreatedAt),
 		})
 	}

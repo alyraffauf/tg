@@ -545,7 +545,7 @@ func RenderPipelineStatusesMarkdown(writer io.Writer, result *backend.PipelineSt
 			created,
 		})
 	}
-	return renderMarkdownRawTable(writer, []string{"Commit", "Pipeline", "State", "Status", "Created"}, rows)
+	return renderMarkdownRawTable(writer, []string{"Commit", "Pipeline", "Status", "Workflows", "Created"}, rows)
 }
 
 func RenderSpindleInfoMarkdown(writer io.Writer, info *backend.SpindleInfoResult) error {
@@ -781,7 +781,7 @@ func RenderTicketViewMarkdown(writer io.Writer, view *backend.ViewResult) error 
 	}
 
 	fields := []DetailField{
-		{"Status", EscapeMarkdownInline(view.State)},
+		{"State", EscapeMarkdownInline(view.State)},
 		{"Author", EscapeMarkdownInline(view.Author.Handle)},
 		{"Created", EscapeMarkdownInline(LocalTimestamp(view.CreatedAt))},
 	}

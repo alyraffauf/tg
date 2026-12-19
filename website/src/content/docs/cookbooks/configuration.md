@@ -61,9 +61,11 @@ identifier = "cyan"
 "state closed" = "red"
 ```
 
-`web-url` sets the base URL for generated Tangled web links, such as `tg browse`
-and hosted URLs for uploaded Markdown images. Trailing slashes are normalized
-away.
+`web-url` sets the base URL for generated Tangled web links, including the
+repository URL in `tg repo view`, links opened by `tg browse`, and hosted URLs
+for uploaded Markdown images. Trailing slashes are normalized away.
+On a terminal, `tg repo view` shows the repository page separately from the
+project website. Redirected text and `--json` keep the AT URI.
 
 `via` selects where repository reads go: `bobbin` (the default) or `knot` to
 resolve repository DIDs directly to their Knot without Bobbin.
@@ -226,11 +228,31 @@ flags such as `--appview` or `--request-timeout` still take precedence over
 
 ## Terminal output (`[ui]`, `[base16]`, and `[colors]`)
 
+Terminal tables generally start with the ID or name used in the next
+command. State and descriptive text follow, then the author and other
+details. Dates appear at the right. Redirected tables retain their existing
+column order.
+
+On a terminal, `tg issue list` and `tg pr list` use the same columns across
+pages. At 60 columns and wider, both show the author and labels, with `—` for
+missing values. At 92 columns they add the updated date. At 118 columns PRs
+also show the branch. In a 36–59 column split, both show ID, state and title.
+Use `--columns` to choose your own fields and order at any width.
+
+```sh
+tg issue list --columns rkey,state,title,labels
+tg pr list --columns rkey,title,author,branch
+```
+
 Configure interactive colors, Base16 themes, styles, OSC 8 hyperlinks, and Kitty terminal graphics under `[ui]`, `[base16]`, and `[colors]`:
 
 - **`ui.color`** (`auto`, `always`, `never`) — Controls ANSI colors and styling. Under `auto` (default), colors are enabled on interactive terminals unless `NO_COLOR` is non-empty, `TERM=dumb`, or the terminal lacks color support. `always` forces styled, colorized output even when piped (e.g. `tg issue list --color=always | less -R`) or when `NO_COLOR` is set. `never` disables colors everywhere, including TTY JSON highlighting and `tg pr diff`.
 - **`ui.hyperlinks`** (`auto`, `always`, `never`) — Controls OSC 8 clickable terminal hyperlinks for URLs (such as profile links, repository websites, login URLs, and browse output). Under `auto` (default), hyperlinks are emitted on interactive terminals unless `NO_COLOR` is set or `TERM=dumb`. Only `http://` and `https://` URLs without control characters are linked.
-- **`ui.graphics`** (`auto`, `kitty`, `none`) — Controls inline circular actor avatars using the Kitty graphics protocol with Unicode placeholders (`U=1`) in views such as `actor profile`, `issue view`, `pr view`, `issue list`, `pr list`, `repo collaborators`, and `auth status`. Under `auto` (default), graphics enable automatically on capable TrueColor terminals (`TERM=xterm-kitty`, `TERM=xterm-ghostty`, or `TERM_PROGRAM=ghostty`/`rex`) outside `tmux`. Avatars are fetched from the actor's PDS (`org.tangled.actor.profile`), cropped and cached as 48×48 PNGs under `$XDG_CACHE_HOME/tg/avatars` for 7 days, with a deterministic circular gradient fallback when no avatar is set.
+- **`ui.graphics`** (`auto`, `kitty`, `static`, `none`) — Controls README images in `repo view` and inline circular actor avatars using the Kitty graphics protocol with Unicode placeholders (`U=1`) in views such as `actor profile`, `issue view`, `pr view`, `issue list`, `pr list`, `repo collaborators`, and `auth status`. Under `auto` (default), graphics enable automatically on capable TrueColor terminals (`TERM=xterm-kitty`, `TERM=xterm-ghostty`, or `TERM_PROGRAM=ghostty`/`rex`) outside `tmux`. Avatars are fetched from the actor's PDS (`org.tangled.actor.profile`), cropped and cached as 48×48 PNGs under `$XDG_CACHE_HOME/tg/avatars` for 7 days, with a deterministic circular gradient fallback when no avatar is set.
+  - `tg repo view aly.gg/tg --no-pager` shows standalone Markdown images from the repository alongside their alt text. PNG and JPEG images display inline. The preview tries up to four images with a four-second shared fetch timeout and skips files larger than 4 MiB. External URLs and local files are never opened.
+  - In Kitty and Ghostty 1.4 or later, GIFs play in scrollback after `tg` exits. In `auto` mode, older Ghostty releases, sessions without `TERM_PROGRAM_VERSION` in Ghostty, and other supported terminals show a still. Use `--graphics static` or `ui.graphics = "static"` to keep images and avatars without motion. Use `--graphics kitty` to force Kitty support, including animation.
+  - Animations are limited to 240 frames, 16 million pixels across frame updates and 8 MiB of terminal commands per GIF. Larger clips fall back to a still from a long pause near the beginning.
+  - When a preview is available, `tg` prints it directly to terminal scrollback and skips the default pager. Explicit pagers, pipes, and `--graphics none` keep text output. Use `--no-pager` to see images if you set `PAGER`.
 - **`ui.theme`** — Selects the color theme applied across terminal UI chrome, Markdown rendering, JSON highlighting, diffs, template output, and pipeline log streams:
   - **`default`** (default) — Built-in adaptive light/dark palette.
   - **Built-in Base16 presets** — Run `tg config themes` to list all curated built-in schemes (including Catppuccin, Dracula, Everforest, Gruvbox, Kanagawa, Nord, One Dark/Light, Rosé Pine, Solarized, and Tokyo Night).
@@ -305,7 +327,7 @@ through the `tangled.org` proxy.
 | `TG_WRITE_ON_ATTEST_FAILURE`         | `write.on-attest-failure` | Attestation failure policy (`defer`, `rollback`, or `keep`)                                                      |
 | `TG_COLOR` / `TG_UI_COLOR`           | `ui.color`                | Color output mode (`auto`, `always`, or `never`)                                                                 |
 | `TG_HYPERLINKS` / `TG_UI_HYPERLINKS` | `ui.hyperlinks`           | OSC 8 hyperlink mode (`auto`, `always`, or `never`)                                                              |
-| `TG_GRAPHICS` / `TG_UI_GRAPHICS`     | `ui.graphics`             | Terminal graphics protocol for avatars (`auto`, `kitty`, or `none`)                                              |
+| `TG_GRAPHICS` / `TG_UI_GRAPHICS`     | `ui.graphics`             | Terminal graphics protocol for avatars and README images (`auto`, `kitty`, `static`, or `none`)                  |
 | `TG_THEME` / `TG_UI_THEME`           | `ui.theme`                | Color theme (`default`, `base16`, built-in/custom Base16 name, or YAML/TOML scheme path)                         |
 | `TG_UI_TEMPLATE`                     | `ui.template`             | Default output template (`default`, `json`, `markdown`, name, or expr)                                           |
 | `TG_TEMPLATE`                        | `template`                | Fallback default output template when `TG_UI_TEMPLATE` is unset                                                  |
@@ -319,39 +341,39 @@ through the `tangled.org` proxy.
 
 ## Flags
 
-| Flag                  | Purpose                                                                           |
-| --------------------- | --------------------------------------------------------------------------------- |
-| `--config`            | Path to primary config file                                                       |
-| `--config-file`       | Additional TOML config file layered after primary config (repeatable)             |
-| `--config-set`        | Per-command `KEY=VALUE` config override (repeatable)                              |
-| `--appview`           | Appview host URL (overrides config files, env vars, and `--config-set`)           |
-| `--web-url`           | Base URL for generated web links (overrides config files, env, `--config-set`)    |
-| `--account`           | Account handle or DID for this command                                            |
-| `--act-as`            | Organization handle or DID to act on behalf of for this command                   |
-| `--read-auth`         | Bobbin read auth mode: `viewer`, `proxied`, `signed`, or `none`                   |
-| `--anonymous`         | Read Bobbin publicly without viewer authentication (`--read-auth none`)           |
-| `--via`               | Repository read source: `bobbin` (default) or `knot`                              |
-| `--jetstream`         | Jetstream WebSocket URL (empty to force polling in `pr watch`)                    |
-| `--foster-knot`       | Foster knot origin for legacy social history reads                                |
-| `--request-timeout`   | Timeout for network requests and identity resolution (e.g. `60s`)                 |
-| `--quiet`             | Silence status messages, warnings, and hints                                      |
-| `--verbose`           | Print redacted diagnostic logs to stderr; repeat or pass `=1..3`                  |
-| `--debug`             | Enable debug diagnostic logs on stderr (shorthand for `--verbose=2`)              |
-| `--write-retries`     | Maximum attempts per write step (`1`–`10`; `1` disables retries)                  |
-| `--write-backoff`     | Retry backoff strategy for writes: `none`, `constant`, or `exponential`           |
-| `--write-retry-delay` | Initial delay before retrying a write (e.g. `250ms`)                              |
-| `--on-attest-failure` | Action when write attestation fails after retries: `defer`, `rollback`, or `keep` |
-| `--color`             | When to colorize output: `auto`, `always`, or `never`                             |
-| `--hyperlinks`        | When to emit OSC 8 terminal hyperlinks: `auto`, `always`, or `never`              |
-| `--graphics`          | Terminal graphics protocol for avatars: `auto`, `kitty`, or `none`                |
-| `--theme`             | Color theme: `default`, `base16`, built-in/custom Base16 name, or scheme path     |
-| `-T`, `--template`    | Output template: `default`, `json`, `markdown`, named template, or expr           |
-| `--pager`             | Pager command for terminal output (`false`, `cat`, or empty to disable)           |
-| `--diff-pager`        | Pager command for diff output (defaults to `pager`)                               |
-| `--no-pager`          | Disable output paging (overrides `pager` and `diff-pager`)                        |
-| `--editor`            | Editor command for composing drafts                                               |
-| `--interactive`       | Interactive mode: `auto`, `always`, or `never`                                    |
-| `--non-interactive`   | Disable interactive prompts and editor launches (`--interactive never`)           |
+| Flag                  | Purpose                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `--config`            | Path to primary config file                                                                    |
+| `--config-file`       | Additional TOML config file layered after primary config (repeatable)                          |
+| `--config-set`        | Per-command `KEY=VALUE` config override (repeatable)                                           |
+| `--appview`           | Appview host URL (overrides config files, env vars, and `--config-set`)                        |
+| `--web-url`           | Base URL for generated web links (overrides config files, env, `--config-set`)                 |
+| `--account`           | Account handle or DID for this command                                                         |
+| `--act-as`            | Organization handle or DID to act on behalf of for this command                                |
+| `--read-auth`         | Bobbin read auth mode: `viewer`, `proxied`, `signed`, or `none`                                |
+| `--anonymous`         | Read Bobbin publicly without viewer authentication (`--read-auth none`)                        |
+| `--via`               | Repository read source: `bobbin` (default) or `knot`                                           |
+| `--jetstream`         | Jetstream WebSocket URL (empty to force polling in `pr watch`)                                 |
+| `--foster-knot`       | Foster knot origin for legacy social history reads                                             |
+| `--request-timeout`   | Timeout for network requests and identity resolution (e.g. `60s`)                              |
+| `--quiet`             | Silence status messages, warnings, and hints                                                   |
+| `--verbose`           | Print redacted diagnostic logs to stderr; repeat or pass `=1..3`                               |
+| `--debug`             | Enable debug diagnostic logs on stderr (shorthand for `--verbose=2`)                           |
+| `--write-retries`     | Maximum attempts per write step (`1`–`10`; `1` disables retries)                               |
+| `--write-backoff`     | Retry backoff strategy for writes: `none`, `constant`, or `exponential`                        |
+| `--write-retry-delay` | Initial delay before retrying a write (e.g. `250ms`)                                           |
+| `--on-attest-failure` | Action when write attestation fails after retries: `defer`, `rollback`, or `keep`              |
+| `--color`             | When to colorize output: `auto`, `always`, or `never`                                          |
+| `--hyperlinks`        | When to emit OSC 8 terminal hyperlinks: `auto`, `always`, or `never`                           |
+| `--graphics`          | Terminal graphics protocol for avatars and README images: `auto`, `kitty`, `static`, or `none` |
+| `--theme`             | Color theme: `default`, `base16`, built-in/custom Base16 name, or scheme path                  |
+| `-T`, `--template`    | Output template: `default`, `json`, `markdown`, named template, or expr                        |
+| `--pager`             | Pager command for terminal output (`false`, `cat`, or empty to disable)                        |
+| `--diff-pager`        | Pager command for diff output (defaults to `pager`)                                            |
+| `--no-pager`          | Disable output paging (overrides `pager` and `diff-pager`)                                     |
+| `--editor`            | Editor command for composing drafts                                                            |
+| `--interactive`       | Interactive mode: `auto`, `always`, or `never`                                                 |
+| `--non-interactive`   | Disable interactive prompts and editor launches (`--interactive never`)                        |
 
 ## Repository creation host
 

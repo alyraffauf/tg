@@ -203,9 +203,10 @@ func newAuthListCommand(service *app.Service) *cobra.Command {
 func renderAuthAccountList(writer io.Writer, items []backend.AuthAccountResult) {
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
-		rows = append(rows, []string{termui.FormatAuthAccountActive(item), item.Handle, item.DID, item.Method})
+		rows = append(rows, []string{item.Handle, termui.FormatAuthAccountActive(item), item.DID, item.Method})
 	}
-	termui.RenderTable(writer, []string{"ACTIVE", "HANDLE", "DID", "METHOD"}, rows, "No accounts.")
+	header := []string{"HANDLE", "ACTIVE", "DID", "METHOD"}
+	termui.RenderTableWithPlainOrder(writer, header, rows, "No accounts.", 1, 0, 2, 3)
 }
 
 const oauthCallbackReadHeaderTimeout = 10 * time.Second
@@ -811,12 +812,13 @@ func newAuthStatusCommand(service *app.Service) *cobra.Command {
 			}
 			return termui.OutputPaged(cmd, result, func(r *backend.AuthStatusResult) {
 				out := cmd.OutOrStdout()
-				var avatars *termui.AvatarSet
+				var dids []string
 				if r.Authenticated {
-					avatars = termui.LoadAvatarsForWriter(cmd.Context(), service, out, []string{r.DID, r.ControllerDID})
-					avatars.Transmit(out)
+					dids = []string{r.DID, r.ControllerDID}
 				}
-				renderAuthStatusWithAvatars(out, r, avatars)
+				termui.RenderWithAvatars(cmd.Context(), out, service, dids, func(avatars *termui.AvatarSet) {
+					renderAuthStatusWithAvatars(out, r, avatars)
+				})
 			})
 		},
 	}

@@ -46,9 +46,10 @@ const (
 type graphicsMode string
 
 const (
-	GraphicsAuto  graphicsMode = "auto"
-	graphicsKitty graphicsMode = "kitty"
-	GraphicsNone  graphicsMode = "none"
+	GraphicsAuto   graphicsMode = "auto"
+	graphicsKitty  graphicsMode = "kitty"
+	graphicsStatic graphicsMode = "static"
+	GraphicsNone   graphicsMode = "none"
 )
 
 type StyleColor struct {
@@ -193,10 +194,12 @@ func parseGraphicsMode(raw string) (graphicsMode, error) {
 		return GraphicsAuto, nil
 	case string(graphicsKitty):
 		return graphicsKitty, nil
+	case string(graphicsStatic):
+		return graphicsStatic, nil
 	case string(GraphicsNone):
 		return GraphicsNone, nil
 	default:
-		return "", fmt.Errorf("invalid ui.graphics %q: expected auto, kitty, or none", raw)
+		return "", fmt.Errorf("invalid ui.graphics %q: expected auto, kitty, static, or none", raw)
 	}
 }
 
@@ -473,6 +476,7 @@ func (p ProgramSpec) CommandContext(ctx context.Context, extraArgs ...string) *e
 }
 
 type PagerConfig struct {
+	implicit bool
 	Program  ProgramSpec
 	Disabled bool
 }
@@ -483,6 +487,7 @@ func (p PagerConfig) Enabled() bool {
 
 func defaultPagerConfig() PagerConfig {
 	return PagerConfig{
+		implicit: true,
 		Program: ProgramSpec{
 			Name: "less",
 			Args: []string{"-FRX"},
