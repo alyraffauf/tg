@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -773,6 +774,104 @@ func TestGhosttyReadmeAnimation(t *testing.T) {
 		LookupEnv = func(key string) (string, bool) { v, ok := env[key]; return v, ok }
 		if !DetectTerminalCaps(io.Discard).graphicsEnabled || animateReadmeGIFs() != tc.animate {
 			t.Errorf("expected images with animation=%v for %v", tc.animate, env)
+		}
+	}
+}
+
+func TestThemeListTerminal(t *testing.T) {
+	fakeTerminal(t, 80, 24)
+	prev := SetTerminalConfig(DefaultTerminalConfig())
+	t.Cleanup(func() { SetTerminalConfig(prev) })
+	nord, _ := base16.LookupPreset("nord")
+	dracula, _ := base16.LookupPreset("dracula")
+	result := &backend.ThemeListResult{
+		ActiveTheme: "NORD", ThemesDir: "/tmp/themes",
+		Items: []backend.ThemeInfo{
+			{Slug: "default", Variant: "adaptive", Source: "built-in"},
+			{Slug: "base16", Variant: "dark", Source: "config", Palette: nord.HexSlice()},
+			{Slug: "雪", Variant: "light", Source: "user", Path: "/tmp/themes/雪.yml", Palette: nord.HexSlice()},
+			{Slug: "nord", Variant: "dark", Source: "user (overrides built-in)", Path: "/tmp/themes/nord.yml", Palette: dracula.HexSlice()},
+		},
+	}
+	var out strings.Builder
+	renderThemeListHuman(&out, result)
+	lines := strings.Split(ansi.Strip(out.String()), "\n")
+	want := []string{
+		"",
+		"  THEME           VARIANT   PREVIEW",
+		strings.Repeat("─", 47),
+		"  default         adaptive  —",
+		"  base16  inline  dark      ■ ■ ■ ■ ■ ■ ■ ■ ■ ■",
+		"  雪  user        light     ■ ■ ■ ■ ■ ■ ■ ■ ■ ■",
+		"✓ nord  override  dark      ■ ■ ■ ■ ■ ■ ■ ■ ■ ■",
+		"",
+		"Themes dir: /tmp/themes",
+		"",
+	}
+	if !slices.Equal(lines, want) {
+		t.Fatalf("unexpected table:\n%s", strings.Join(lines, "\n"))
+	}
+	raw := strings.Split(out.String(), "\n")
+	for _, tc := range []struct {
+		line    int
+		palette base16.Palette
+	}{{5, nord}, {6, dracula}} {
+		for _, slot := range []int{0x08, 0x05, 0x00} {
+			sample := lipgloss.NewStyle().Foreground(tc.palette.Color(slot)).Render("■")
+			if !strings.Contains(raw[tc.line], sample) {
+				t.Errorf("missing base%02X in %q", slot, raw[tc.line])
+			}
+		}
+	}
+}
+
+func TestThemeListNarrow(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	const slug = "tokyo-night-terminal-light"
+	result := buildThemeListResult(Settings{UI: TerminalConfig{Theme: slug}})
+	for _, tc := range []struct {
+		width, samples int
+	}{{28, 0}, {32, 0}, {38, 0}, {46, 0}, {47, 4}, {58, 4}, {59, 10}, {120, 10}} {
+		theme := NewTheme(TerminalCaps{Width: tc.width, ColorEnabled: true})
+		got := ansi.Strip(formatThemeTable(result, theme))
+		if !strings.Contains(got, "✓ "+slug) || strings.Count(got, "✓") != 1 || strings.Contains(got, "…") {
+			t.Errorf("width %d lost selection or slug:\n%s", tc.width, got)
+		}
+		if strings.Count(got, "■") != tc.samples*(len(result.Items)-1) || strings.Contains(got, "PREVIEW") != (tc.samples > 0) {
+			t.Errorf("width %d: wrong previews:\n%s", tc.width, got)
+		}
+		for line := range strings.Lines(got) {
+			if lipgloss.Width(line) > tc.width {
+				t.Errorf("line exceeds %d cells: %q", tc.width, line)
+			}
+		}
+	}
+}
+
+func TestThemeListNoColor(t *testing.T) {
+	fakeTerminal(t, 80, 24)
+	t.Setenv("NO_COLOR", "1")
+	LookupEnv = os.LookupEnv
+	prev := SetTerminalConfig(DefaultTerminalConfig())
+	t.Cleanup(func() { SetTerminalConfig(prev) })
+	result := &backend.ThemeListResult{
+		ActiveTheme: "default", ThemesDir: "/tmp/themes",
+		Items: []backend.ThemeInfo{
+			{Slug: "default", Variant: "adaptive", Name: "Default (adaptive light/dark)", Source: "built-in"},
+			{Slug: "snow\x1b[31mfall", Variant: "light", Name: "Snow\nFall", Source: "config"},
+		},
+	}
+	var out strings.Builder
+	renderThemeListHuman(&out, result)
+	got := out.String()
+	for _, want := range []string{"NAME", "✓ default", "  snowfall", "Snow Fall", "adaptive"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	for _, unwanted := range []string{"\x1b", "■", "built-in", "Themes dir", "PREVIEW"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("unexpected %q in %q", unwanted, got)
 		}
 	}
 }

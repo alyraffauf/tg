@@ -691,63 +691,126 @@ func collectUserAndBuiltinThemes(userThemes []base16.DiscoveredTheme, shadowed m
 	return items
 }
 
-func renderThemeSwatches(hexes []string) string {
+func renderThemeSwatches(hexes []string, width int) string {
 	if len(hexes) < 16 {
 		return ""
 	}
-	// Show background, foreground, and the 8 Base16 accent slots (base08..base0F).
-	indices := []int{0x00, 0x05, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F}
-	var out strings.Builder
-	for _, idx := range indices {
-		c, ok := parseHexColor(hexes[idx])
-		if !ok {
-			continue
-		}
-		out.WriteString(lipgloss.NewStyle().Foreground(c).Render("██"))
+	// Some presets share every accent and differ only in their background.
+	slots := []int{0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x05, 0x00}
+	if width < 2*len(slots)-1 {
+		slots = []int{0x08, 0x0B, 0x0D, 0x00}
 	}
-	return out.String()
+	var samples []string
+	for _, slot := range slots {
+		c, ok := parseHexColor(hexes[slot])
+		if !ok {
+			return ""
+		}
+		samples = append(samples, lipgloss.NewStyle().Foreground(c).Render("■"))
+	}
+	return strings.Join(samples, " ")
+}
+
+func themeSourceNote(source string) string {
+	switch source {
+	case "config":
+		return "inline"
+	case "user":
+		return "user"
+	case "user (overrides built-in)":
+		return "override"
+	default:
+		return ""
+	}
+}
+
+func themeLabel(item backend.ThemeInfo, active bool, theme UITheme, width int) string {
+	marker, style := "  ", theme.Title
+	if active {
+		marker, style = theme.Active.Render("✓")+" ", theme.Heading
+	}
+	label := style.Render(SanitizeTerminalText(item.Slug))
+	if note := themeSourceNote(item.Source); note != "" {
+		label += "  " + theme.Muted.Render(note)
+	}
+	return marker + wrapDetailValue(label, max(1, width-2), "  ")
+}
+
+func formatThemeTable(result *backend.ThemeListResult, theme UITheme) string {
+	width := theme.Caps.Width
+	if width <= 0 {
+		width = DefaultTerminalWidth
+	}
+	header := []string{"  THEME", "VARIANT"}
+	opts := RuledTableOptions{PreStyled: []bool{true, true, true}}
+	rows := make([][]string, 0, len(result.Items))
+	wrapped := false
+	for _, item := range result.Items {
+		label := themeLabel(item, strings.EqualFold(item.Slug, result.ActiveTheme), theme, width)
+		wrapped = wrapped || strings.Contains(label, "\n")
+		rows = append(rows, []string{label, theme.Muted.Render(SanitizeTerminalText(item.Variant))})
+	}
+
+	widths := MeasureTableColumnWidths(header, rows, opts)
+	required := TotalColumnsWidth(widths)
+	if wrapped || required > width {
+		return formatNarrowThemeTable(rows, theme, width, widths[1])
+	}
+	previewWidth := width - required - listColumnGap
+	switch {
+	case previewWidth >= len("PREVIEW") && theme.Caps.ColorEnabled:
+		header = append(header, "PREVIEW")
+		for i, item := range result.Items {
+			rows[i] = append(rows[i], renderThemeSwatches(item.Palette, previewWidth))
+		}
+	case previewWidth >= len("NAME") && !theme.Caps.ColorEnabled:
+		header = append(header, "NAME")
+		for i, item := range result.Items {
+			rows[i] = append(rows[i], TruncateDisplayWidth(SanitizeTerminalText(item.Name), previewWidth))
+		}
+	}
+	return FormatRuledTable(header, rows, theme, opts)
+}
+
+// Only move the variant down for rows whose slug would otherwise be clipped.
+func formatNarrowThemeTable(rows [][]string, theme UITheme, width, variantWidth int) string {
+	variantStart := width - variantWidth
+	header := "  THEME"
+	if variantStart >= len(header)+listColumnGap {
+		header = padCellRight(header, variantStart) + "VARIANT"
+	} else {
+		variantStart = 2
+	}
+	for i, row := range rows {
+		label, variant := row[0], row[1]
+		if !strings.Contains(label, "\n") && lipgloss.Width(label)+listColumnGap <= variantStart {
+			label = padCellRight(label, variantStart)
+		} else {
+			label += "\n" + strings.Repeat(" ", variantStart)
+		}
+		rows[i] = []string{label + wrapTextHard(variant, max(1, width-variantStart))}
+	}
+	return FormatRuledTable([]string{header}, rows, theme, RuledTableOptions{PreStyled: []bool{true}})
 }
 
 func renderThemeListHuman(writer io.Writer, result *backend.ThemeListResult) {
 	caps := DetectTerminalCaps(writer)
-	theme := NewTheme(caps)
 	active := SanitizeTerminalText(result.ActiveTheme)
 	themesDir := SanitizeTerminalText(result.ThemesDir)
 
 	if caps.RichLayout() {
-		meta := []string{}
-		if themesDir != "" {
-			meta = append(meta, "themes dir: "+themesDir)
+		theme := NewTheme(caps)
+		out := formatThemeTable(result, theme)
+		// An explicitly selected file need not be in the discovery directories.
+		if isThemeFilePath(result.ActiveTheme) {
+			out += "\n" + theme.Active.Render("✓") + " " + wrapDetailValue(theme.Title.Render(active), caps.Width-2, "  ") + "\n"
 		}
-		header := theme.RenderHeaderBar(theme.Heading.Render("Themes"), theme.RenderPill("active: "+active, theme.AccentColor), meta, caps.Width)
-		_ = WriteStyledWithCaps(writer, caps, header+"\n")
-
-		lastHeader := "NAME"
-		preStyled := []bool{false, false, false, false}
-		if caps.ColorEnabled {
-			lastHeader = "PALETTE"
-			preStyled[3] = true
+		footer := "Themes dir: " + themesDir
+		hasFiles := slices.ContainsFunc(result.Items, func(item backend.ThemeInfo) bool { return item.Path != "" })
+		if hasFiles && themesDir != "" && (caps.Width <= 0 || lipgloss.Width(footer) <= caps.Width) {
+			out += "\n" + theme.Muted.Render(footer) + "\n"
 		}
-		rows := make([][]string, 0, len(result.Items))
-		for _, item := range result.Items {
-			slug := SanitizeTerminalText(item.Slug)
-			if strings.EqualFold(item.Slug, result.ActiveTheme) {
-				slug = "* " + slug
-			}
-			lastCol := SanitizeTerminalText(item.Name)
-			if caps.ColorEnabled {
-				lastCol = renderThemeSwatches(item.Palette)
-			}
-			rows = append(rows, []string{
-				slug,
-				SanitizeTerminalText(item.Variant),
-				SanitizeTerminalText(item.Source),
-				lastCol,
-			})
-		}
-		RenderRuledTable(writer, []string{"THEME", "VARIANT", "SOURCE", lastHeader}, rows, theme, RuledTableOptions{
-			PreStyled: preStyled,
-		})
+		_ = WriteStyledWithCaps(writer, caps, out)
 		return
 	}
 
