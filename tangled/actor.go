@@ -20,16 +20,28 @@ const (
 // ErrProfileNotFound is returned by GetProfile when the actor has no Tangled profile record.
 var ErrProfileNotFound = errors.New("actor profile not found")
 
+// SelfLabels contains the labels an actor applies to their own profile.
+type SelfLabels struct {
+	Type   string      `json:"$type"`
+	Values []SelfLabel `json:"values"`
+}
+
+// SelfLabel is one ATProto self-label value.
+type SelfLabel struct {
+	Val string `json:"val"`
+}
+
 // ActorProfileValue holds fields of an org.tangled.actor.profile record.
 type ActorProfileValue struct {
-	Description        string   `json:"description,omitempty"`
-	Location           string   `json:"location,omitempty"`
-	Pronouns           string   `json:"pronouns,omitempty"`
-	Links              []string `json:"links,omitempty"`
-	PinnedRepositories []string `json:"pinnedRepositories,omitempty"`
-	PreferredHandle    string   `json:"preferredHandle,omitempty"`
-	Stats              []string `json:"stats,omitempty"`
-	IsOrganization     bool     `json:"isOrganization,omitempty"`
+	Labels             *SelfLabels `json:"labels,omitempty"`
+	Description        string      `json:"description,omitempty"`
+	Location           string      `json:"location,omitempty"`
+	Pronouns           string      `json:"pronouns,omitempty"`
+	Links              []string    `json:"links,omitempty"`
+	PinnedRepositories []string    `json:"pinnedRepositories,omitempty"`
+	PreferredHandle    string      `json:"preferredHandle,omitempty"`
+	Stats              []string    `json:"stats,omitempty"`
+	IsOrganization     bool        `json:"isOrganization,omitempty"`
 }
 
 // ActorProfileRecord is returned by org.tangled.actor.getProfile.

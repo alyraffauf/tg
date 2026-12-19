@@ -775,6 +775,7 @@ func TestActorProfileActivityAndSearch(t *testing.T) {
 		URI: "at://" + did + "/org.tangled.actor.profile/self",
 		CID: testCID,
 		Value: tangled.ActorProfileValue{
+			Labels:      &tangled.SelfLabels{Type: "com.atproto.label.defs#selfLabels", Values: []tangled.SelfLabel{{Val: "bot"}, {Val: "custom-label"}}},
 			Description: "Builder",
 			Location:    "NYC",
 			Pronouns:    "she/her",
@@ -797,6 +798,10 @@ func TestActorProfileActivityAndSearch(t *testing.T) {
 	}
 	if !profile.HasProfile || profile.DID != did || profile.Handle != "alice.test" || profile.Description != "Builder" {
 		t.Fatalf("profile = %+v", profile)
+	}
+
+	if !slices.Equal(profile.Labels, []string{"bot", "custom-label"}) {
+		t.Fatalf("profile labels = %v", profile.Labels)
 	}
 
 	activity, err := service.ActorActivity(context.Background(), did, 6)

@@ -916,6 +916,7 @@ type PullWatchInput struct {
 
 // ActorProfileResult is returned by ActorProfile.
 type ActorProfileResult struct {
+	Labels             []string `json:"labels,omitempty"`
 	DID                string   `json:"did"`
 	Handle             string   `json:"handle,omitempty"`
 	HasProfile         bool     `json:"hasProfile"`

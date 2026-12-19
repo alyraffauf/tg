@@ -483,6 +483,9 @@ func RenderActorProfileMarkdown(writer io.Writer, profile *backend.ActorProfileR
 	if profile.IsOrganization {
 		fields = append(fields, DetailField{"Type", "organization"})
 	}
+	if len(profile.Labels) > 0 {
+		fields = append(fields, DetailField{"Labels", EscapeMarkdownInline(strings.Join(profile.Labels, ", "))})
+	}
 	if profile.Pronouns != "" {
 		fields = append(fields, DetailField{"Pronouns", EscapeMarkdownInline(profile.Pronouns)})
 	}

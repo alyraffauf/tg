@@ -807,6 +807,7 @@ func TestRenderActorViewsAndMarkdown(t *testing.T) {
 		Description:        "Hello \x1b[31mworld",
 		Location:           "NYC",
 		Pronouns:           "she/her",
+		Labels:             []string{"bot", "custom-label"},
 		Links:              []string{"https://example.com"},
 		PinnedRepositories: []string{"at://did:plc:alice/org.tangled.repo/\x1b[31mrepo"},
 	}
@@ -815,7 +816,7 @@ func TestRenderActorViewsAndMarkdown(t *testing.T) {
 	if strings.Contains(out.String(), "\x1b") {
 		t.Fatalf("terminal profile retained control char: %q", out.String())
 	}
-	if !strings.Contains(out.String(), "alice.test") || !strings.Contains(out.String(), "NYC") {
+	if !strings.Contains(out.String(), "alice.test") || !strings.Contains(out.String(), "NYC") || !strings.Contains(out.String(), "bot, custom-label") {
 		t.Fatalf("profile output = %s", out.String())
 	}
 
@@ -823,7 +824,7 @@ func TestRenderActorViewsAndMarkdown(t *testing.T) {
 	if err := termui.RenderActorProfileMarkdown(&md, profile); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(md.String(), "# alice.test") || !strings.Contains(md.String(), "NYC") {
+	if !strings.Contains(md.String(), "# alice.test") || !strings.Contains(md.String(), "NYC") || !strings.Contains(md.String(), "bot, custom-label") {
 		t.Fatalf("profile markdown = %s", md.String())
 	}
 

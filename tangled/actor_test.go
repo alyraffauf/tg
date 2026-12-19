@@ -21,7 +21,7 @@ func TestActorProfileActivityAndTypeahead(t *testing.T) {
 			if got := r.URL.Query().Get("actor"); got != "at://"+did+"/org.tangled.actor.profile/self" {
 				t.Errorf("actor param = %q", got)
 			}
-			_, _ = fmt.Fprint(w, `{"uri":"at://`+did+`/org.tangled.actor.profile/self","cid":"bafyprof","value":{"description":"Builder","location":"NYC","pronouns":"she/her","links":["https://example.com"],"pinnedRepositories":["did:plc:repo1"],"preferredHandle":"alice.test","stats":["repository-count"],"isOrganization":false}}`)
+			_, _ = fmt.Fprint(w, `{"uri":"at://`+did+`/org.tangled.actor.profile/self","cid":"bafyprof","value":{"labels":{"$type":"com.atproto.label.defs#selfLabels","values":[{"val":"bot"},{"val":"custom-label"}]},"description":"Builder","location":"NYC","pronouns":"she/her","links":["https://example.com"],"pinnedRepositories":["did:plc:repo1"],"preferredHandle":"alice.test","stats":["repository-count"],"isOrganization":false}}`)
 		case "/xrpc/org.tangled.actor.getProfileActivity":
 			if got := r.URL.Query().Get("actor"); got != did {
 				t.Errorf("activity actor = %q", got)
@@ -52,6 +52,10 @@ func TestActorProfileActivityAndTypeahead(t *testing.T) {
 	}
 	if profile == nil || profile.Value.Description != "Builder" || profile.Value.Location != "NYC" || len(profile.Value.Links) != 1 {
 		t.Fatalf("profile = %+v", profile)
+	}
+
+	if profile.Value.Labels == nil || profile.Value.Labels.Type != "com.atproto.label.defs#selfLabels" || len(profile.Value.Labels.Values) != 2 || profile.Value.Labels.Values[0].Val != "bot" || profile.Value.Labels.Values[1].Val != "custom-label" {
+		t.Fatalf("profile labels = %+v", profile.Value.Labels)
 	}
 
 	activity, err := client.GetProfileActivity(context.Background(), did, 6)

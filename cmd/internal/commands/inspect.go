@@ -178,6 +178,9 @@ func renderActorProfileWithAvatars(writer io.Writer, profile *backend.ActorProfi
 	}
 
 	var fields []termui.DetailField
+	if len(profile.Labels) > 0 {
+		fields = append(fields, termui.DetailField{Label: "Labels", Value: termui.SanitizeTerminalText(strings.Join(profile.Labels, ", "))})
+	}
 	if profile.PreferredHandle != "" && profile.PreferredHandle != profile.Handle {
 		fields = append(fields, termui.DetailField{Label: "Preferred Handle", Value: termui.SanitizeTerminalText(profile.PreferredHandle)})
 	}
@@ -234,6 +237,9 @@ func actorProfilePlainFields(profile *backend.ActorProfileResult, theme termui.U
 	}
 	if profile.IsOrganization {
 		fields = append(fields, termui.DetailField{Label: "Type", Value: "organization"})
+	}
+	if len(profile.Labels) > 0 {
+		fields = append(fields, termui.DetailField{Label: "Labels", Value: termui.TerminalCommentText(strings.Join(profile.Labels, ", "))})
 	}
 	if profile.Pronouns != "" {
 		fields = append(fields, termui.DetailField{Label: "Pronouns", Value: termui.TerminalCommentText(profile.Pronouns)})

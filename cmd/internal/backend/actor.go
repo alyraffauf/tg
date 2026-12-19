@@ -67,6 +67,11 @@ func (s *Client) ActorProfile(ctx context.Context, actor string) (*ActorProfileR
 	result.Description = record.Value.Description
 	result.Location = record.Value.Location
 	result.Pronouns = record.Value.Pronouns
+	if labels := record.Value.Labels; labels != nil && labels.Type == "com.atproto.label.defs#selfLabels" {
+		for _, label := range labels.Values {
+			result.Labels = append(result.Labels, label.Val)
+		}
+	}
 	result.Links = record.Value.Links
 	result.PinnedRepositories = record.Value.PinnedRepositories
 	result.PreferredHandle = record.Value.PreferredHandle
