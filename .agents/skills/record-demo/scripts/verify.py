@@ -40,7 +40,7 @@ def verify(output, samples):
         with term.window(
             "sh",
             "-c",
-            'set -e; cd "$XDG_RUNTIME_DIR"; touch loaded; while [ ! -e ready ]; do sleep .05; done; cat playback; sleep 120',
+            'set -e; cd "$XDG_RUNTIME_DIR"; touch loaded; while [ ! -e ready ]; do sleep .05; done; cat playback; exec sleep infinity',
         ):
             screen = term.home / "screen.png"
             # Ignore the outer cursor and window decorations.

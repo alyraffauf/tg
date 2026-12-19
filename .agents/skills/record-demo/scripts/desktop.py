@@ -154,18 +154,24 @@ class Terminal:
         count = len(self.results.read_text().splitlines())
         # Record actual keystrokes. Keep the last complete command visible before Return.
         typed = []
+
+        def capture_typing():
+            path = frames / f"type-{count}-{len(typed)}.png"
+            self.shot(path)
+            typed.append(path)
+
         with sp.Popen(
             ["wtype", "-s", "180", "-d", "35" if typing else "2", command, "-s", "200"], env=self.env
         ) as process:
             if typing:
                 time.sleep(0.32)
                 while process.poll() is None:
-                    path = frames / f"type-{count}-{len(typed)}.png"
-                    self.shot(path)
-                    typed.append(path)
+                    capture_typing()
                     time.sleep(0.08)
             if process.wait(timeout=10):
                 raise RuntimeError("wtype failed")
+        if typing:
+            capture_typing()
         if clear and count:
             self.keys("-M", "ctrl", "-k", "l", "-m", "ctrl")
         self.keys("-k", "Return")
