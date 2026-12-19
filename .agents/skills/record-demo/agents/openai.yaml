@@ -1,0 +1,4 @@
+interface:
+  display_name: "Record a tg demo"
+  short_description: "Capture live tg sessions in a real Ghostty window"
+  default_prompt: "Use $record-demo to record a fresh tg demo in Ghostty with real public Tangled data."
