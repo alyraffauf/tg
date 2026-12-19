@@ -1495,7 +1495,7 @@ base0F = "#f2cdcd"
 		if err := ExecuteWith([]string{"--color=always", "--theme", "catppuccin-mocha", "config", "themes"}, nil, &stdout, &stderr); err != nil {
 			t.Fatalf("config themes --color=always error = %v stderr=%q", err, stderr.String())
 		}
-		if !strings.Contains(stdout.String(), "\x1b[") || !strings.Contains(stdout.String(), "██") {
+		if !strings.Contains(stdout.String(), "\x1b[") || !strings.Contains(stdout.String(), "■") {
 			t.Fatalf("expected color swatches in --color=always output:\n%q", stdout.String())
 		}
 
