@@ -672,6 +672,9 @@ type RuledTableOptions struct {
 	RightAlign  []bool
 	FlexColumns []int
 	PreStyled   []bool
+	// CompactCell can replace a cell that would be truncated. Return "" to
+	// keep the original. The replacement uses the same styling as the column.
+	CompactCell func(row, column int) string
 }
 
 // ShortDate renders an ISO 8601 timestamp as the date in the user's timezone.
@@ -796,7 +799,7 @@ func formatRuledTableHeader(header []string, widths []int, theme UITheme, opts R
 	return builder.String()
 }
 
-func formatRuledTableRow(header, row []string, _ int, widths []int, theme UITheme, opts RuledTableOptions, gap string) string {
+func formatRuledTableRow(header, row []string, rowIndex int, widths []int, theme UITheme, opts RuledTableOptions, gap string) string {
 	var builder strings.Builder
 	for colIndex := range header {
 		width := widths[colIndex]
@@ -811,6 +814,11 @@ func formatRuledTableRow(header, row []string, _ int, widths []int, theme UIThem
 			raw = row[colIndex]
 		}
 		text, preStyled := tableCellText(opts, colIndex, raw)
+		if opts.CompactCell != nil && lipgloss.Width(text) > width {
+			if compact := opts.CompactCell(rowIndex, colIndex); compact != "" {
+				text, preStyled = tableCellText(opts, colIndex, compact)
+			}
+		}
 		// Keep unselected marker columns blank. Other empty cells denote missing data.
 		if text == "" && header[colIndex] != "ACTIVE" && header[colIndex] != "DEFAULT" {
 			text = "—"

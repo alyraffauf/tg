@@ -288,12 +288,20 @@ func renderPipelineTable(out io.Writer, pipelines []backend.Pipeline, checks boo
 		row = append(row, termui.ShortDate(run.CreatedAt))
 		rows = append(rows, row)
 	}
-	renderPipelineRows(out, theme, details, rows)
+	renderPipelineRows(out, theme, details, rows, func(row int) string {
+		state := backend.PipelineAggregateState(pipelines[row].Workflows)
+		// Keep the leading failure count for a finished run. While active,
+		// a failure alone would make the pipeline look finished.
+		if state == "failed" {
+			return ""
+		}
+		return state
+	})
 }
 
 // Pipeline lists, checks and commit lookups share the same leading columns.
 // Only the detail columns between the status and date vary by command.
-func renderPipelineRows(out io.Writer, theme termui.UITheme, details []string, rows [][]string) {
+func renderPipelineRows(out io.Writer, theme termui.UITheme, details []string, rows [][]string, stateFor func(int) string) {
 	header := []string{"ID", "COMMIT", "STATUS"}
 	header = append(header, details...)
 	header = append(header, "CREATED")
@@ -307,6 +315,12 @@ func renderPipelineRows(out io.Writer, theme termui.UITheme, details []string, r
 	}
 	termui.RenderRuledTable(out, header, rows, theme, termui.RuledTableOptions{
 		PreStyled: []bool{false, false, true}, FlexColumns: []int{4, 3, 2},
+		CompactCell: func(row, column int) string {
+			if column != 2 {
+				return ""
+			}
+			return theme.WorkflowStatus(stateFor(row))
+		},
 	})
 }
 
@@ -722,7 +736,9 @@ func renderPipelineStatuses(writer io.Writer, result *backend.PipelineStatusesRe
 		}
 	}
 	if caps.RichLayout() {
-		renderPipelineRows(writer, theme, nil, rows)
+		renderPipelineRows(writer, theme, nil, rows, func(row int) string {
+			return result.Items[row].State
+		})
 		return
 	}
 	termui.RenderPlainTable(writer, header, rows)

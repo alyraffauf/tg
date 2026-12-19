@@ -284,6 +284,24 @@ func TestCommitStatusShowsWorkflowCountsOnce(t *testing.T) {
 	}
 }
 
+func TestNarrowPipelineStatusKeepsRunningState(t *testing.T) {
+	oldTerm, oldWidth := termui.IsTerminal, termui.TerminalWidth
+	t.Cleanup(func() { termui.IsTerminal, termui.TerminalWidth = oldTerm, oldWidth })
+	termui.IsTerminal = func(io.Writer) bool { return true }
+	termui.TerminalWidth = func(io.Writer) int { return 36 }
+	t.Setenv("NO_COLOR", "1")
+	run := backend.Pipeline{ID: "3n4xud2vmn722", Commit: "a0c2a83", Workflows: []backend.PipelineWorkflow{{Status: "failed"}, {Status: "running"}}}
+	var out bytes.Buffer
+	renderPipelineStatuses(&out, &backend.PipelineStatusesResult{Items: []backend.PipelineCommitStatus{
+		{Commit: run.Commit, State: "running", Pipeline: &run},
+	}})
+	RenderPipelineList(&out, []backend.Pipeline{run})
+	renderPipelineTable(&out, []backend.Pipeline{run}, true)
+	if strings.Count(out.String(), "● running") != 3 || strings.Count(out.String(), run.ID) != 3 {
+		t.Fatalf("expected active pipeline ID and status in all three tables:\n%s", out.String())
+	}
+}
+
 func TestCommitStatusStylesFallback(t *testing.T) {
 	old := termui.SetTerminalConfig(termui.TerminalConfig{Color: termui.ColorAlways})
 	t.Cleanup(func() { termui.SetTerminalConfig(old) })
