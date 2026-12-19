@@ -1290,10 +1290,9 @@ func (s *Client) SearchRepos(ctx context.Context, query string, limit int64) (*R
 			items = append(items, item)
 		}
 	}
-	for i := range items {
-		warnings = append(warnings, s.enrichSearchRepoItem(ctx, &items[i])...)
-	}
-	return &RepoListResult{Items: items, Warnings: warnings}, nil
+	list := &RepoListResult{Items: items, Warnings: warnings}
+	s.EnrichRepoList(ctx, list)
+	return list, nil
 }
 
 func (s *Client) decodeSearchHit(ctx context.Context, hit tangled.SearchHit) (RepoItem, *RecordWarning, bool) {
@@ -1327,7 +1326,26 @@ func (s *Client) decodeSearchHit(ctx context.Context, hit tangled.SearchHit) (Re
 	}, nil, true
 }
 
-func (s *Client) enrichSearchRepoItem(ctx context.Context, item *RepoItem) []RecordWarning {
+// EnrichRepoList resolves hosts and star counts concurrently, keeping warnings in repository order.
+func (s *Client) EnrichRepoList(ctx context.Context, list *RepoListResult) {
+	const maxWorkers = 8
+	warnings := make([][]RecordWarning, len(list.Items))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, maxWorkers)
+	for i := range list.Items {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			warnings[i] = s.enrichRepoItem(ctx, &list.Items[i])
+		})
+	}
+	wg.Wait()
+	for _, itemWarnings := range warnings {
+		list.Warnings = append(list.Warnings, itemWarnings...)
+	}
+}
+
+func (s *Client) enrichRepoItem(ctx context.Context, item *RepoItem) []RecordWarning {
 	var warnings []RecordWarning
 	host, err := s.RepositoryHost(ctx, item.RepoDid)
 	if err != nil {
@@ -1335,15 +1353,11 @@ func (s *Client) enrichSearchRepoItem(ctx context.Context, item *RepoItem) []Rec
 	} else {
 		item.Knot = host
 	}
-	stars, err := s.repoStars(ctx, item.RepoDid)
+	stars, err := s.Appview.CountStars(ctx, item.RepoDid)
 	if err != nil {
 		warnings = append(warnings, RecordWarning{URI: item.URI, Error: fmt.Sprintf("count stars: %v", err)})
 		return warnings
 	}
 	item.Stars = stars
 	return warnings
-}
-
-func (s *Client) repoStars(ctx context.Context, repoDID string) (int64, error) {
-	return s.Appview.CountStars(ctx, repoDID)
 }

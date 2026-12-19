@@ -1510,17 +1510,9 @@ func (s *Service) ListRepos(ctx context.Context, handle string) (*backend.RepoLi
 	if len(repos.Items) > 0 && handle == owner {
 		handle = s.OwnerHandle(ctx, owner)
 	}
-	warnings := backend.RecordWarnings(repos.Warnings)
-	for index := range repos.Items {
-		repo := &repos.Items[index]
-		host, err := s.RepositoryHost(ctx, backend.StringValue(repo.Value.RepoDid))
-		if err != nil {
-			warnings = append(warnings, backend.RecordWarning{URI: repo.URI, Error: err.Error()})
-		} else {
-			repo.Value.Knot = host
-		}
-	}
-	return &backend.RepoListResult{Items: buildRepoItems(repos.Items, handle), Warnings: warnings}, nil
+	result := &backend.RepoListResult{Items: buildRepoItems(repos.Items, handle), Warnings: backend.RecordWarnings(repos.Warnings)}
+	s.EnrichRepoList(ctx, result)
+	return result, nil
 }
 
 func buildRepoItems(items []tangled.Repo, author string) []backend.RepoItem {

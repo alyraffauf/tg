@@ -28,7 +28,12 @@ func (s *Service) ViewRepo(ctx context.Context, t backend.Target) (*backend.Repo
 	repoDID := backend.StringValue(tangledRepo.Value.RepoDid)
 	labels := []backend.Label{}
 	var warnings []string
+	var stars int64
 	if repoDID != "" && s.ReadVia != "knot" {
+		stars, err = s.Appview.CountStars(ctx, repoDID)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("count stars: %v", err))
+		}
 		catalog, catalogWarnings := s.LoadDisplayLabelCatalog(ctx, repoDID)
 		labels = catalog.DefinitionLabels()
 		for _, warning := range catalogWarnings {
@@ -36,6 +41,7 @@ func (s *Service) ViewRepo(ctx context.Context, t backend.Target) (*backend.Repo
 		}
 	}
 	return &backend.RepoItem{
+		Stars:              stars,
 		Labels:             labels,
 		Warnings:           warnings,
 		Name:               name,
