@@ -3,6 +3,7 @@
     config,
     lib,
     pkgs,
+    system,
     ...
   }: let
     go = pkgs.go_1_27;
@@ -43,6 +44,35 @@
       buildGoModule = pkgs.buildGoModule.override {inherit go;};
     };
     tgmcp = tg.override {mcp = true;};
+    record-demo = let
+      python = pkgs.python3.withPackages (ps: [ps.pillow]);
+    in
+      pkgs.writeShellApplication {
+        name = "record-demo";
+        runtimeInputs = [
+          tg
+          go
+          pkgs.git
+          pkgs.bash
+          pkgs.coreutils
+          pkgs.jq
+          pkgs.sway-unwrapped
+          pkgs.swaybg
+          pkgs.ghostty
+          pkgs.grim
+          pkgs.wtype
+          pkgs.fish
+          pkgs.dbus
+          pkgs.librsvg
+          pkgs.pngquant
+          pkgs.ffmpeg
+        ];
+        text = ''
+          export DEMO_FONT=${pkgs.jetbrains-mono}/share/fonts/truetype
+          export XDG_DATA_DIRS="${pkgs.adwaita-icon-theme}/share:${pkgs.ghostty}/share:''${XDG_DATA_DIRS:-/usr/share}"
+          exec ${python}/bin/python3 -B ${../.agents/skills/record-demo}/scripts/record.py "$@"
+        '';
+      };
     goLintSrc = lib.fileset.toSource {
       root = ../.;
       fileset = lib.fileset.unions [
@@ -78,16 +108,18 @@
         touch "$out"
       '';
   in {
-    packages = {
-      inherit tg tgmcp;
-      deslop-please = pkgs.rustPlatform.buildRustPackage {
-        pname = "deslop-please";
-        version = (lib.importTOML "${inputs.deslop-please}/Cargo.toml").package.version;
-        src = inputs.deslop-please;
-        cargoLock.lockFile = "${inputs.deslop-please}/Cargo.lock";
-      };
-      default = tg;
-    };
+    packages =
+      {
+        inherit tg tgmcp;
+        deslop-please = pkgs.rustPlatform.buildRustPackage {
+          pname = "deslop-please";
+          version = (lib.importTOML "${inputs.deslop-please}/Cargo.toml").package.version;
+          src = inputs.deslop-please;
+          cargoLock.lockFile = "${inputs.deslop-please}/Cargo.lock";
+        };
+        default = tg;
+      }
+      // lib.optionalAttrs (lib.hasSuffix "-linux" system) {inherit record-demo;};
     pre-commit.settings.hooks.deslop-please = {
       enable = true;
       name = "deslop-please";

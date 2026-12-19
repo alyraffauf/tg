@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 600" width="2120" height="1200">
+<defs>
+<linearGradient id="sky" x1="0" x2=".97" y1=".05" y2=".63">
+<stop stop-color="#7edbd4"/><stop offset=".27" stop-color="#7aabf8"/><stop offset=".59" stop-color="#8787ec"/><stop offset=".86" stop-color="#a784e4"/><stop offset="1" stop-color="#e194c1"/>
+</linearGradient>
+<linearGradient id="hills" x2=".85" y2=".7"><stop stop-color="#4d86dd"/><stop offset=".35" stop-color="#6559c7"/><stop offset=".72" stop-color="#975dd2"/><stop offset="1" stop-color="#f3a1be"/></linearGradient>
+<linearGradient id="dusk" x2="1" y2=".3"><stop stop-color="#423ea0"/><stop offset=".6" stop-color="#7471e7"/><stop offset="1" stop-color="#cea3f9"/></linearGradient>
+<linearGradient id="sea" x2="1" y2="0"><stop stop-color="#383577"/><stop offset=".53" stop-color="#5b59b7"/><stop offset="1" stop-color="#8e83ec"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0H1060V600H0Z"/>
+<path fill="url(#hills)" d="M0 150C180 200 179 15 390 41S659 248 883 115Q1020 30 1060 59V600H0Z"/>
+<path fill="url(#dusk)" d="M0 305Q210 146 600 400T1060 238V600H0Z"/>
+<path fill="url(#sea)" d="M0 470Q93 574 381 513T784 561Q977 601 1060 443V600H0Z"/>
+</svg>
